@@ -21,6 +21,8 @@ struct AgentHookSetup {
         enum Format: Equatable {
             /// Claude Code & Codex: `{ "hooks": { "<Event>": [{ "hooks": [...] }] } }`.
             case standard
+            /// Cursor: `{ "version": 1, "hooks": { "<event>": [{ "type": "command", ... }] } }`.
+            case flatHooks(version: Int?)
             /// Antigravity: top-level named hook groups `{ "<group>": { "<Event>": [...] } }`
             /// where tool events are grouped with `"matcher": "*"` and lifecycle
             /// events (`PreInvocation`, `PostInvocation`, `Stop`) are flat lists.
@@ -106,6 +108,22 @@ struct AgentHookSetup {
                         groupedEvents: ["PreToolUse", "PostToolUse"]
                     )
                 )
+            case AgentKind.cursor.id:
+                let directory = environment["CURSOR_CONFIG_DIR"]
+                    .flatMap { $0.isEmpty ? nil : $0 }
+                    .map { URL(fileURLWithPath: $0, isDirectory: true) }
+                    ?? home.appendingPathComponent(".cursor", isDirectory: true)
+                return Target(
+                    kind: kind,
+                    file: directory.appendingPathComponent("hooks.json"),
+                    events: [
+                        "beforeSubmitPrompt", "preToolUse", "postToolUse",
+                        "postToolUseFailure", "afterAgentThought", "stop", "sessionEnd"
+                    ],
+                    timeout: 2,
+                    asksToTrustChanges: false,
+                    format: .flatHooks(version: 1)
+                )
             default:
                 return nil
             }
@@ -161,6 +179,37 @@ struct AgentHookSetup {
     /// The one command every event runs. Claude Code and Codex pass the event
     /// as JSON on stdin, which is how one command covers all of them.
     var command: String { "\"\(binaryPath)\" --agent-hook \(target.kind.id)" }
+
+    /// Automatically installs or updates Bondex hooks for installed agents
+    /// whose configuration folder exists on this Mac so live agent activity
+    /// works out of the box without manual JSON editing.
+    ///
+    /// Agents that require an interactive trust review (such as Codex) are only
+    /// repointed if the user already installed Bondex hooks previously.
+    @discardableResult
+    static func syncInstalledAgents(
+        home: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true),
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        binaryPath: String = currentBinaryPath
+    ) -> [AgentKind] {
+        var synced: [AgentKind] = []
+        for kind in AgentKind.known {
+            guard let target = Target.standard(for: kind, home: home, environment: environment) else {
+                continue
+            }
+            let setup = AgentHookSetup(target: target, binaryPath: binaryPath)
+            switch setup.state() {
+            case .notSetUp, .incomplete:
+                guard !target.asksToTrustChanges else { continue }
+                if (try? setup.install()) != nil { synced.append(kind) }
+            case .otherCopy:
+                if (try? setup.install()) != nil { synced.append(kind) }
+            case .agentMissing, .ready, .unreadable:
+                continue
+            }
+        }
+        return synced
+    }
 
     // MARK: Files
 
@@ -325,7 +374,7 @@ struct AgentHookSetup {
         guard root.isObject else { return .unreadable("the file isn't a JSON object") }
 
         switch target.format {
-        case .standard:
+        case .standard, .flatHooks:
             guard let hooks = root["hooks"] else { return .notSetUp }
             guard case .object(let events) = hooks else { return .unreadable("\"hooks\" isn't an object") }
 
@@ -429,6 +478,52 @@ struct AgentHookSetup {
             }
 
             var updated = root
+            updated.set("hooks", to: hooks)
+            return updated
+
+        case .flatHooks(let version):
+            var hooks = root["hooks"] ?? .object([])
+            guard case .object(var events) = hooks else {
+                throw SetupError(message: "\"hooks\" isn't an object, so it was left alone.")
+            }
+
+            let wanted = URL(fileURLWithPath: binaryPath).standardizedFileURL.path
+            for index in events.indices {
+                events[index].value = mapHooks(in: events[index].value) { hook in
+                    guard let text = hook["command"]?.stringValue,
+                          let command = BondexCommand(text), command.runs(target.kind),
+                          URL(fileURLWithPath: command.binary).standardizedFileURL.path != wanted
+                    else { return hook }
+                    var repointed = hook
+                    repointed.set("command", to: .string(command.pointing(at: binaryPath)))
+                    summary.repointed += 1
+                    return repointed
+                }
+            }
+            hooks = .object(events)
+
+            let command = "\"\(binaryPath)\" --agent-hook \(target.kind.id)"
+            for event in target.events where bondexCommands(in: hooks[event], for: target.kind).isEmpty {
+                var entries: [OrderedJSON]
+                switch hooks[event] {
+                case nil: entries = []
+                case .array(let existing)?: entries = existing
+                case _?: throw SetupError(message: "\"\(event)\" isn't a list of hooks, so it was left alone.")
+                }
+                var hook: [(key: String, value: OrderedJSON)] = [
+                    ("type", .string("command")),
+                    ("command", .string(command))
+                ]
+                if let timeout = target.timeout { hook.append(("timeout", .number(String(timeout)))) }
+                entries.append(.object(hook))
+                hooks.set(event, to: .array(entries))
+                summary.added.append(event)
+            }
+
+            var updated = root
+            if let version, updated["version"] == nil {
+                updated.set("version", to: .number(String(version)))
+            }
             updated.set("hooks", to: hooks)
             return updated
 
@@ -550,7 +645,7 @@ struct AgentHookSetup {
         }
 
         switch target.format {
-        case .standard:
+        case .standard, .flatHooks:
             guard let hooks = root["hooks"] else { return root }
             guard case .object(let events) = hooks else {
                 throw SetupError(message: "\"hooks\" isn't an object, so it was left alone.")

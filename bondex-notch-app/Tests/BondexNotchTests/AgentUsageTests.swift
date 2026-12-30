@@ -786,5 +786,36 @@ final class AgentUsageLedgerTests: XCTestCase {
                 appStorageData: nil
             )
         )
+
+        // Real plan tier from Antigravity's language_server.log outranks the
+        // Credits overage toggle, and maps tier IDs consistently with Claude/Codex.
+        let proLog = Data("""
+            I1230 10:46:56.910678  532913 plans.go:618] Unified sign-in chose "free-tier" for the account
+            I1230 13:20:35.433880 1176852 plans.go:618] Unified sign-in chose "g1-pro-tier" for the account without asking
+            """.utf8)
+        XCTAssertEqual(
+            AntigravityConfigReader.badge(
+                configData: Data(#"{"userSettings":{"useAiCredits":true}}"#.utf8),
+                appStorageData: Data(#"{"agy.onboarding.lastLoginIsGcpTos":"false"}"#.utf8),
+                logData: proLog
+            ),
+            "Pro"
+        )
+        XCTAssertEqual(AntigravityConfigReader.planName("g1-ultra-tier"), "Ultra")
+        XCTAssertEqual(AntigravityConfigReader.planName("g1-plus-tier"), "Plus")
+        XCTAssertEqual(AntigravityConfigReader.planName("team-premium"), "Team")
+        XCTAssertEqual(AntigravityConfigReader.planName("gemini-enterprise"), "Enterprise")
+        XCTAssertEqual(AntigravityConfigReader.planName("standard-tier"), "Free")
+
+        // Cached plan survives log rotation without reverting to "Credits".
+        XCTAssertEqual(
+            AntigravityConfigReader.badge(
+                configData: Data(#"{"userSettings":{"useAiCredits":true}}"#.utf8),
+                appStorageData: Data(#"{"agy.onboarding.lastLoginIsGcpTos":"false"}"#.utf8),
+                logData: nil,
+                cachedPlan: "Pro"
+            ),
+            "Pro"
+        )
     }
 }

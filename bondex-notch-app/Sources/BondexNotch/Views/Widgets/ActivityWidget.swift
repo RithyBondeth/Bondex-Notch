@@ -12,11 +12,12 @@ struct EventIcon: View {
 
     var body: some View {
         if let agent = event.agent {
-            // Marks are wider than they are tall; height is what has to match
-            // the surrounding symbols, so the width follows from the aspect.
+            let aspect: CGFloat = AgentLogoStore.hasLogo(for: agent)
+                ? 1.0
+                : AgentMarks.aspect(for: agent)
             PixelMark(kind: agent)
                 .frame(
-                    width: size * AgentMarks.aspect(for: agent),
+                    width: size * aspect,
                     height: size
                 )
         } else {

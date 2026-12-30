@@ -239,4 +239,400 @@ final class RedesignPreferencesAndViewModelTests: XCTestCase {
         XCTAssertFalse(notch.isHiddenInMissionControl)
         XCTAssertFalse(notch.isConcealedBySystemOverlay)
     }
+
+    func testUserCanChooseActiveCompactNotchAcrossConcurrentLiveActivities() throws {
+        let store = SettingsStore(defaults: defaults)
+        store.preferences.buddyEnabled = true
+        store.preferences.buddyNudgesInNotch = true
+        store.preferences.agentActivityEnabled = true
+        store.preferences.peekWhilePlaying = true
+        let notch = NotchViewModel(
+            settings: store,
+            events: EventCenter(),
+            screen: try XCTUnwrap(NSScreen.main)
+        )
+
+        notch.hasLiveActivity = true
+        notch.workingAgentCount = 2
+        notch.buddyNeedsBreak = true
+
+        XCTAssertEqual(notch.activeLivePeekSources, [.media, .agent, .buddy])
+        // Auto priority puts Buddy ahead of Agents and Media.
+        XCTAssertEqual(notch.resolvedLivePeekSource, .buddy)
+        XCTAssertEqual(notch.peekContent, .buddy)
+
+        // Pin Now Playing in the compact notch without touching Settings.
+        notch.selectPreferredPeekSource(.media)
+        XCTAssertEqual(notch.preferredPeekSource, .media)
+        XCTAssertEqual(notch.resolvedLivePeekSource, .media)
+        XCTAssertEqual(notch.peekContent, .media)
+
+        // Transient hardware HUDs still briefly show, while keeping the pin.
+        notch.show(systemHUD: .init(kind: .volume, level: 0.6))
+        XCTAssertEqual(notch.peekContent, .systemHUD)
+        XCTAssertEqual(notch.preferredPeekSource, .media)
+
+        // Urgent "Needs you" agent prompts briefly take precedence, then return
+        // right back to the pinned Playing choice once resolved.
+        notch.expand()
+        notch.collapse()
+        XCTAssertEqual(notch.peekContent, .media)
+
+        notch.attentionAgentCount = 1
+        XCTAssertEqual(notch.peekContent, .agent(agents: 2))
+        XCTAssertEqual(notch.preferredPeekSource, .media)
+        notch.attentionAgentCount = 0
+        XCTAssertEqual(notch.peekContent, .media)
+
+        // Once the pinned activity stops, pin clears automatically back to Auto.
+        notch.hasLiveActivity = false
+        XCTAssertNil(notch.preferredPeekSource)
+        XCTAssertEqual(notch.resolvedLivePeekSource, .buddy)
+        XCTAssertEqual(notch.peekContent, .buddy)
+
+        // Selecting an inactive source is ignored cleanly.
+        notch.selectPreferredPeekSource(.media)
+        XCTAssertNil(notch.preferredPeekSource)
+
+        // Switching to Agents and then resetting manually to Auto works.
+        notch.selectPreferredPeekSource(.agent)
+        XCTAssertEqual(notch.peekContent, .agent(agents: 2))
+        notch.selectPreferredPeekSource(nil)
+        XCTAssertNil(notch.preferredPeekSource)
+        XCTAssertEqual(notch.peekContent, .buddy)
+    }
+
+    func testLocalClickOutsideNotchOverlayDismissesPanelSafely() {
+        let hitRect = CGRect(x: 170, y: 360, width: 520, height: 220)
+
+        // Click inside the visible notch area stays open.
+        XCTAssertFalse(
+            NotchWindowController.shouldDismissForLocalClick(
+                isExpanded: true,
+                hasActiveModalOrOverlay: false,
+                isPanelWindow: true,
+                isPanelChildWindow: false,
+                isStatusBarWindow: false,
+                locationInWindow: CGPoint(x: 400, y: 460),
+                panelHitRect: hitRect
+            )
+        )
+
+        // Click in transparent margin of the notch window closes it.
+        XCTAssertTrue(
+            NotchWindowController.shouldDismissForLocalClick(
+                isExpanded: true,
+                hasActiveModalOrOverlay: false,
+                isPanelWindow: true,
+                isPanelChildWindow: false,
+                isStatusBarWindow: false,
+                locationInWindow: CGPoint(x: 50, y: 100),
+                panelHitRect: hitRect
+            )
+        )
+
+        // Click in another Bondex window (e.g. Settings) closes the notch.
+        XCTAssertTrue(
+            NotchWindowController.shouldDismissForLocalClick(
+                isExpanded: true,
+                hasActiveModalOrOverlay: false,
+                isPanelWindow: false,
+                isPanelChildWindow: false,
+                isStatusBarWindow: false,
+                locationInWindow: CGPoint(x: 200, y: 200),
+                panelHitRect: hitRect
+            )
+        )
+
+        // Menu bar status item and attached popovers/modals do not dismiss prematurely.
+        XCTAssertFalse(
+            NotchWindowController.shouldDismissForLocalClick(
+                isExpanded: true,
+                hasActiveModalOrOverlay: false,
+                isPanelWindow: false,
+                isPanelChildWindow: false,
+                isStatusBarWindow: true,
+                locationInWindow: CGPoint(x: 10, y: 10),
+                panelHitRect: hitRect
+            )
+        )
+        XCTAssertFalse(
+            NotchWindowController.shouldDismissForLocalClick(
+                isExpanded: true,
+                hasActiveModalOrOverlay: false,
+                isPanelWindow: false,
+                isPanelChildWindow: true,
+                isStatusBarWindow: false,
+                locationInWindow: CGPoint(x: 10, y: 10),
+                panelHitRect: hitRect
+            )
+        )
+        XCTAssertFalse(
+            NotchWindowController.shouldDismissForLocalClick(
+                isExpanded: true,
+                hasActiveModalOrOverlay: true,
+                isPanelWindow: false,
+                isPanelChildWindow: false,
+                isStatusBarWindow: false,
+                locationInWindow: CGPoint(x: 10, y: 10),
+                panelHitRect: hitRect
+            )
+        )
+    }
+
+    func testCollapsingNotchDismissesCommandPaletteAndCameraMirror() throws {
+        let environment = AppEnvironment(
+            screen: try XCTUnwrap(NSScreen.main),
+            defaults: defaults
+        )
+        environment.activatesServices = false
+
+        environment.presentCommandPalette()
+        XCTAssertTrue(environment.notch.state.isExpanded)
+        XCTAssertTrue(environment.commandPalette.isPresented)
+
+        environment.notch.clickedOutside()
+        XCTAssertFalse(environment.notch.state.isExpanded)
+        XCTAssertFalse(environment.commandPalette.isPresented)
+
+        environment.cameraMirror.seedForPreview(presented: true)
+        environment.notch.expand()
+        XCTAssertTrue(environment.cameraMirror.isPresented)
+
+        environment.notch.clickedOutside()
+        XCTAssertFalse(environment.notch.state.isExpanded)
+        XCTAssertFalse(environment.cameraMirror.isPresented)
+    }
+
+    func testOfficialAgentLogosLoadForEveryKnownAgent() throws {
+        for kind in AgentKind.known {
+            XCTAssertTrue(
+                AgentLogoStore.hasLogo(for: kind),
+                "Expected bundled official logo for \(kind.id)"
+            )
+            XCTAssertNotNil(AgentLogoStore.cgImage(for: kind), kind.id)
+        }
+        let custom = try XCTUnwrap(AgentKind(name: "custom-unknown-agent"))
+        XCTAssertFalse(AgentLogoStore.hasLogo(for: custom))
+    }
+
+    func testCursorHookPayloadsParseCamelCaseEventsAndWorkspace() throws {
+        let submit = try JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "beforeSubmitPrompt",
+            "conversation_id": "cur-123",
+            "workspace_roots": ["/Users/dev/Bondex-Notch"]
+        ])
+        let submitPayload = AgentHookInput.parse(from: submit)
+        XCTAssertEqual(submitPayload.action, .busy(status: "Thinking"))
+        XCTAssertEqual(submitPayload.sessionID, "cur-123")
+        XCTAssertEqual(submitPayload.project, "Bondex-Notch")
+
+        let tool = try JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "preToolUse",
+            "tool_name": "Shell",
+            "tool_input": ["command": "swift test"]
+        ])
+        XCTAssertEqual(AgentHookInput.action(from: tool), .busy(status: "Running swift test"))
+
+        let stop = try JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "stop",
+            "conversation_id": "cur-123"
+        ])
+        XCTAssertEqual(AgentHookInput.action(from: stop), .idle)
+    }
+
+    func testScrollDownNeverOpensCollapsedOrPeekingNotchOverlay() {
+        let hitRect = CGRect(x: 230, y: 548, width: 400, height: 32)
+
+        // Trackpad vertical scroll on the collapsed/peeking notch must not open it.
+        let collapsedTrackpad = NotchWindowController.scrollGesturePolicy(
+            locationInWindow: CGPoint(x: 430, y: 560),
+            panelHitRect: hitRect,
+            hasHitView: true,
+            isPrecise: true,
+            isExpanded: false,
+            inHeaderZone: true,
+            inScrollView: false,
+            inTextOrControl: false,
+            canSkipMediaTrack: false
+        )
+        XCTAssertFalse(collapsedTrackpad.allowVertical)
+        XCTAssertFalse(collapsedTrackpad.allowHorizontal)
+
+        // Mouse wheel scrolling never triggers panel gestures even on media peek.
+        let mouseWheel = NotchWindowController.scrollGesturePolicy(
+            locationInWindow: CGPoint(x: 430, y: 560),
+            panelHitRect: hitRect,
+            hasHitView: true,
+            isPrecise: false,
+            isExpanded: false,
+            inHeaderZone: true,
+            inScrollView: false,
+            inTextOrControl: false,
+            canSkipMediaTrack: true
+        )
+        XCTAssertFalse(mouseWheel.allowVertical)
+        XCTAssertFalse(mouseWheel.allowHorizontal)
+
+        // Events in the transparent area outside hitRect are always ignored.
+        let transparentMargin = NotchWindowController.scrollGesturePolicy(
+            locationInWindow: CGPoint(x: 430, y: 200),
+            panelHitRect: hitRect,
+            hasHitView: false,
+            isPrecise: true,
+            isExpanded: true,
+            inHeaderZone: false,
+            inScrollView: false,
+            inTextOrControl: false,
+            canSkipMediaTrack: false
+        )
+        XCTAssertFalse(transparentMargin.allowVertical)
+        XCTAssertFalse(transparentMargin.allowHorizontal)
+
+        // Precise trackpad swipe sideways on media peek still skips tracks,
+        // without enabling vertical open.
+        let mediaPeek = NotchWindowController.scrollGesturePolicy(
+            locationInWindow: CGPoint(x: 430, y: 560),
+            panelHitRect: hitRect,
+            hasHitView: true,
+            isPrecise: true,
+            isExpanded: false,
+            inHeaderZone: true,
+            inScrollView: false,
+            inTextOrControl: false,
+            canSkipMediaTrack: true
+        )
+        XCTAssertFalse(mediaPeek.allowVertical)
+        XCTAssertTrue(mediaPeek.allowHorizontal)
+        XCTAssertTrue(mediaPeek.horizontalTargetsMedia)
+
+        // While expanded, precise trackpad swipe-up in the header still closes.
+        let expandedHeader = NotchWindowController.scrollGesturePolicy(
+            locationInWindow: CGPoint(x: 430, y: 560),
+            panelHitRect: CGRect(x: 170, y: 220, width: 520, height: 360),
+            hasHitView: true,
+            isPrecise: true,
+            isExpanded: true,
+            inHeaderZone: true,
+            inScrollView: false,
+            inTextOrControl: false,
+            canSkipMediaTrack: false
+        )
+        XCTAssertTrue(expandedHeader.allowVertical)
+        XCTAssertTrue(expandedHeader.allowHorizontal)
+    }
+
+    func testWindowServerPassthroughIgnoresMouseOutsideVisibleNotch() {
+        let notchRect = CGRect(x: 560, y: 1044, width: 400, height: 36)
+
+        // Pointer in apps below the notch passes clicks and scrolls right through.
+        XCTAssertTrue(
+            NotchWindowController.shouldIgnoreMouseEvents(
+                isConcealedByOverlay: false,
+                isDropTargeted: false,
+                hasActiveModalOrOverlay: false,
+                isKeyWindow: false,
+                isPointerDragging: false,
+                pointer: CGPoint(x: 760, y: 700),
+                interactiveRect: notchRect
+            )
+        )
+
+        // Pointer over the notch/peek strip stays interactive.
+        XCTAssertFalse(
+            NotchWindowController.shouldIgnoreMouseEvents(
+                isConcealedByOverlay: false,
+                isDropTargeted: false,
+                hasActiveModalOrOverlay: false,
+                isKeyWindow: false,
+                isPointerDragging: false,
+                pointer: CGPoint(x: 760, y: 1060),
+                interactiveRect: notchRect
+            )
+        )
+
+        // Dragging a file from Finder keeps the panel eligible for Shelf drops.
+        XCTAssertFalse(
+            NotchWindowController.shouldIgnoreMouseEvents(
+                isConcealedByOverlay: false,
+                isDropTargeted: false,
+                hasActiveModalOrOverlay: false,
+                isKeyWindow: false,
+                isPointerDragging: true,
+                pointer: CGPoint(x: 760, y: 700),
+                interactiveRect: notchRect
+            )
+        )
+
+        // Fullscreen / Mission Control concealment always passes through.
+        XCTAssertTrue(
+            NotchWindowController.shouldIgnoreMouseEvents(
+                isConcealedByOverlay: true,
+                isDropTargeted: false,
+                hasActiveModalOrOverlay: true,
+                isKeyWindow: true,
+                isPointerDragging: true,
+                pointer: CGPoint(x: 760, y: 1060),
+                interactiveRect: notchRect
+            )
+        )
+    }
+
+    func testCompactPeekDeduplicatesConcurrentSessionsPerAgentKind() throws {
+        let now = Date()
+        let older = AgentActivity(
+            kind: .antigravity,
+            sessionID: "session-a",
+            startedAt: now.addingTimeInterval(-140),
+            status: "Building app",
+            project: "Bondex-Notch"
+        )
+        let newer = AgentActivity(
+            kind: .antigravity,
+            sessionID: "session-b",
+            startedAt: now.addingTimeInterval(-16),
+            status: "Needs your approval",
+            project: "Bondex-Buddy",
+            needsAttention: true
+        )
+        let codex = AgentActivity(
+            kind: .codex,
+            sessionID: "session-c",
+            startedAt: now.addingTimeInterval(-45),
+            status: "Running tests"
+        )
+        let openClaude = AgentActivity(
+            kind: .claude,
+            startedAt: now.addingTimeInterval(-600),
+            status: "Open",
+            isHookReported: false
+        )
+
+        let compact = AgentActivityService.compactPeekActivities(
+            from: [newer, older, codex, openClaude]
+        )
+
+        // Two Antigravity sessions collapse into one compact entry; Codex gets
+        // its own single entry; open-only Claude stays out of the compact peek.
+        XCTAssertEqual(compact.map(\.kind), [.antigravity, .codex])
+        XCTAssertEqual(compact[0].id, "antigravity")
+        XCTAssertNil(compact[0].sessionID)
+        XCTAssertTrue(compact[0].needsAttention)
+        XCTAssertEqual(compact[0].startedAt, older.startedAt)
+        XCTAssertEqual(compact[1].id, "codex")
+
+        // Verify AppEnvironment sizes the compact notch from distinct agent kinds,
+        // while keeping all concurrent sessions available for the expanded overlay.
+        let environment = AppEnvironment(
+            screen: try XCTUnwrap(NSScreen.main),
+            defaults: defaults
+        )
+        environment.activatesServices = false
+        environment.agents.seedForPreview([newer, older])
+
+        XCTAssertEqual(environment.agents.active.count, 2)
+        XCTAssertEqual(environment.notch.workingAgentCount, 1)
+        XCTAssertEqual(environment.notch.attentionAgentCount, 1)
+        XCTAssertEqual(environment.notch.peekContent, .agent(agents: 1))
+    }
 }

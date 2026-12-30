@@ -15,6 +15,7 @@ final class NotchWindowController {
     private var keyMonitor: Any?
     private var scrollMonitor: Any?
     private var outsideClickMonitor: Any?
+    private var localOutsideClickMonitor: Any?
     private var fullscreenTimer: Timer?
     private var gestureInterpreter = NotchGestureInterpreter()
     private var isTrackingMenu = false
@@ -86,6 +87,8 @@ final class NotchWindowController {
         scrollMonitor = nil
         if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
         outsideClickMonitor = nil
+        if let localOutsideClickMonitor { NSEvent.removeMonitor(localOutsideClickMonitor) }
+        localOutsideClickMonitor = nil
         fullscreenTimer?.invalidate()
         fullscreenTimer = nil
         panel?.orderOut(nil)
@@ -135,42 +138,108 @@ final class NotchWindowController {
         guard let panel else { return }
         NotificationCenter.default
             .publisher(for: NSWindow.didBecomeKeyNotification, object: panel)
-            .sink { [weak self] _ in self?.environment.notch.setHoldsOpenForKeyboard(true) }
+            .sink { [weak self] _ in
+                self?.environment.notch.setHoldsOpenForKeyboard(true)
+                self?.syncPanelMousePassthrough()
+            }
             .store(in: &cancellables)
         NotificationCenter.default
             .publisher(for: NSWindow.didResignKeyNotification, object: panel)
-            .sink { [weak self] _ in self?.environment.notch.setHoldsOpenForKeyboard(false) }
+            .sink { [weak self] _ in
+                self?.environment.notch.setHoldsOpenForKeyboard(false)
+                self?.syncPanelMousePassthrough()
+            }
             .store(in: &cancellables)
 
         environment.notch.$state
             .removeDuplicates()
-            .filter { !$0.isExpanded }
-            .sink { [weak self] _ in
+            .sink { [weak self] state in
+                guard let self else { return }
+                self.gestureInterpreter.reset()
+                self.syncPanelMousePassthrough()
+                guard !state.isExpanded else { return }
                 // After the state change has been applied and the collapse
                 // animation committed.
-                DispatchQueue.main.async { self?.relinquishKeyFocus() }
+                DispatchQueue.main.async {
+                    self.relinquishKeyFocus()
+                    self.syncPanelMousePassthrough()
+                }
+            }
+            .store(in: &cancellables)
+
+        environment.notch.$measuredExpandedHeight
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                self?.syncPanelMousePassthrough()
             }
             .store(in: &cancellables)
     }
 
-    /// A click anywhere outside Bondex closes the open panel.
-    ///
-    /// Without this a panel latched open by a click had no way to be dismissed
-    /// short of finding its close button: clicking back into the app you were
-    /// working in left it hanging over the screen. Global monitors only see
-    /// events bound for *other* apps, so clicks on the panel itself, the menu
-    /// bar item and Settings never arrive here. Mouse monitors need no
-    /// accessibility permission.
+    /// A click anywhere outside the notch overlay closes the open panel —
+    /// whether it lands in another app, on the desktop, in Bondex's Settings
+    /// window, or in the transparent margin around the notch shape.
     private func startOutsideClickMonitoring() {
-        guard outsideClickMonitor == nil else { return }
-        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] _ in
-            onMainActor {
-                guard let self, !self.hasActiveModalOrOverlay else { return }
-                self.environment.notch.clickedOutside()
+        if outsideClickMonitor == nil {
+            outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+            ) { [weak self] _ in
+                onMainActor {
+                    guard let self, !self.hasActiveModalOrOverlay else { return }
+                    let liveRect = self.environment.notch.geometry.screenRect(
+                        ofSize: self.environment.notch.contentSize
+                    )
+                    guard !NotchGeometry.pointer(NSEvent.mouseLocation, isIn: liveRect) else { return }
+                    self.environment.notch.clickedOutside()
+                }
             }
         }
+
+        if localOutsideClickMonitor == nil {
+            localOutsideClickMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+            ) { [weak self] event in
+                guard let self else { return event }
+                let targetWindow = event.window
+                let isPanelWindow = targetWindow === self.panel
+                let isPanelChildWindow = targetWindow != nil
+                    && (targetWindow?.parent === self.panel || targetWindow?.sheetParent === self.panel)
+                let isStatusBarWindow = targetWindow.map {
+                    String(describing: type(of: $0)).contains("StatusBar")
+                } ?? false
+
+                if Self.shouldDismissForLocalClick(
+                    isExpanded: self.environment.notch.state.isExpanded,
+                    hasActiveModalOrOverlay: self.hasActiveModalOrOverlay,
+                    isPanelWindow: isPanelWindow,
+                    isPanelChildWindow: isPanelChildWindow,
+                    isStatusBarWindow: isStatusBarWindow,
+                    locationInWindow: event.locationInWindow,
+                    panelHitRect: self.environment.notch.hitRect
+                ) {
+                    self.environment.notch.clickedOutside()
+                }
+                return event
+            }
+        }
+    }
+
+    /// Pure classification for whether a local mouse-down event landed outside
+    /// the notch overlay area and should dismiss it.
+    static func shouldDismissForLocalClick(
+        isExpanded: Bool,
+        hasActiveModalOrOverlay: Bool,
+        isPanelWindow: Bool,
+        isPanelChildWindow: Bool,
+        isStatusBarWindow: Bool,
+        locationInWindow: CGPoint,
+        panelHitRect: CGRect
+    ) -> Bool {
+        guard isExpanded, !hasActiveModalOrOverlay else { return false }
+        if isStatusBarWindow || isPanelChildWindow { return false }
+        if isPanelWindow {
+            return !NotchGeometry.pointer(locationInWindow, isIn: panelHitRect)
+        }
+        return true
     }
 
     /// True while a context menu, share sheet, attached sheet, modal window, or
@@ -191,6 +260,7 @@ final class NotchWindowController {
             .sink { [weak self] _ in
                 self?.isTrackingMenu = true
                 self?.environment.notch.setHoldsOpenForOverlay(true)
+                self?.syncPanelMousePassthrough()
             }
             .store(in: &cancellables)
 
@@ -199,6 +269,7 @@ final class NotchWindowController {
             .sink { [weak self] _ in
                 self?.isTrackingMenu = false
                 self?.environment.notch.setHoldsOpenForOverlay(false)
+                self?.syncPanelMousePassthrough()
             }
             .store(in: &cancellables)
     }
@@ -322,6 +393,56 @@ final class NotchWindowController {
         }
     }
 
+    struct ScrollGesturePolicy: Equatable {
+        let allowVertical: Bool
+        let allowHorizontal: Bool
+        let horizontalTargetsMedia: Bool
+    }
+
+    /// Pure gate deciding whether a `.scrollWheel` event may drive panel
+    /// gestures.
+    ///
+    /// - Events outside the live visible `hitRect` or with no hit view are
+    ///   never intercepted, so the transparent window frame cannot hijack
+    ///   scrolling from apps underneath.
+    /// - Non-precise mouse wheels never trigger notch gestures.
+    /// - Scrolling vertically while collapsed or peeking never opens the
+    ///   overlay (users open the notch by hovering, clicking, hotkey, or
+    ///   dragging a file — never accidentally while scrolling down a page).
+    static func scrollGesturePolicy(
+        locationInWindow: CGPoint,
+        panelHitRect: CGRect,
+        hasHitView: Bool,
+        isPrecise: Bool,
+        isExpanded: Bool,
+        inHeaderZone: Bool,
+        inScrollView: Bool,
+        inTextOrControl: Bool,
+        canSkipMediaTrack: Bool
+    ) -> ScrollGesturePolicy {
+        guard isPrecise,
+              hasHitView,
+              NotchGeometry.pointer(locationInWindow, isIn: panelHitRect),
+              !inTextOrControl else {
+            return ScrollGesturePolicy(
+                allowVertical: false,
+                allowHorizontal: false,
+                horizontalTargetsMedia: false
+            )
+        }
+
+        let allowVertical = isExpanded && (inHeaderZone || !inScrollView)
+        let horizontalTargetsMedia = !isExpanded && canSkipMediaTrack
+        let allowHorizontal = (isExpanded && (inHeaderZone || !inScrollView))
+            || horizontalTargetsMedia
+
+        return ScrollGesturePolicy(
+            allowVertical: allowVertical,
+            allowHorizontal: allowHorizontal,
+            horizontalTargetsMedia: horizontalTargetsMedia
+        )
+    }
+
     private func handleScrollGesture(_ event: NSEvent) -> NSEvent? {
         guard environment.settings.preferences.gesturesEnabled,
               let panel,
@@ -332,23 +453,33 @@ final class NotchWindowController {
         }
 
         let isExpanded = environment.notch.state.isExpanded
-        let hitView = hostingView?.hitTest(event.locationInWindow)
+        let hitRect = environment.notch.hitRect
+        let hitView = NotchGeometry.pointer(event.locationInWindow, isIn: hitRect)
+            ? hostingView?.hitTest(event.locationInWindow)
+            : nil
         let context = NotchGestureInterpreter.hitContext(for: hitView)
 
         // Never hijack scrolling inside a text field, slider, or scroll view
         // unless the user is swiping in the top header band above the widgets.
         let topBandMinY = panel.contentView.map { $0.bounds.height - max(environment.notch.geometry.notchSize.height, 24) - 42 } ?? 0
         let inHeaderZone = event.locationInWindow.y >= topBandMinY
-
-        let allowVertical = !context.inTextOrControl && (!isExpanded || inHeaderZone || !context.inScrollView)
-        let horizontalTargetsMedia = !isExpanded
-            && environment.notch.state == .peek
+        let canSkipMediaTrack = environment.notch.state == .peek
             && environment.notch.peekContent == .media
             && environment.nowPlaying.nowPlaying?.supportsTransport == true
-        let allowHorizontal = !context.inTextOrControl
-            && ((isExpanded && (inHeaderZone || !context.inScrollView)) || horizontalTargetsMedia)
 
-        guard allowVertical || allowHorizontal else { return event }
+        let policy = Self.scrollGesturePolicy(
+            locationInWindow: event.locationInWindow,
+            panelHitRect: hitRect,
+            hasHitView: hitView != nil,
+            isPrecise: event.hasPreciseScrollingDeltas,
+            isExpanded: isExpanded,
+            inHeaderZone: inHeaderZone,
+            inScrollView: context.inScrollView,
+            inTextOrControl: context.inTextOrControl,
+            canSkipMediaTrack: canSkipMediaTrack
+        )
+
+        guard policy.allowVertical || policy.allowHorizontal else { return event }
 
         let dx = NotchGestureInterpreter.normalizedDelta(
             event.scrollingDeltaX,
@@ -375,9 +506,9 @@ final class NotchWindowController {
             isMomentum: isMomentum,
             isPrecise: event.hasPreciseScrollingDeltas,
             hasPhase: hasPhase,
-            allowVertical: allowVertical,
-            allowHorizontal: allowHorizontal,
-            horizontalTargetsMedia: horizontalTargetsMedia,
+            allowVertical: policy.allowVertical,
+            allowHorizontal: policy.allowHorizontal,
+            horizontalTargetsMedia: policy.horizontalTargetsMedia,
             isExpanded: isExpanded
         ) {
             performGesture(action)
@@ -430,6 +561,7 @@ final class NotchWindowController {
         if environment.settings.preferences.notchDisplay == .followPointer {
             follow(pointerAt: location)
         }
+        syncPanelMousePassthrough(pointer: location)
         // Only react to the pointer on the screen the panel lives on. With
         // AppKit's mouse rule, not `contains`: the top row of the screen — where
         // a pointer thrown at the notch comes to rest — has y equal to the
@@ -444,6 +576,55 @@ final class NotchWindowController {
         environment.notch.pointerMoved(to: location)
     }
 
+    /// Pure classification for WindowServer-level mouse & scroll pass-through.
+    ///
+    /// Keeping `ignoresMouseEvents = true` whenever the pointer sits in the
+    /// transparent margin outside the visible notch silhouette ensures apps
+    /// underneath receive every click and scroll-wheel event directly.
+    static func shouldIgnoreMouseEvents(
+        isConcealedByOverlay: Bool,
+        isDropTargeted: Bool,
+        hasActiveModalOrOverlay: Bool,
+        isKeyWindow: Bool,
+        isPointerDragging: Bool,
+        pointer: CGPoint,
+        interactiveRect: CGRect
+    ) -> Bool {
+        if isConcealedByOverlay { return true }
+        if isDropTargeted || hasActiveModalOrOverlay || isKeyWindow || isPointerDragging {
+            return false
+        }
+        return !NotchGeometry.pointer(pointer, isIn: interactiveRect)
+    }
+
+    private func syncPanelMousePassthrough(pointer: CGPoint = NSEvent.mouseLocation) {
+        guard let panel, !isMovingBetweenDisplays else { return }
+        let isExpanded = environment.notch.state.isExpanded
+        let interactiveRect: CGRect
+        if isExpanded {
+            interactiveRect = environment.notch.geometry
+                .screenRect(ofSize: environment.notch.contentSize)
+                .insetBy(dx: -4, dy: -4)
+        } else {
+            interactiveRect = environment.notch.geometry.hoverRect(
+                ofSize: environment.notch.contentSize,
+                isExpanded: false
+            )
+        }
+        let shouldIgnore = Self.shouldIgnoreMouseEvents(
+            isConcealedByOverlay: isConcealedByOverlay,
+            isDropTargeted: environment.notch.isDropTargeted,
+            hasActiveModalOrOverlay: hasActiveModalOrOverlay,
+            isKeyWindow: panel.isKeyWindow,
+            isPointerDragging: NSEvent.pressedMouseButtons != 0,
+            pointer: pointer,
+            interactiveRect: interactiveRect
+        )
+        if panel.ignoresMouseEvents != shouldIgnore {
+            panel.ignoresMouseEvents = shouldIgnore
+        }
+    }
+
     // MARK: Fullscreen & Mission Control auto-hide
 
     private func observeFullscreen() {
@@ -452,7 +633,20 @@ final class NotchWindowController {
             .sink { [weak self] _ in onMainActor { self?.refreshFullscreenState() } }
             .store(in: &cancellables)
         workspace.publisher(for: NSWorkspace.didActivateApplicationNotification)
-            .sink { [weak self] _ in onMainActor { self?.refreshFullscreenState() } }
+            .sink { [weak self] notification in
+                onMainActor {
+                    guard let self else { return }
+                    self.refreshFullscreenState()
+                    // Switching to another app (click in Dock, ⌘Tab, or clicking
+                    // a window that consumes global mouse events) also dismisses
+                    // an unlocked open notch overlay cleanly.
+                    let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    if activated?.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                       !self.hasActiveModalOrOverlay {
+                        self.environment.notch.clickedOutside()
+                    }
+                }
+            }
             .store(in: &cancellables)
         // Re-verify placement and overlay concealment after display wake or
         // Fast User Switching so the panel never stays stuck hidden or shifted.
@@ -534,9 +728,12 @@ final class NotchWindowController {
         let hideForMissionControl = environment.notch.isHiddenInMissionControl
             && !environment.notch.isDropTargeted
         let shouldConceal = hideForFullscreen || hideForMissionControl
-        guard shouldConceal != isConcealedByOverlay else { return }
+        guard shouldConceal != isConcealedByOverlay else {
+            syncPanelMousePassthrough()
+            return
+        }
         isConcealedByOverlay = shouldConceal
-        panel.ignoresMouseEvents = shouldConceal
+        syncPanelMousePassthrough()
 
         let duration: TimeInterval = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.16
         NSAnimationContext.runAnimationGroup { context in
@@ -718,12 +915,14 @@ final class NotchWindowController {
                     || self.environment.notch.isHiddenInMissionControl
                 let targetAlpha: CGFloat = shouldHide ? 0 : 1
                 self.isConcealedByOverlay = shouldHide
-                panel.ignoresMouseEvents = shouldHide
                 NSAnimationContext.runAnimationGroup({ context in
                     context.duration = 0.16
                     panel.animator().alphaValue = targetAlpha
                 }, completionHandler: { [weak self] in
-                    onMainActor { self?.isMovingBetweenDisplays = false }
+                    onMainActor {
+                        self?.isMovingBetweenDisplays = false
+                        self?.syncPanelMousePassthrough()
+                    }
                 })
             }
         })

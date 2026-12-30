@@ -412,7 +412,7 @@ private struct GeneralSettings: View {
 
                 Toggle("Trackpad and scroll gestures on the notch", isOn: binding(\.gesturesEnabled))
                 Text("""
-                Swipe down to open, swipe up to close, swipe sideways to switch tabs or \
+                Swipe up to close, swipe sideways on the trackpad to switch tabs or \
                 skip tracks, and scroll directly over volume or brightness bars.
                 """)
                 .font(.caption)

@@ -289,7 +289,7 @@ struct AgentSetupHelp: View {
 
     private func hint(for target: AgentHookSetup.Target) -> String {
         switch target.format {
-        case .standard:
+        case .standard, .flatHooks:
             return "\(target.displayPath) → hooks.\(target.events.joined(separator: " / "))"
         case let .antigravityNamedGroup(groupName, _):
             return "\(target.displayPath) → \(groupName).\(target.events.joined(separator: " / "))"

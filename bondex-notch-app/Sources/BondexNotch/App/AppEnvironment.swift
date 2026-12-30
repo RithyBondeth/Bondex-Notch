@@ -174,12 +174,13 @@ final class AppEnvironment: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // Only agents a hook reports working reach the peek; ones that are
-        // merely open are shown in the expanded panel alone.
+        // Only agents a hook reports working reach the peek, collapsed to one
+        // orb per agent kind; all concurrent sessions and open agents appear in
+        // the expanded overlay.
         agents.$active
             .map { active -> [Int] in
-                let working = active.filter(\.isHookReported)
-                return [working.count, working.filter(\.needsAttention).count]
+                let compact = AgentActivityService.compactPeekActivities(from: active)
+                return [compact.count, compact.filter(\.needsAttention).count]
             }
             .removeDuplicates()
             .sink { [weak self] counts in
@@ -297,8 +298,13 @@ final class AppEnvironment: ObservableObject {
         )
         .sink { [weak self] isExpanded, tab, mirrorPresented in
             guard let self else { return }
-            if !isExpanded && mirrorPresented {
-                self.cameraMirror.dismiss()
+            if !isExpanded {
+                if mirrorPresented {
+                    self.cameraMirror.dismiss()
+                }
+                if self.commandPalette.isPresented {
+                    self.commandPalette.dismiss()
+                }
             }
             self.syncPanelScopedServices(
                 self.settings.preferences,

@@ -10,6 +10,7 @@ struct AgentUsageRoots: Equatable {
     var antigravitySummariesDB: URL?
     var antigravityConfig: URL?
     var antigravityAppStorage: URL?
+    var antigravityLog: URL?
     var claudeAppHistory: URL
     /// Claude Code's cached account profile, for the plan name.
     var claudeProfile: URL?
@@ -21,6 +22,7 @@ struct AgentUsageRoots: Equatable {
         antigravitySummariesDB: URL? = nil,
         antigravityConfig: URL? = nil,
         antigravityAppStorage: URL? = nil,
+        antigravityLog: URL? = nil,
         claudeAppHistory: URL,
         claudeProfile: URL? = nil
     ) {
@@ -30,6 +32,7 @@ struct AgentUsageRoots: Equatable {
         self.antigravitySummariesDB = antigravitySummariesDB
         self.antigravityConfig = antigravityConfig
         self.antigravityAppStorage = antigravityAppStorage
+        self.antigravityLog = antigravityLog
         self.claudeAppHistory = claudeAppHistory
         self.claudeProfile = claudeProfile
     }
@@ -79,6 +82,8 @@ struct AgentUsageRoots: Equatable {
         let antigravityConfig = antigravityConfigDir.appendingPathComponent("config.json")
         let antigravityAppStorage = home
             .appendingPathComponent("Library/Application Support/Antigravity/app_storage.json")
+        let antigravityLog = home
+            .appendingPathComponent("Library/Logs/Antigravity/language_server.log")
 
         return AgentUsageRoots(
             claude: unique(claude),
@@ -87,6 +92,7 @@ struct AgentUsageRoots: Equatable {
             antigravitySummariesDB: summariesDB,
             antigravityConfig: antigravityConfig,
             antigravityAppStorage: antigravityAppStorage,
+            antigravityLog: antigravityLog,
             claudeAppHistory: ClaudeAppLimitsReader.historyURL(home: home),
             claudeProfile: claudeConfigs.first.map { $0.appendingPathComponent(".claude.json") }
                 ?? home.appendingPathComponent(".claude.json")
@@ -133,6 +139,7 @@ final class AgentUsageLedger {
     private(set) var hasLogs: Set<UsageProvider> = []
     private(set) var codexLimits: ProviderLimits?
     private(set) var codexPlan: String?
+    private(set) var antigravityPlan: String?
 
     private var sessions: [String: AgentSession] = [:]
     private var cursors: [String: Cursor] = [:]
@@ -432,6 +439,7 @@ final class AgentUsageLedger {
         var hasLogs: [UsageProvider]
         var codexLimits: ProviderLimits?
         var codexPlan: String?
+        var antigravityPlan: String?
         var sessions: [AgentSession]
         fileprivate var cursors: [String: Cursor]
         var seenClaude: [String: Int]
@@ -460,6 +468,7 @@ final class AgentUsageLedger {
             hasLogs: Array(hasLogs),
             codexLimits: codexLimits,
             codexPlan: codexPlan,
+            antigravityPlan: antigravityPlan,
             sessions: Array(sessions.values),
             cursors: cursors,
             seenClaude: seenClaude,
@@ -481,12 +490,19 @@ final class AgentUsageLedger {
         hasLogs = Set(archive.hasLogs)
         codexLimits = archive.codexLimits
         codexPlan = archive.codexPlan
+        antigravityPlan = archive.antigravityPlan
         sessions = Dictionary(uniqueKeysWithValues: archive.sessions.map { ($0.id, $0) })
         cursors = archive.cursors
         seenClaude = archive.seenClaude
         seenAntigravity = archive.seenAntigravity
         prune(before: now.addingTimeInterval(-Self.horizon))
         hasUnsavedChanges = false
+    }
+
+    func setAntigravityPlan(_ plan: String?) {
+        guard let plan, !plan.isEmpty, antigravityPlan != plan else { return }
+        antigravityPlan = plan
+        hasUnsavedChanges = true
     }
 
     func markSaved() { hasUnsavedChanges = false }
@@ -799,7 +815,7 @@ final class AgentUsageScanner: @unchecked Sendable {
     /// only reread when it changes.
     private var profileModified: Date?
     private var claudePlan: String?
-    private var antigravityMetaModified: (Date?, Date?) = (nil, nil)
+    private var antigravityMetaModified: (Date?, Date?, Date?) = (nil, nil, nil)
     private var antigravityBadge: String?
 
     init(roots: AgentUsageRoots, cacheURL: URL? = nil) {
@@ -811,12 +827,12 @@ final class AgentUsageScanner: @unchecked Sendable {
         queue.async { [self] in
             restoreIfNeeded(now: now)
             ledger.scan(roots, now: now)
-            saveIfDue(now: now)
             let claudeLimits = (try? Data(contentsOf: roots.claudeAppHistory))
                 .flatMap(ClaudeAppLimitsReader.samples(from:))
                 .flatMap { ClaudeAppLimitsReader.limits(from: $0, now: now) }
             refreshClaudePlan()
             refreshAntigravityBadge()
+            saveIfDue(now: now)
             completion(ledger.snapshot(
                 now: now,
                 claudeLimits: claudeLimits,
@@ -841,11 +857,27 @@ final class AgentUsageScanner: @unchecked Sendable {
         let storageMod = roots.antigravityAppStorage.flatMap {
             try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         }
-        guard configMod != antigravityMetaModified.0 || storageMod != antigravityMetaModified.1 else { return }
-        antigravityMetaModified = (configMod, storageMod)
+        let logMod = roots.antigravityLog.flatMap {
+            try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        }
+        guard configMod != antigravityMetaModified.0
+                || storageMod != antigravityMetaModified.1
+                || logMod != antigravityMetaModified.2
+                || antigravityBadge == nil
+        else { return }
+        antigravityMetaModified = (configMod, storageMod, logMod)
         let configData = roots.antigravityConfig.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
         let storageData = roots.antigravityAppStorage.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
-        antigravityBadge = AntigravityConfigReader.badge(configData: configData, appStorageData: storageData)
+        let logData = roots.antigravityLog.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+        if let logData, let detected = AntigravityConfigReader.planFromLog(logData) {
+            ledger.setAntigravityPlan(detected)
+        }
+        antigravityBadge = AntigravityConfigReader.badge(
+            configData: configData,
+            appStorageData: storageData,
+            logData: logData,
+            cachedPlan: ledger.antigravityPlan
+        )
     }
 
     /// Drops everything read, so a stopped feature holds no usage in memory —
@@ -855,7 +887,7 @@ final class AgentUsageScanner: @unchecked Sendable {
             ledger = AgentUsageLedger()
             profileModified = nil
             claudePlan = nil
-            antigravityMetaModified = (nil, nil)
+            antigravityMetaModified = (nil, nil, nil)
             antigravityBadge = nil
             hasRestored = false
             lastSavedAt = nil

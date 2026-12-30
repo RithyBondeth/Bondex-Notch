@@ -364,9 +364,15 @@ private struct ProviderUsageCard: View {
     private func badgeHelp(for plan: String) -> String {
         guard provider == .antigravity else { return "\(provider.displayName) \(plan) plan" }
         switch plan {
+        case "Pro": return "Google AI Pro plan."
+        case "Ultra": return "Google AI Ultra plan."
+        case "Plus": return "Google AI Plus plan."
+        case "Free": return "Antigravity Free plan."
+        case "Team": return "Gemini for business Team plan."
+        case "Enterprise": return "Gemini Enterprise plan."
         case "Credits": return "AI credit overages enabled in Antigravity settings."
         case "Cloud": return "Signed in with a Google Cloud / Enterprise account."
-        default: return "\(provider.displayName) \(plan)"
+        default: return "\(provider.displayName) \(plan) plan"
         }
     }
 

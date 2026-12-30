@@ -61,16 +61,28 @@ struct NotchRootView: View {
 
     /// Luminous wing accent for the active peek strip.
     private var peekGlowAccent: Color {
-        if let hud = notch.systemHUD {
-            return Theme.systemHUDTint(for: hud)
+        switch notch.peekContent {
+        case .systemHUD:
+            if let hud = notch.systemHUD {
+                return Theme.systemHUDTint(for: hud)
+            }
+            return accent
+        case .banner:
+            return notch.banner?.tint ?? accent
+        case .agent:
+            return hasAttention ? Theme.attention : accent
+        case .meeting:
+            return Color(red: 0.29, green: 0.62, blue: 0.98)
+        case .buddy:
+            return Color(red: 0.34, green: 0.80, blue: 0.56)
+        case .focus, .live, .privacy:
+            return accent
+        case .media:
+            if let artwork = nowPlaying.nowPlaying?.artwork {
+                return ArtworkColor.ambientColor(for: artwork, fallback: accent)
+            }
+            return accent
         }
-        if let banner = notch.banner {
-            return banner.tint
-        }
-        if hasAttention {
-            return Theme.attention
-        }
-        return ambientAccent
     }
 
     private var hasAttention: Bool {

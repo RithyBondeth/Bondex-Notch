@@ -41,10 +41,12 @@ struct PeekView: View {
     /// know the end of. Playback is one hover away in the panel; the agent, once
     /// it stops, is gone.
     ///
-    /// Agents that are merely open never appear here; the expanded panel lists
-    /// them. Mirrors `NotchViewModel.workingAgentCount`, which sized the strip.
+    /// Agents that are merely open never appear here, and concurrent sessions
+    /// of the same agent collapse to a single orb + clock in the compact notch
+    /// (all individual sessions live in the expanded overlay). Mirrors
+    /// `NotchViewModel.workingAgentCount`, which sized the strip.
     private var workingAgents: [AgentActivity] {
-        agents.active.filter(\.isHookReported)
+        AgentActivityService.compactPeekActivities(from: agents.active)
     }
     private var currentLive: LiveActivity? { liveActivities.active.first }
 

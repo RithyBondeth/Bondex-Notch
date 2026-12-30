@@ -34,6 +34,42 @@ enum PeekContent: Equatable {
     case banner
 }
 
+/// Standing live activities that can run concurrently and compete for the
+/// compact notch peek. Users can pin any active source directly from the
+/// expanded notch without opening Settings.
+enum LivePeekSource: String, CaseIterable, Identifiable, Equatable {
+    case media
+    case agent
+    case focus
+    case meeting
+    case buddy
+    case live
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .media: return "Playing"
+        case .agent: return "Agents"
+        case .focus: return "Focus"
+        case .meeting: return "Meeting"
+        case .buddy: return "Buddy"
+        case .live: return "Live"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .media: return "music.note"
+        case .agent: return RobotGlyph.symbolName
+        case .focus: return "timer"
+        case .meeting: return "calendar.badge.clock"
+        case .buddy: return "leaf.fill"
+        case .live: return "waveform.path.ecg"
+        }
+    }
+}
+
 /// The values shown beside the notch when a hardware control or system toggle
 /// changes.
 struct SystemHUDPresentation: Equatable {

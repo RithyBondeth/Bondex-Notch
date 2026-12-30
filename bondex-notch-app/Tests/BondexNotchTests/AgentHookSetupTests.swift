@@ -551,4 +551,73 @@ final class AgentHookSetupTests: XCTestCase {
         )
         XCTAssertEqual(target?.file, custom.appendingPathComponent("hooks.json"))
     }
+
+    // MARK: Cursor & Auto-Sync
+
+    func testCursorFreshInstallAndRemovalUsesFlatHooksAndPreservesSiblings() throws {
+        let cursor = try setup(.cursor)
+        let existing = """
+        {
+          "hooks": {
+            "stop": [
+              {
+                "command": "'/usr/local/bin/other-hook' stop",
+                "timeout": 2,
+                "type": "command"
+              }
+            ]
+          },
+          "version": 1
+        }
+        """
+        try write(existing, to: cursor)
+        XCTAssertEqual(cursor.state(), .notSetUp)
+
+        let change = try cursor.install()
+        guard case .updated(let added, let repointed, _, _) = change else {
+            return XCTFail("expected update, got \(change)")
+        }
+        XCTAssertEqual(added, cursor.target.events)
+        XCTAssertEqual(repointed, 0)
+        XCTAssertEqual(cursor.state(), .ready)
+
+        let root = try read(cursor)
+        XCTAssertEqual(root["version"], .number("1"))
+        let stopEntries = try XCTUnwrap(root["hooks"]?["stop"]?.arrayValue)
+        XCTAssertEqual(stopEntries.count, 2)
+        XCTAssertEqual(stopEntries[0]["command"], .string("'/usr/local/bin/other-hook' stop"))
+        XCTAssertEqual(stopEntries[1]["command"], .string(cursor.command))
+        XCTAssertNil(stopEntries[1]["hooks"], "Cursor uses flat hook entries under hooks.<event>")
+
+        let removed = try cursor.remove()
+        guard case .updated(_, _, let removedCount, _) = removed else {
+            return XCTFail("expected removal, got \(removed)")
+        }
+        XCTAssertEqual(removedCount, cursor.target.events.count)
+        XCTAssertEqual(cursor.state(), .notSetUp)
+
+        let after = try read(cursor)
+        XCTAssertEqual(after["hooks"]?["stop"]?.arrayValue?.count, 1)
+    }
+
+    func testSyncInstalledAgentsWiresNonTrustAgentsAndRespectsCodexOptIn() throws {
+        // Create config directories for Claude, Antigravity, Cursor, and Codex.
+        for kind in [AgentKind.claude, .antigravity, .cursor, .codex] {
+            let target = try XCTUnwrap(AgentHookSetup.Target.standard(for: kind, home: home, environment: [:]))
+            try FileManager.default.createDirectory(at: target.agentDirectory, withIntermediateDirectories: true)
+        }
+
+        let synced = AgentHookSetup.syncInstalledAgents(
+            home: home,
+            environment: [:],
+            binaryPath: binary
+        )
+
+        XCTAssertEqual(Set(synced), Set([.claude, .antigravity, .cursor]))
+        XCTAssertEqual(try setup(.antigravity, createDirectory: false).state(), .ready)
+        XCTAssertEqual(try setup(.claude, createDirectory: false).state(), .ready)
+        XCTAssertEqual(try setup(.cursor, createDirectory: false).state(), .ready)
+        // Codex asks to trust new hooks, so auto-sync does not install unprompted.
+        XCTAssertEqual(try setup(.codex, createDirectory: false).state(), .notSetUp)
+    }
 }

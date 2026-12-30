@@ -26,6 +26,7 @@ struct ExpandedView: View {
     @ObservedObject private var focusMode: FocusModeService
     @ObservedObject private var audioRouting: AudioRoutingService
     @ObservedObject private var cameraMirror: CameraMirrorService
+    @ObservedObject private var nowPlaying: NowPlayingService
     @ObservedObject private var shelf: ShelfService
     @ObservedObject private var updates: UpdateService
 
@@ -38,6 +39,7 @@ struct ExpandedView: View {
         self.focusMode = environment.focusMode
         self.audioRouting = environment.audioRouting
         self.cameraMirror = environment.cameraMirror
+        self.nowPlaying = environment.nowPlaying
         self.shelf = environment.shelf
         self.updates = environment.updates
     }
@@ -87,8 +89,33 @@ struct ExpandedView: View {
                     // Swapping tabs is a content change, so it gets the content
                     // curve rather than the panel's.
                     .animation(Motion.content(settings.motion), value: notch.tab)
+
+                    if notch.activeLivePeekSources.count >= 2 {
+                        LivePeekSwitcherBar(
+                            sources: notch.activeLivePeekSources,
+                            activeSource: notch.resolvedLivePeekSource,
+                            pinnedSource: notch.preferredPeekSource,
+                            agentNeedsAttention: notch.attentionAgentCount > 0,
+                            mediaTint: ArtworkColor.ambientColor(
+                                for: nowPlaying.nowPlaying?.artwork,
+                                fallback: accent
+                            ),
+                            accent: accent,
+                            motion: settings.motion
+                        ) { selected in
+                            Haptics.alignment()
+                            withAnimation(Motion.tabPill(settings.motion)) {
+                                notch.selectPreferredPeekSource(selected)
+                            }
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
                 }
             }
+            .animation(
+                Motion.content(settings.motion),
+                value: notch.activeLivePeekSources.count >= 2
+            )
         }
         .padding(.horizontal, Theme.contentPadding)
         .padding(.bottom, Theme.contentPadding)
@@ -536,6 +563,246 @@ private struct TabTile: View {
         .help(tab.title)
         .accessibilityLabel(tab.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+// MARK: - Inline live-notch switcher
+
+/// Appears automatically along the bottom of the expanded notch only when 2 or
+/// more standing live activities run concurrently (e.g. Music + Agents + Buddy),
+/// letting the user choose which one occupies the compact notch without opening
+/// Settings.
+private struct LivePeekSwitcherBar: View {
+    let sources: [LivePeekSource]
+    let activeSource: LivePeekSource?
+    let pinnedSource: LivePeekSource?
+    let agentNeedsAttention: Bool
+    let mediaTint: Color
+    let accent: Color
+    let motion: Motion.Speed
+    let onSelect: (LivePeekSource?) -> Void
+
+    @Namespace private var activePill
+    @State private var isHoveringAuto = false
+
+    private let trayShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+
+    private var activeTint: Color {
+        guard let activeSource else { return accent }
+        return tint(for: activeSource)
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(activeTint)
+                    .frame(width: 5, height: 5)
+                    .shadow(color: activeTint.opacity(0.8), radius: 3)
+
+                Text("Notch")
+                    .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                    .foregroundStyle(Theme.tertiaryText)
+            }
+            .padding(.leading, 4)
+            .fixedSize()
+            .help("Choose which live activity appears in the compact notch")
+
+            ScrollingStack(axis: .horizontal, spacing: 4) {
+                ForEach(sources) { source in
+                    LivePeekSourcePill(
+                        source: source,
+                        isActive: activeSource == source,
+                        isPinned: pinnedSource == source,
+                        needsAttention: source == .agent && agentNeedsAttention,
+                        tint: tint(for: source),
+                        namespace: activePill
+                    ) {
+                        onSelect(source)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                onSelect(nil)
+            } label: {
+                Text("Auto")
+                    .font(.system(size: Theme.TextSize.micro, weight: .semibold))
+                    .foregroundStyle(
+                        pinnedSource == nil
+                            ? Theme.tertiaryText
+                            : (isHoveringAuto ? Theme.primaryText : Theme.secondaryText)
+                    )
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(
+                                pinnedSource == nil
+                                    ? Color.white.opacity(0.05)
+                                    : Color.white.opacity(isHoveringAuto ? 0.14 : 0.08)
+                            )
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                Color.white.opacity(pinnedSource == nil ? 0.07 : 0.16),
+                                lineWidth: 0.65
+                            )
+                    )
+            }
+            .buttonStyle(NotchTileButtonStyle(pressedScale: 0.94))
+            .disabled(pinnedSource == nil)
+            .fixedSize()
+            .onHover { isHoveringAuto = $0 }
+            .animation(Motion.hover, value: isHoveringAuto)
+            .help(
+                pinnedSource == nil
+                    ? "Automatic notch priority active"
+                    : "Return to automatic notch priority"
+            )
+            .accessibilityLabel(
+                pinnedSource == nil
+                    ? "Automatic notch priority active"
+                    : "Reset active notch to Automatic"
+            )
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 3.5)
+        .frame(maxWidth: .infinity)
+        .background(
+            trayShape.fill(
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.black.opacity(0.42), location: 0),
+                        .init(color: Color.white.opacity(0.03), location: 0.52),
+                        .init(color: Color.white.opacity(0.05), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+        )
+        .overlay(
+            trayShape.strokeBorder(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.06), Color.white.opacity(0.14)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.7
+            )
+        )
+        .animation(Motion.tabPill(motion), value: activeSource)
+        .animation(Motion.tabPill(motion), value: pinnedSource)
+    }
+
+    private func tint(for source: LivePeekSource) -> Color {
+        switch source {
+        case .media: return mediaTint
+        case .agent: return agentNeedsAttention ? Theme.attention : accent
+        case .focus: return accent
+        case .meeting: return Color(red: 0.29, green: 0.62, blue: 0.98)
+        case .buddy: return Color(red: 0.34, green: 0.80, blue: 0.56)
+        case .live: return accent
+        }
+    }
+}
+
+private struct LivePeekSourcePill: View {
+    let source: LivePeekSource
+    let isActive: Bool
+    let isPinned: Bool
+    let needsAttention: Bool
+    let tint: Color
+    let namespace: Namespace.ID
+    let action: () -> Void
+
+    @State private var isHovering = false
+    private let pillShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                SymbolIcon(name: source.systemImage, size: 8.5, weight: .semibold)
+                    .foregroundStyle(isActive || needsAttention ? tint : Theme.secondaryText)
+                    .frame(width: 11, height: 11)
+
+                Text(source.title)
+                    .font(.system(
+                        size: Theme.TextSize.caption,
+                        weight: isActive ? .semibold : .medium
+                    ))
+                    .foregroundStyle(
+                        isActive ? Theme.primaryText : (isHovering ? Theme.primaryText : Theme.secondaryText)
+                    )
+                    .lineLimit(1)
+                    .fixedSize()
+
+                if isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(tint)
+                        .transition(.scale.combined(with: .opacity))
+                } else if needsAttention && !isActive {
+                    Circle()
+                        .fill(Theme.attention)
+                        .frame(width: 4, height: 4)
+                        .shadow(color: Theme.attention.opacity(0.8), radius: 2.5)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background {
+                if isActive {
+                    pillShape
+                        .fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.white.opacity(0.13), location: 0),
+                                    .init(color: tint.opacity(0.24), location: 0.3),
+                                    .init(color: tint.opacity(0.11), location: 1)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(
+                            pillShape.strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.32), tint.opacity(0.45)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                        )
+                        .shadow(color: tint.opacity(0.18), radius: 5, y: 1)
+                        .matchedGeometryEffect(id: "livePeekActive", in: namespace)
+                } else {
+                    pillShape
+                        .fill(Color.white.opacity(isHovering ? 0.10 : 0.035))
+                        .overlay(
+                            pillShape.strokeBorder(
+                                Color.white.opacity(isHovering ? 0.16 : 0.06),
+                                lineWidth: 0.6
+                            )
+                        )
+                }
+            }
+            .contentShape(pillShape)
+            .animation(Motion.hover, value: isHovering)
+        }
+        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.95))
+        .onHover { isHovering = $0 }
+        .help(
+            isPinned
+                ? "\(source.title) is pinned in the compact notch until it ends"
+                : "Show \(source.title) in the compact notch"
+        )
+        .accessibilityLabel("Show \(source.title) in compact notch")
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
 

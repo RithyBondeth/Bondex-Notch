@@ -80,9 +80,15 @@ final class NotchViewModel: ObservableObject {
     private let settings: SettingsStore
     private let events: EventCenter
 
+    /// Optional standing live activity chosen by the user to own the compact
+    /// notch when multiple live activities are running concurrently.
+    /// `nil` uses Bondex's automatic priority order; clears back to `nil`
+    /// automatically once the chosen activity finishes.
+    @Published private(set) var preferredPeekSource: LivePeekSource?
+
     /// Kept in sync by whoever owns the media service, so `peek` can turn on
     /// without this type depending on the service directly.
-    var hasLiveActivity = false {
+    @Published var hasLiveActivity = false {
         didSet {
             guard hasLiveActivity != oldValue else { return }
             refreshIdleState()
@@ -136,14 +142,14 @@ final class NotchViewModel: ObservableObject {
         }
     }
 
-    var hasFocusTimer = false {
+    @Published var hasFocusTimer = false {
         didSet {
             guard hasFocusTimer != oldValue else { return }
             refreshIdleState()
         }
     }
 
-    var hasUpcomingMeeting = false {
+    @Published var hasUpcomingMeeting = false {
         didSet {
             guard hasUpcomingMeeting != oldValue else { return }
             refreshIdleState()
@@ -153,34 +159,77 @@ final class NotchViewModel: ObservableObject {
     /// The wellness buddy has been watching an unbroken stretch long enough to
     /// ask for a break. It is the quiet alternative to an alert: the buddy
     /// appears beside the notch, wilting, until you step away or snooze it.
-    var buddyNeedsBreak = false {
+    @Published var buddyNeedsBreak = false {
         didSet {
             guard buddyNeedsBreak != oldValue else { return }
             refreshIdleState()
         }
     }
 
+    /// All currently active, preference-enabled standing live activities that
+    /// can be displayed in the compact notch peek.
+    var activeLivePeekSources: [LivePeekSource] {
+        var sources: [LivePeekSource] = []
+        if showsMediaInPeek { sources.append(.media) }
+        if showsAgents { sources.append(.agent) }
+        if showsFocusTimer { sources.append(.focus) }
+        if showsUpcomingMeeting { sources.append(.meeting) }
+        if showsBuddy { sources.append(.buddy) }
+        if showsLiveActivities { sources.append(.live) }
+        return sources
+    }
+
+    /// The standing live activity that currently owns the compact notch
+    /// (honoring `preferredPeekSource` while active, otherwise falling back to
+    /// automatic priority).
+    var resolvedLivePeekSource: LivePeekSource? {
+        if let preferred = preferredPeekSource,
+           activeLivePeekSources.contains(preferred) {
+            return preferred
+        }
+        if showsFocusTimer { return .focus }
+        if showsUpcomingMeeting { return .meeting }
+        if showsBuddy { return .buddy }
+        if showsLiveActivities { return .live }
+        if showsAgents { return .agent }
+        if showsMediaInPeek { return .media }
+        return nil
+    }
+
+    /// Pins the compact notch to a specific currently active live source, or
+    /// passes `nil` to return to automatic priority.
+    func selectPreferredPeekSource(_ source: LivePeekSource?) {
+        if let source {
+            guard activeLivePeekSources.contains(source) else { return }
+            guard preferredPeekSource != source else { return }
+            preferredPeekSource = source
+        } else {
+            guard preferredPeekSource != nil else { return }
+            preferredPeekSource = nil
+        }
+        refreshIdleState()
+    }
+
     /// What the peek is carrying, which is what decides its width — and, since
     /// `PeekView` renders from this, what it shows.
     ///
-    /// Direct hardware feedback outranks a banner, which outranks live progress,
-    /// agents and playback: the more immediate signal gets the limited space.
-    ///
-    /// Each source is gated by its own preference *here*, the same way
-    /// `idleState` gates it. They used to disagree: the meeting service also
-    /// runs for Smart Profiles with "Upcoming meetings" switched off, and an
-    /// ungated meeting then took over a peek that was open for playback.
+    /// Transient hardware feedback, privacy indicators, notification banners,
+    /// and urgent agent prompts briefly outrank standing live activities, then
+    /// return automatically to the user's chosen activity (or Auto priority).
     var peekContent: PeekContent {
         if systemHUD != nil { return .systemHUD }
         if privacyActivity.isActive { return .privacy }
         if banner != nil { return .banner }
         if showsAgentAttention { return .agent(agents: workingAgentCount) }
-        if showsFocusTimer { return .focus }
-        if showsUpcomingMeeting { return .meeting }
-        if showsBuddy { return .buddy }
-        if showsLiveActivities { return .live }
-        if showsAgents { return .agent(agents: workingAgentCount) }
-        return .media
+
+        switch resolvedLivePeekSource {
+        case .focus: return .focus
+        case .meeting: return .meeting
+        case .buddy: return .buddy
+        case .live: return .live
+        case .agent: return .agent(agents: workingAgentCount)
+        case .media, nil: return .media
+        }
     }
 
     private var showsFocusTimer: Bool {
@@ -510,6 +559,13 @@ final class NotchViewModel: ObservableObject {
     }
 
     private func refreshIdleState() {
+        // Once a user-pinned live activity finishes (or its feature is turned
+        // off), clear the pin cleanly back to Auto so the next active source
+        // takes over without getting stranded.
+        if let preferred = preferredPeekSource,
+           !activeLivePeekSources.contains(preferred) {
+            preferredPeekSource = nil
+        }
         guard !state.isExpanded else { return }
         let target = idleState
         let animation = target == .collapsed

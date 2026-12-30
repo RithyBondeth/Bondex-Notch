@@ -103,8 +103,8 @@ struct Preferences: Codable, Equatable {
     /// Temporarily conceal the notch while Mission Control or Exposé overview
     /// is open so Space titles stay unobstructed (remains visible during file drags).
     var hideInMissionControl = true
-    /// Trackpad and scroll-wheel gestures on the notch (swipe down to open,
-    /// swipe up to close, swipe sideways to switch tabs or skip tracks).
+    /// Trackpad gestures on the notch (swipe up to close, swipe sideways to
+    /// switch tabs or skip tracks). Scrolling down never opens the overlay.
     var gesturesEnabled = true
     /// How long the pointer has to dwell on the notch before it opens.
     ///

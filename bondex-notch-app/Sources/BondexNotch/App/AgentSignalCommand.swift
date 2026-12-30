@@ -244,12 +244,15 @@ enum AgentHookInput {
 
         let rawSessionID = (object["session_id"] as? String)
             ?? (object["sessionId"] as? String)
+            ?? (object["conversation_id"] as? String)
             ?? (object["conversationId"] as? String)
+            ?? (object["generation_id"] as? String)
             ?? (object["thread_id"] as? String)
         let sessionID = AgentActivityService.sanitizeSessionID(rawSessionID)
 
         let rawCwd = clean(object["cwd"] as? String)
             ?? clean((object["workspacePaths"] as? [String])?.first)
+            ?? clean((object["workspace_roots"] as? [String])?.first)
         let cwd = rawCwd.flatMap { $0.hasPrefix("/") ? $0 : nil }
         let project = cwd.flatMap(AgentProjectName.name(fromPath:))
 
@@ -261,7 +264,7 @@ enum AgentHookInput {
 
         let resolved: AgentHookAction
         switch event {
-        case "PreToolUse":
+        case "PreToolUse", "preToolUse":
             if let tool = toolName {
                 // Tools whose whole purpose is to hand the turn back to the user.
                 if let waiting = waitingMessage(tool: tool) {
@@ -272,13 +275,13 @@ enum AgentHookInput {
             } else {
                 resolved = .busy(status: nil)
             }
-        case "PostToolUse":
+        case "PostToolUse", "postToolUse", "postToolUseFailure":
             if let tool = toolName {
                 resolved = .busy(status: status(tool: tool, input: toolInput))
             } else {
                 resolved = .busy(status: nil)
             }
-        case "UserPromptSubmit", "PreInvocation", "PostInvocation":
+        case "UserPromptSubmit", "PreInvocation", "PostInvocation", "beforeSubmitPrompt", "afterAgentThought":
             resolved = .busy(status: "Thinking")
         case "PermissionRequest":
             // Claude Code or Codex is showing an approval dialog for this tool.
@@ -290,7 +293,7 @@ enum AgentHookInput {
         case "Notification":
             resolved = notificationAction(object)
         // StopFailure: the turn ended on an API error, which sends no Stop.
-        case "Stop", "StopFailure", "SessionEnd":
+        case "Stop", "StopFailure", "SessionEnd", "stop", "sessionEnd":
             resolved = .idle
         default:
             resolved = .ignore
@@ -351,7 +354,7 @@ enum AgentHookInput {
             ?? (input["AbsolutePath"] as? String)
 
         switch tool {
-        case "Bash", "run_command":
+        case "Bash", "run_command", "Shell", "run_terminal_cmd":
             let command = clean(input["command"] as? String)
                 ?? clean(input["CommandLine"] as? String)
             guard let command, !command.isEmpty else {

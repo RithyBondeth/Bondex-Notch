@@ -39,12 +39,14 @@ struct AgentKind: Hashable, Identifiable, Sendable {
     static let claude = AgentKind(known: "claude")
     static let codex = AgentKind(known: "codex")
     static let antigravity = AgentKind(known: "antigravity")
+    static let cursor = AgentKind(known: "cursor")
+    static let gemini = AgentKind(known: "gemini")
     static let opencode = AgentKind(known: "opencode")
     static let ollama = AgentKind(known: "ollama")
 
     /// The agents Bondex ships artwork and setup instructions for. Anything else
     /// still works; it just arrives without either.
-    static let known: [AgentKind] = [.claude, .codex, .antigravity, .opencode, .ollama]
+    static let known: [AgentKind] = [.claude, .codex, .antigravity, .cursor, .gemini, .opencode, .ollama]
 
     var isKnown: Bool { Self.known.contains(self) }
 
@@ -53,6 +55,8 @@ struct AgentKind: Hashable, Identifiable, Sendable {
         case Self.claude.id: return "Claude"
         case Self.codex.id: return "Codex"
         case Self.antigravity.id: return "Antigravity"
+        case Self.cursor.id: return "Cursor"
+        case Self.gemini.id: return "Gemini"
         // Lowercase is the project's own styling, not a typo.
         case Self.opencode.id: return "opencode"
         case Self.ollama.id: return "Ollama"
@@ -91,6 +95,8 @@ struct AgentKind: Hashable, Identifiable, Sendable {
         case Self.claude.id: return Color(red: 0.851, green: 0.467, blue: 0.341)
         case Self.codex.id: return Color(red: 0.42, green: 0.45, blue: 0.98)
         case Self.antigravity.id: return Color(red: 0.30, green: 0.56, blue: 0.98)
+        case Self.cursor.id: return Color(red: 0.90, green: 0.92, blue: 0.96)
+        case Self.gemini.id: return Color(red: 0.36, green: 0.62, blue: 1.0)
         case Self.opencode.id: return Color(red: 0.94, green: 0.94, blue: 0.96)
         case Self.ollama.id: return Color(red: 0.86, green: 0.86, blue: 0.88)
         // Unknown agents borrow the generic mark, so they borrow its colour too.
@@ -107,6 +113,7 @@ struct AgentKind: Hashable, Identifiable, Sendable {
     var executableName: String {
         switch id {
         case Self.antigravity.id: return "Antigravity"
+        case Self.cursor.id: return "Cursor"
         default: return id
         }
     }
@@ -114,6 +121,8 @@ struct AgentKind: Hashable, Identifiable, Sendable {
     var alternateExecutableNames: [String] {
         switch id {
         case Self.antigravity.id: return ["agy"]
+        case Self.cursor.id: return ["cursor-agent"]
+        case Self.gemini.id: return ["Gemini"]
         default: return []
         }
     }
@@ -417,6 +426,42 @@ final class AgentActivityService: ObservableObject {
         announceNewWaits(in: fresh)
         if fresh != active { active = fresh }
         scheduleExpiry()
+    }
+
+    /// Collapses concurrent hook-reported sessions of the same agent into one
+    /// compact notch entry per `AgentKind`.
+    ///
+    /// Keeps the compact notch uncluttered — one orb and one clock per agent
+    /// kind — while the expanded overlay (`AgentActivityCard`) continues to
+    /// list every concurrent session with its individual project and status.
+    /// When any sibling session of the same agent needs attention, the compact
+    /// entry surfaces that prompt; otherwise it tracks the earliest `startedAt`
+    /// so the single clock stays steady as sibling sessions come and go.
+    nonisolated static func compactPeekActivities(from active: [AgentActivity]) -> [AgentActivity] {
+        var result: [AgentActivity] = []
+        var indexByKind: [AgentKind: Int] = [:]
+
+        for activity in active where activity.isHookReported {
+            if let index = indexByKind[activity.kind] {
+                var existing = result[index]
+                if activity.startedAt < existing.startedAt {
+                    existing.startedAt = activity.startedAt
+                }
+                if activity.needsAttention && !existing.needsAttention {
+                    existing.needsAttention = true
+                    existing.status = activity.status
+                }
+                result[index] = existing
+            } else {
+                var collapsed = activity
+                // Stable per-agent identity so the orb animation never resets
+                // when one concurrent session stops while another continues.
+                collapsed.sessionID = nil
+                indexByKind[activity.kind] = result.count
+                result.append(collapsed)
+            }
+        }
+        return result
     }
 
     /// Whether a signal still describes a live agent.
@@ -861,6 +906,10 @@ final class AgentActivityService: ObservableObject {
             return ["com.openai.codex", "com.openai.chat"]
         case AgentKind.antigravity.id:
             return ["com.google.antigravity"]
+        case AgentKind.cursor.id:
+            return ["com.todesktop.230313mzl4w4u92"]
+        case AgentKind.gemini.id:
+            return ["com.google.GeminiMacOS"]
         default:
             return []
         }

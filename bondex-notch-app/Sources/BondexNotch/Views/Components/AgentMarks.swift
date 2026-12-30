@@ -56,6 +56,8 @@ enum AgentMarks {
         switch kind {
         case .codex: return codex(in: box)
         case .antigravity: return antigravity(in: box)
+        case .cursor: return cursor(in: box)
+        case .gemini: return gemini(in: box)
         case .opencode: return opencode(in: box)
         default: return ollama(in: box)
         }
@@ -148,6 +150,38 @@ enum AgentMarks {
             control1: unit(0.24, 0.68, box),
             control2: unit(0.31, 0.08, box)
         )
+        path.closeSubpath()
+        return path
+    }
+
+    /// Cursor: isometric 3D hexagon cube with the signature pointer cutout.
+    private static func cursor(in box: CGRect) -> CGPath {
+        let path = CGMutablePath()
+        // Outer hexagon.
+        path.move(to: unit(0.50, 0.04, box))
+        path.addLine(to: unit(0.92, 0.27, box))
+        path.addLine(to: unit(0.92, 0.73, box))
+        path.addLine(to: unit(0.50, 0.96, box))
+        path.addLine(to: unit(0.08, 0.73, box))
+        path.addLine(to: unit(0.08, 0.27, box))
+        path.closeSubpath()
+        // Inner right-leaning cursor wedge cutout.
+        path.move(to: unit(0.16, 0.30, box))
+        path.addLine(to: unit(0.84, 0.30, box))
+        path.addLine(to: unit(0.50, 0.88, box))
+        path.addLine(to: unit(0.50, 0.50, box))
+        path.closeSubpath()
+        return path
+    }
+
+    /// Gemini: four-point concave sparkle star.
+    private static func gemini(in box: CGRect) -> CGPath {
+        let path = CGMutablePath()
+        path.move(to: unit(0.50, 0.04, box))
+        path.addQuadCurve(to: unit(0.96, 0.50, box), control: unit(0.54, 0.46, box))
+        path.addQuadCurve(to: unit(0.50, 0.96, box), control: unit(0.54, 0.54, box))
+        path.addQuadCurve(to: unit(0.04, 0.50, box), control: unit(0.46, 0.54, box))
+        path.addQuadCurve(to: unit(0.50, 0.04, box), control: unit(0.46, 0.46, box))
         path.closeSubpath()
         return path
     }

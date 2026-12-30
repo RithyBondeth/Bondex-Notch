@@ -360,10 +360,21 @@ enum PreviewRenderer {
         environment.notch.collapse()
         if !render(environment, named: "peek-agents-three", into: directory) { failures += 1 }
 
-        // The expanded detail those marks open into, with both agents listed.
+        // The expanded detail those marks open into, with agents and playback
+        // both active (exercising the inline active-notch switcher bar).
         environment.notch.tab = .home
         environment.notch.expand()
         if !render(environment, named: "expanded-home-agents", into: directory) { failures += 1 }
+
+        // Three concurrent live activities (Playing + Agents + Buddy) with
+        // Playing explicitly pinned in the inline notch switcher.
+        environment.notch.buddyNeedsBreak = true
+        environment.notch.selectPreferredPeekSource(.media)
+        if !render(environment, named: "expanded-live-switcher-pinned", into: directory) {
+            failures += 1
+        }
+        environment.notch.selectPreferredPeekSource(nil)
+        environment.notch.buddyNeedsBreak = false
 
         // One agent stopped at a permission prompt while another works: the
         // waiting one leads, amber, with "Needs you" in place of its clock.
@@ -674,7 +685,7 @@ enum PreviewRenderer {
                         sessionsWeek: 18,
                         cacheShare: 0.97
                     ),
-                    plan: "Credits",
+                    plan: "Pro",
                     model: "gemini-4-neon-xhigh",
                     lastActivity: now.addingTimeInterval(-15),
                     hasLogs: true
