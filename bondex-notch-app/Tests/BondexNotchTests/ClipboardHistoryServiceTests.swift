@@ -91,10 +91,15 @@ final class ClipboardHistoryServiceTests: XCTestCase {
 
     func testSearchMatchesTextAndLinkMetadata() {
         let text = ClipboardHistoryItem(content: .text("Project launch notes"))
+        let colonNote = ClipboardHistoryItem(content: .text("todo: verify release"))
         let link = ClipboardHistoryItem(content: .text("https://example.com/docs"))
 
         XCTAssertTrue(text.matches("LAUNCH"))
         XCTAssertTrue(link.matches("link"))
+        XCTAssertEqual(link.detail, "Link")
+        XCTAssertEqual(link.systemImage, "link")
+        XCTAssertNotEqual(colonNote.detail, "Link")
+        XCTAssertEqual(colonNote.systemImage, "text.alignleft")
         XCTAssertFalse(text.matches("invoice"))
     }
 
@@ -135,13 +140,16 @@ final class ClipboardAccessTests: XCTestCase {
     }
 
     func testCaptureResumesOnceAllowed() {
-        var access = ClipboardAccess.asksEveryTime
-        let service = ClipboardHistoryService(pasteboard: pasteboard, readAccess: { _ in access })
+        @MainActor final class AccessBox {
+            var value = ClipboardAccess.asksEveryTime
+        }
+        let access = AccessBox()
+        let service = ClipboardHistoryService(pasteboard: pasteboard, readAccess: { _ in access.value })
         copy("first")
         service.captureIfChanged()
         XCTAssertTrue(service.items.isEmpty)
 
-        access = .allowed
+        access.value = .allowed
         copy("second")
         service.captureIfChanged()
         XCTAssertEqual(service.items.map(\.title), ["second"])

@@ -129,7 +129,7 @@ struct PeekView: View {
                 .accessibilityHidden(true)
                 .transition(.scale.combined(with: .opacity))
         case .buddy:
-            BuddyMascot(energy: buddy.energy, isThirsty: buddy.isThirsty, frameRate: 12)
+            BuddyMascot(energy: buddy.energy, isThirsty: buddy.isThirsty, isAnimated: false)
                 .frame(width: 24, height: 24)
                 .accessibilityHidden(true)
                 .transition(.scale.combined(with: .opacity))

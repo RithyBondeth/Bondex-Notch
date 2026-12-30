@@ -15,9 +15,11 @@ struct BuddyMascot: View {
     var isThirsty = false
     /// Changes each time water is logged; a change plays a splash and a hop.
     var waterTick = 0
-    /// Frames per second while idling. Low in the peek, which sits over the
-    /// menu bar for as long as a break is due.
+    /// Frames per second while idling in the expanded Buddy tab.
     var frameRate: Double = 30
+    /// Continuous animation loop. Off in the persistent peek strip so an
+    /// un-snoozed break reminder over the menu bar uses 0% continuous CPU.
+    var isAnimated = true
     /// Follows the pointer with its eyes and hops when clicked. Off in the
     /// peek, where a click belongs to the notch.
     var isInteractive = false
@@ -34,23 +36,13 @@ struct BuddyMascot: View {
 
     var body: some View {
         GeometryReader { proxy in
-            TimelineView(.animation(minimumInterval: 1 / frameRate, paused: reduceMotion)) { timeline in
-                Canvas { context, size in
-                    let side = min(size.width, size.height)
-                    context.translateBy(
-                        x: (size.width - side) / 2,
-                        y: (size.height - side) / 2
-                    )
-                    context.scaleBy(x: side / Self.viewBox.width, y: side / Self.viewBox.height)
-                    context.translateBy(x: -Self.viewBox.minX, y: -Self.viewBox.minY)
-                    BuddyDrawing(
-                        energy: min(max(energy, 0), 1),
-                        isThirsty: isThirsty,
-                        time: reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate,
-                        splash: progress(since: splashStartedAt, over: Self.splashLength, at: timeline.date),
-                        reaction: progress(since: reactionStartedAt, over: Self.reactionLength, at: timeline.date),
-                        gaze: gaze
-                    ).draw(in: &context)
+            Group {
+                if isAnimated && !reduceMotion {
+                    TimelineView(.animation(minimumInterval: 1 / frameRate)) { timeline in
+                        mascotCanvas(at: timeline.date)
+                    }
+                } else {
+                    mascotCanvas(at: nil)
                 }
             }
             .contentShape(Rectangle())
@@ -88,6 +80,26 @@ struct BuddyMascot: View {
         .accessibilityLabel("Wellness buddy")
         .accessibilityValue("\(BuddyMood(energy: energy).title), \(Int((energy * 100).rounded())) percent energy")
         .accessibilityAction(named: "Say hi") { react() }
+    }
+
+    private func mascotCanvas(at date: Date?) -> some View {
+        Canvas { context, size in
+            let side = min(size.width, size.height)
+            context.translateBy(
+                x: (size.width - side) / 2,
+                y: (size.height - side) / 2
+            )
+            context.scaleBy(x: side / Self.viewBox.width, y: side / Self.viewBox.height)
+            context.translateBy(x: -Self.viewBox.minX, y: -Self.viewBox.minY)
+            BuddyDrawing(
+                energy: min(max(energy, 0), 1),
+                isThirsty: isThirsty,
+                time: date?.timeIntervalSinceReferenceDate ?? 0,
+                splash: date.flatMap { progress(since: splashStartedAt, over: Self.splashLength, at: $0) },
+                reaction: date.flatMap { progress(since: reactionStartedAt, over: Self.reactionLength, at: $0) },
+                gaze: gaze
+            ).draw(in: &context)
+        }
     }
 
     private func react() {

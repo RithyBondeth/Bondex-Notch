@@ -533,7 +533,6 @@ struct NotchButton: View {
     let action: () -> Void
 
     @State private var isHovering = false
-    @State private var isPressed = false
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -559,21 +558,27 @@ struct NotchButton: View {
                 )
                 .shadow(color: isProminent ? tint.opacity(0.16) : .clear, radius: 6)
                 .contentShape(Circle())
-                // A touch of give on press. Transport controls are the only thing
-                // in the panel that gets clicked repeatedly, so they are worth
-                // making feel like buttons.
-                .scaleEffect(isPressed ? 0.9 : 1)
                 .animation(Motion.hover, value: isHovering)
-                .animation(.spring(duration: 0.22, bounce: 0.35), value: isPressed)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchPressButtonStyle())
         .focused($isFocused)
         .onHover { isHovering = $0 }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in isPressed = true }
-                .onEnded { _ in isPressed = false }
-        )
+    }
+}
+
+/// Press feedback via `ButtonStyle` rather than a simultaneous `DragGesture`,
+/// so buttons inside scroll views or draggable shelf tiles never get stuck
+/// pressed when a gesture cancels or starts scrolling.
+private struct NotchPressButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .animation(
+                reduceMotion ? .linear(duration: 0.08) : .spring(duration: 0.22, bounce: 0.35),
+                value: configuration.isPressed
+            )
     }
 }
 

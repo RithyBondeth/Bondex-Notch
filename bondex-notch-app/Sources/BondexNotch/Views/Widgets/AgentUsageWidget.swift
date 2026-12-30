@@ -109,25 +109,30 @@ struct AgentUsageWidget: View {
     }
 
     /// The latest sessions from the logs, with live status from the agent
-    /// hooks laid over the newest session of each working agent. An agent that
-    /// reports work but leaves no usage logs Bondex reads — Gemini, say — still
-    /// gets a row, because "it is running" is worth showing on its own.
+    /// hooks laid over each matching session. Concurrent sessions of the same
+    /// agent match by session ID or project first, and any working agent
+    /// without a log match still gets a live row of its own.
     private func sessionRows(now: Date) -> [SessionsCard.Row] {
         let working = agents.active.filter(\.isHookReported)
-        var claimed = Set<AgentKind>()
+        var claimed = Set<String>()
         var rows: [SessionsCard.Row] = snapshot.sessions.map { session in
             let kind = session.provider.kind
             var live: String?
-            // A hook only says *which agent* is working, so it is credited to
-            // that agent's most recent session, and only if that session wrote
-            // to its log recently enough to plausibly be the one.
             var waiting = false
-            if !claimed.contains(kind),
-               let agent = working.first(where: { $0.kind == kind }),
-               now.timeIntervalSince(session.lastActivity) < 15 * 60 {
-                live = agent.status ?? "Working"
-                waiting = agent.needsAttention
-                claimed.insert(kind)
+            if now.timeIntervalSince(session.lastActivity) < 15 * 60 {
+                let candidates = working.filter { $0.kind == kind && !claimed.contains($0.id) }
+                let matched = candidates.first(where: { agent in
+                    guard let sid = agent.sessionID else { return false }
+                    return session.id.lowercased() == "\(session.provider.rawValue):\(sid)"
+                }) ?? candidates.first(where: { agent in
+                    agent.project != nil && agent.project == session.project
+                }) ?? candidates.first
+
+                if let agent = matched {
+                    live = agent.status ?? "Working"
+                    waiting = agent.needsAttention
+                    claimed.insert(agent.id)
+                }
             }
             return SessionsCard.Row(
                 id: session.id,
@@ -140,12 +145,12 @@ struct AgentUsageWidget: View {
             )
         }
         rows += working
-            .filter { !claimed.contains($0.kind) }
+            .filter { !claimed.contains($0.id) }
             .map { agent in
                 SessionsCard.Row(
-                    id: "live:" + agent.kind.id,
+                    id: "live:" + agent.id,
                     kind: agent.kind,
-                    project: nil,
+                    project: agent.project,
                     model: nil,
                     lastActivity: nil,
                     liveStatus: agent.status ?? "Working",

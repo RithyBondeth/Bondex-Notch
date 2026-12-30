@@ -521,3 +521,197 @@ final class TabPolishTests: XCTestCase {
         XCTAssertFalse(notch.tabAdvances)
     }
 }
+
+// MARK: - Notification routing
+
+@MainActor
+final class NotificationRoutingTests: XCTestCase {
+
+    private var suite: String!
+    private var defaults: UserDefaults!
+
+    override func setUp() async throws {
+        suite = "com.bondex.notch.tests.notifications.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)
+    }
+
+    override func tearDown() async throws {
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testNotificationTargetsRoundTripThroughUserInfo() {
+        for target in [
+            NotificationTarget.openTab(.music),
+            .agentAttention(.claude),
+            .agentFinished(.codex)
+        ] {
+            XCTAssertEqual(NotificationTarget(userInfo: target.userInfo), target)
+        }
+        XCTAssertNil(NotificationTarget(userInfo: [:]))
+        XCTAssertNil(NotificationTarget(userInfo: [
+            "bondex.target.kind": "tab",
+            "bondex.target.value": "nonexistent"
+        ]))
+    }
+
+    func testClickingNotificationExpandsNotchToMatchingTab() throws {
+        let environment = AppEnvironment(
+            screen: try XCTUnwrap(NSScreen.main),
+            defaults: defaults
+        )
+        environment.activatesServices = false
+
+        environment.notifications.handleNotificationOpen(.agentFinished(.claude))
+        XCTAssertEqual(environment.notch.state, .expanded)
+        XCTAssertEqual(environment.notch.tab, .agents)
+
+        environment.notch.collapse()
+        environment.notifications.handleNotificationOpen(.agentAttention(.claude))
+        XCTAssertEqual(environment.notch.state, .expanded)
+        XCTAssertEqual(environment.notch.tab, .home)
+
+        // When the Agents tab is disabled, clicking a finished notification
+        // falls back cleanly to Home instead of selecting an unavailable tab.
+        environment.notch.collapse()
+        environment.settings.preferences.agentUsageEnabled = false
+        environment.notifications.handleNotificationOpen(.agentFinished(.claude))
+        XCTAssertEqual(environment.notch.state, .expanded)
+        XCTAssertEqual(environment.notch.tab, .home)
+    }
+}
+
+// MARK: - Low-power scheduling
+
+@MainActor
+final class LowPowerSchedulingTests: XCTestCase {
+
+    private var suite: String!
+    private var defaults: UserDefaults!
+
+    override func setUp() async throws {
+        suite = "com.bondex.notch.tests.low-power.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)
+    }
+
+    override func tearDown() async throws {
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    private func makeEnvironment() throws -> AppEnvironment {
+        let environment = AppEnvironment(
+            screen: try XCTUnwrap(NSScreen.main),
+            defaults: defaults
+        )
+        // Avoid triggering permission prompts or registering real hotkeys in tests.
+        environment.settings.preferences.hasCompletedOnboarding = false
+        environment.settings.preferences.globalHotKeyEnabled = false
+        environment.settings.preferences.quickCaptureHotKeyEnabled = false
+        environment.settings.preferences.commandPaletteHotKeyEnabled = false
+        environment.settings.preferences.clipboardHistoryEnabled = false
+        environment.settings.preferences.agentUsageEnabled = false
+        environment.settings.preferences.agentActivityEnabled = false
+        environment.settings.preferences.privacyIndicatorsEnabled = false
+        environment.settings.preferences.systemHUDEnabled = true
+        return environment
+    }
+
+    /// System HUD battery feedback must rely on event-driven power monitoring
+    /// instead of running CPU/memory/network polling while the panel is closed.
+    func testMetricsAndAccessoryPollingOnlyRunWhileVisible() throws {
+        let environment = try makeEnvironment()
+        environment.start()
+        defer { environment.stop() }
+
+        XCTAssertTrue(environment.metrics.isMonitoringPower)
+        XCTAssertFalse(environment.metrics.isPollingMetrics)
+        XCTAssertFalse(environment.deviceBatteries.isRunning)
+
+        // Turning the System tab on does not poll until the panel shows it.
+        environment.settings.preferences.systemWidgetEnabled = true
+        XCTAssertFalse(environment.metrics.isPollingMetrics)
+        XCTAssertFalse(environment.deviceBatteries.isRunning)
+
+        // Expanding onto System starts both.
+        environment.notch.tab = .system
+        environment.notch.expand()
+        XCTAssertTrue(environment.metrics.isPollingMetrics)
+        XCTAssertTrue(environment.deviceBatteries.isRunning)
+
+        // Switching to Home without the Home system summary stops both.
+        environment.notch.tab = .home
+        XCTAssertFalse(environment.metrics.isPollingMetrics)
+        XCTAssertFalse(environment.deviceBatteries.isRunning)
+
+        // Showing the compact summary on Home runs metrics only (no accessory panel).
+        environment.settings.preferences.showSystemSummaryOnHome = true
+        XCTAssertTrue(environment.metrics.isPollingMetrics)
+        XCTAssertFalse(environment.deviceBatteries.isRunning)
+
+        // Collapsing stops polling while keeping event-driven power monitoring live.
+        environment.notch.collapse()
+        XCTAssertFalse(environment.metrics.isPollingMetrics)
+        XCTAssertTrue(environment.metrics.isMonitoringPower)
+    }
+
+    /// Polling services pause while the display is asleep or locked, and stay
+    /// paused if the display wakes while the screen is still locked.
+    func testDisplaySleepAndScreenLockPausePollingServices() throws {
+        let environment = try makeEnvironment()
+        environment.settings.preferences.systemWidgetEnabled = true
+        environment.settings.preferences.buddyEnabled = true
+        environment.start()
+        defer { environment.stop() }
+
+        environment.notch.tab = .system
+        environment.notch.expand()
+        XCTAssertTrue(environment.buddy.isRunning)
+        XCTAssertTrue(environment.metrics.isPollingMetrics)
+        XCTAssertTrue(environment.deviceBatteries.isRunning)
+
+        environment.setScreenLocked(true)
+        XCTAssertFalse(environment.isDisplayActive)
+        XCTAssertFalse(environment.buddy.isRunning)
+        XCTAssertFalse(environment.metrics.isPollingMetrics)
+        XCTAssertFalse(environment.deviceBatteries.isRunning)
+
+        // Display sleep + wake while still on the lock screen must not resume polling.
+        environment.setDisplayAsleep(true)
+        environment.setDisplayAsleep(false)
+        XCTAssertFalse(environment.isDisplayActive)
+        XCTAssertFalse(environment.buddy.isRunning)
+
+        // Unlocking resumes everything cleanly.
+        environment.setScreenLocked(false)
+        XCTAssertTrue(environment.isDisplayActive)
+        XCTAssertTrue(environment.buddy.isRunning)
+        XCTAssertTrue(environment.metrics.isPollingMetrics)
+        XCTAssertTrue(environment.deviceBatteries.isRunning)
+    }
+
+    func testSystemHUDInstallsAndRemovesEventDrivenAudioListeners() {
+        let hud = SystemHUDService()
+        hud.start()
+        XCTAssertTrue(hud.usesEventDrivenAudio)
+        hud.stop()
+        XCTAssertFalse(hud.usesEventDrivenAudio)
+    }
+
+    func testDiagnosticSummaryIncludesKeyFieldsWithoutPersonalData() {
+        let summary = MenuBarController.diagnosticSummary(
+            version: "1.2.1",
+            build: "1.2.1",
+            osVersion: "Version 15.4",
+            architecture: "arm64",
+            displayCount: 2,
+            hasHardwareNotch: true,
+            enabledTabs: [.home, .agents, .music],
+            updateStatus: "Configured"
+        )
+        XCTAssertTrue(summary.contains("App Version: 1.2.1 (1.2.1)"))
+        XCTAssertTrue(summary.contains("Architecture: arm64"))
+        XCTAssertTrue(summary.contains("Displays: 2 (Hardware Notch: Yes)"))
+        XCTAssertTrue(summary.contains("Enabled Tabs: Home, Agents, Music"))
+        XCTAssertTrue(summary.contains("Updates: Configured"))
+        XCTAssertFalse(summary.contains(NSHomeDirectory()))
+    }
+}

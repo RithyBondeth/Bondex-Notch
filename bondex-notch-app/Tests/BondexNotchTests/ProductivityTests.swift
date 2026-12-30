@@ -9,17 +9,17 @@ final class FocusTimerTests: XCTestCase {
     private var suiteName: String!
     private var defaults: UserDefaults!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         suiteName = "com.bondex.notch.tests.focus.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suiteName)
         defaults = nil
         suiteName = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     func testStartPauseResumeAndCancel() {
@@ -124,6 +124,39 @@ final class UpcomingMeetingTests: XCTestCase {
         event.location = "https://meet.google.com.example.com/steal"
 
         XCTAssertNil(UpcomingMeetingService.joinURL(for: event))
+    }
+
+    func testExpandedMeetingProvidersAndSlackHuddlesAreRecognised() throws {
+        for raw in [
+            "https://us05web.zoom.us/j/123456",
+            "https://agency.zoomgov.com/j/987654",
+            "https://meet.google.com/abc-defg-hij",
+            "https://teams.microsoft.com/l/meetup-join/123",
+            "https://teams.live.com/meet/938472",
+            "https://company.webex.com/meet/alex",
+            "https://facetime.apple.com/join#v=1",
+            "https://whereby.com/standup",
+            "https://meet.jit.si/BondexStandup",
+            "https://cal.com/video/abc",
+            "https://around.co/r/design",
+            "https://app.gather.town/app/123/office",
+            "https://app.slack.com/huddle/T123/C456"
+        ] {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertTrue(UpcomingMeetingService.isMeetingURL(url), "\(raw) should match")
+        }
+
+        // Ordinary Slack channel/message URLs and lookalikes must stay rejected.
+        for raw in [
+            "https://app.slack.com/client/T123/C456",
+            "https://team.slack.com/archives/C123",
+            "https://notzoomgov.com/j/123",
+            "https://evil-whereby.com/room",
+            "ftp://meet.google.com/abc"
+        ] {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertFalse(UpcomingMeetingService.isMeetingURL(url), "\(raw) should not match")
+        }
     }
 }
 

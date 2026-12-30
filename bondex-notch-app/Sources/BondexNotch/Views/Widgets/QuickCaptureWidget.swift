@@ -13,6 +13,7 @@ struct QuickCaptureWidget: View {
 
     @State private var mode = Mode.capture
     @State private var query = ""
+    @State private var expandedItemID: UUID?
     @FocusState private var focusedField: Field?
 
     init(environment: AppEnvironment) {
@@ -200,6 +201,20 @@ struct QuickCaptureWidget: View {
                     .lineLimit(1)
             }
 
+            if !enhancement.actionItems.isEmpty {
+                HStack(spacing: 3) {
+                    Image(systemName: "checklist")
+                        .font(.system(size: 8, weight: .semibold))
+                    Text("\(enhancement.actionItems.count)")
+                        .font(.system(size: Theme.TextSize.micro, weight: .semibold).monospacedDigit())
+                }
+                .foregroundStyle(accent)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(accent.opacity(0.14), in: Capsule(style: .continuous))
+                .help(enhancement.actionItems.map { "• \($0)" }.joined(separator: "\n"))
+            }
+
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
@@ -214,57 +229,142 @@ struct QuickCaptureWidget: View {
     }
 
     private func row(_ item: QuickCaptureItem) -> some View {
-        HStack(spacing: 7) {
-            Button { service.copy(item) } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: item.isLink ? "link" : "note.text")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(accent)
-                        .frame(width: 25, height: 25)
-                        .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Theme.Radius.control))
+        let tags = item.enhancement?.tags ?? []
+        let actionItems = item.enhancement?.actionItems ?? []
+        let isExpanded = expandedItemID == item.id && !actionItems.isEmpty
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.title)
-                            .font(.system(size: Theme.TextSize.footnote, weight: .medium))
-                            .foregroundStyle(Theme.primaryText)
-                            .lineLimit(1)
-                        Text(item.detail)
-                            .font(.system(size: Theme.TextSize.caption))
-                            .foregroundStyle(Theme.tertiaryText)
-                            .lineLimit(1)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                Button { service.copy(item) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: item.isLink ? "link" : "note.text")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .frame(width: 25, height: 25)
+                            .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Theme.Radius.control))
+
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text(item.title)
+                                .font(.system(size: Theme.TextSize.footnote, weight: .medium))
+                                .foregroundStyle(Theme.primaryText)
+                                .lineLimit(1)
+
+                            HStack(spacing: 5) {
+                                Text(item.detail)
+                                    .font(.system(size: Theme.TextSize.caption))
+                                    .foregroundStyle(Theme.tertiaryText)
+                                    .lineLimit(1)
+
+                                if !tags.isEmpty {
+                                    Text(tags.map { "#" + $0 }.joined(separator: " "))
+                                        .font(.system(size: Theme.TextSize.micro, weight: .medium))
+                                        .foregroundStyle(accent.opacity(0.85))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+
+                        Spacer(minLength: 2)
                     }
-
-                    Spacer(minLength: 2)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Copy capture: \(item.title)")
-            .help("Copy capture")
+                .buttonStyle(.plain)
+                .accessibilityLabel("Copy capture: \(item.title)")
+                .help("Copy capture")
 
-            NotchButton(
-                systemImage: item.isPinned ? "pin.fill" : "pin",
-                size: 8.5,
-                tint: item.isPinned ? accent : Theme.tertiaryText
-            ) {
-                service.togglePinned(item)
-            }
-            .accessibilityLabel(item.isPinned ? "Unpin \(item.title)" : "Pin \(item.title)")
+                if !actionItems.isEmpty {
+                    Button {
+                        withAnimation(Motion.content(settings.motion)) {
+                            expandedItemID = isExpanded ? nil : item.id
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "checklist")
+                                .font(.system(size: 8, weight: .semibold))
+                            Text("\(actionItems.count)")
+                                .font(.system(size: Theme.TextSize.micro, weight: .semibold).monospacedDigit())
+                        }
+                        .foregroundStyle(isExpanded ? accent : Theme.secondaryText)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isExpanded ? accent.opacity(0.16) : Color.white.opacity(0.06))
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isExpanded ? "Hide action items" : "Show \(actionItems.count) action item\(actionItems.count == 1 ? "" : "s")")
+                    .accessibilityLabel(
+                        isExpanded
+                            ? "Hide action items for \(item.title)"
+                            : "Show \(actionItems.count) action items for \(item.title)"
+                    )
+                }
 
-            NotchButton(systemImage: "xmark", size: 8, tint: Theme.tertiaryText) {
-                service.remove(item)
+                NotchButton(
+                    systemImage: item.isPinned ? "pin.fill" : "pin",
+                    size: 8.5,
+                    tint: item.isPinned ? accent : Theme.tertiaryText
+                ) {
+                    service.togglePinned(item)
+                }
+                .accessibilityLabel(item.isPinned ? "Unpin \(item.title)" : "Pin \(item.title)")
+
+                NotchButton(systemImage: "xmark", size: 8, tint: Theme.tertiaryText) {
+                    if expandedItemID == item.id { expandedItemID = nil }
+                    service.remove(item)
+                }
+                .accessibilityLabel("Remove \(item.title)")
             }
-            .accessibilityLabel("Remove \(item.title)")
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(actionItems.enumerated()), id: \.offset) { _, actionItem in
+                        Button {
+                            service.copyText(actionItem)
+                            environment.accessibilityAnnouncements.announce("Copied action item")
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "circle")
+                                    .font(.system(size: 7.5, weight: .semibold))
+                                    .foregroundStyle(accent.opacity(0.85))
+                                Text(actionItem)
+                                    .font(.system(size: Theme.TextSize.caption))
+                                    .foregroundStyle(Theme.secondaryText)
+                                    .lineLimit(2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Copy action item")
+                        .accessibilityLabel("Copy action item: \(actionItem)")
+                    }
+                }
+                .padding(.leading, 33)
+                .padding(.top, 1)
+                .transition(.opacity)
+            }
         }
         .notchRow()
         .contextMenu {
             Button("Copy") { service.copy(item) }
-            if item.isLink, let url = URL(string: item.text) {
+            if !actionItems.isEmpty {
+                Button("Copy Action Items") {
+                    service.copyText(actionItems.map { "- \($0)" }.joined(separator: "\n"))
+                }
+            }
+            if let url = item.linkURL {
                 Button("Open Link") { NSWorkspace.shared.open(url) }
             }
             Button(item.isPinned ? "Unpin" : "Pin") { service.togglePinned(item) }
             Divider()
-            Button("Remove") { service.remove(item) }
+            Button("Remove") {
+                if expandedItemID == item.id { expandedItemID = nil }
+                service.remove(item)
+            }
         }
     }
 

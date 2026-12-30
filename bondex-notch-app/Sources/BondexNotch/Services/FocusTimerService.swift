@@ -69,7 +69,9 @@ final class FocusTimerService: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] notification in
-            onMainActor { self?.handle(command: notification.userInfo) }
+            let action = notification.userInfo?[CommandKey.action] as? String
+            let minutes = notification.userInfo?[CommandKey.minutes] as? Int
+            onMainActor { self?.handle(action: action, minutes: minutes) }
         }
     }
 
@@ -125,6 +127,7 @@ final class FocusTimerService: ObservableObject {
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             onMainActor { self?.tick() }
         }
+        timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -156,11 +159,11 @@ final class FocusTimerService: ObservableObject {
         ))
     }
 
-    private func handle(command userInfo: [AnyHashable: Any]?) {
-        guard isEnabled, let action = userInfo?[CommandKey.action] as? String else { return }
+    private func handle(action: String?, minutes: Int?) {
+        guard isEnabled, let action else { return }
         switch action {
         case "start":
-            start(minutes: userInfo?[CommandKey.minutes] as? Int ?? 25)
+            start(minutes: minutes ?? 25)
         case "pause": pause()
         case "resume": resume()
         case "cancel": cancel()

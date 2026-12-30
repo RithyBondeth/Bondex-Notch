@@ -67,6 +67,7 @@ final class SmartProfileService: ObservableObject {
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             onMainActor { self?.refresh() }
         }
+        timer.tolerance = 10
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         refresh()

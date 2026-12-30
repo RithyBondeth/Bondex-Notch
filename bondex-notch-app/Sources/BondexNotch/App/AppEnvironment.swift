@@ -150,14 +150,19 @@ final class AppEnvironment: ObservableObject {
         }
 
         // A turn that just ended has just written its usage, so the Agents tab
-        // catches up now rather than at the next minute's scan.
+        // catches up now rather than at the next minute's scan. Keyed by
+        // activity ID so finishing one concurrent session still refreshes usage.
         agents.$active
-            .map { Set($0.filter(\.isHookReported).map(\.kind)) }
+            .map { Set($0.filter(\.isHookReported).map(\.id)) }
             .removeDuplicates()
-            .scan((Set<AgentKind>(), Set<AgentKind>())) { ($0.1, $1) }
+            .scan((Set<String>(), Set<String>())) { ($0.1, $1) }
             .filter { previous, current in !previous.subtracting(current).isEmpty }
             .sink { [weak self] _ in self?.agentUsage.refresh() }
             .store(in: &cancellables)
+
+        notifications.onOpenTarget = { [weak self] target in
+            self?.handleNotificationTarget(target)
+        }
 
         liveActivities.$active
             .map(\.count)
@@ -233,6 +238,49 @@ final class AppEnvironment: ObservableObject {
                 self?.repairSelectedTab()
             }
             .store(in: &cancellables)
+
+        // CPU/memory/network and accessory battery polling only run while the
+        // expanded panel is actually showing them. Use the emitted values from
+        // `CombineLatest` directly because `$state`/`$tab` publish in `willSet`.
+        Publishers.CombineLatest(
+            notch.$state.map(\.isExpanded).removeDuplicates(),
+            notch.$tab.removeDuplicates()
+        )
+        .sink { [weak self] isExpanded, tab in
+            guard let self else { return }
+            self.syncPanelScopedServices(
+                self.settings.preferences,
+                isExpanded: isExpanded,
+                tab: tab
+            )
+        }
+        .store(in: &cancellables)
+
+        observeDisplayPowerAndLock()
+    }
+
+    private func observeDisplayPowerAndLock() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.publisher(for: NSWorkspace.screensDidSleepNotification)
+            .sink { [weak self] _ in onMainActor { self?.setDisplayAsleep(true) } }
+            .store(in: &cancellables)
+        workspace.publisher(for: NSWorkspace.willSleepNotification)
+            .sink { [weak self] _ in onMainActor { self?.setDisplayAsleep(true) } }
+            .store(in: &cancellables)
+        workspace.publisher(for: NSWorkspace.screensDidWakeNotification)
+            .sink { [weak self] _ in onMainActor { self?.setDisplayAsleep(false) } }
+            .store(in: &cancellables)
+        workspace.publisher(for: NSWorkspace.didWakeNotification)
+            .sink { [weak self] _ in onMainActor { self?.setDisplayAsleep(false) } }
+            .store(in: &cancellables)
+
+        let distributed = DistributedNotificationCenter.default()
+        distributed.publisher(for: Notification.Name("com.apple.screenIsLocked"))
+            .sink { [weak self] _ in onMainActor { self?.setScreenLocked(true) } }
+            .store(in: &cancellables)
+        distributed.publisher(for: Notification.Name("com.apple.screenIsUnlocked"))
+            .sink { [weak self] _ in onMainActor { self?.setScreenLocked(false) } }
+            .store(in: &cancellables)
     }
 
     /// Keeps the panel's idea of the tab strip current. A tab that was just
@@ -262,6 +310,7 @@ final class AppEnvironment: ObservableObject {
         registeredShortcuts = nil
         nowPlaying.stop()
         metrics.stop()
+        metrics.stopPowerMonitoring()
         files.stop()
         clipboard.stop()
         agents.stop()
@@ -350,6 +399,20 @@ final class AppEnvironment: ObservableObject {
     /// almost certainly still watching.
     static let finishedNotificationThreshold: TimeInterval = 120
 
+    func handleNotificationTarget(_ target: NotificationTarget) {
+        let destination: NotchTab
+        switch target {
+        case let .openTab(tab):
+            destination = availableTabs.contains(tab) ? tab : (availableTabs.first ?? .home)
+        case .agentAttention:
+            destination = .home
+        case .agentFinished:
+            agentUsage.refresh()
+            destination = availableTabs.contains(.agents) ? .agents : .home
+        }
+        showFromAppIntent(destination)
+    }
+
     private func agentNeedsAttention(_ activity: AgentActivity) {
         guard settings.preferences.agentActivityEnabled else { return }
         let name = activity.kind.displayName
@@ -357,14 +420,21 @@ final class AppEnvironment: ObservableObject {
         accessibilityAnnouncements.announce("\(name) needs you")
 
         guard settings.preferences.notifyWhenAgentNeedsYou else { return }
+        let activityID = activity.id
         let kind = activity.kind
+        let project = activity.project
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.attentionNotificationDelay) {
             [weak self] in
             guard let self,
                   self.settings.preferences.notifyWhenAgentNeedsYou,
-                  self.agents.active.contains(where: { $0.kind == kind && $0.needsAttention })
+                  self.agents.active.contains(where: { $0.id == activityID && $0.needsAttention })
             else { return }
-            self.notifications.deliver(title: "\(name) needs you", body: message)
+            self.notifications.deliver(
+                title: "\(name) needs you",
+                subtitle: project,
+                body: message,
+                target: .agentAttention(kind)
+            )
         }
     }
 
@@ -374,7 +444,8 @@ final class AppEnvironment: ObservableObject {
               elapsed >= Self.finishedNotificationThreshold else { return }
         notifications.deliver(
             title: "\(kind.displayName) finished",
-            body: "Worked for \(elapsed.clockString)"
+            body: "Worked for \(elapsed.clockString)",
+            target: .agentFinished(kind)
         )
     }
 
@@ -390,6 +461,31 @@ final class AppEnvironment: ObservableObject {
     /// live-activity or Downloads watchers and mix this Mac's state into the
     /// shots.
     var activatesServices = true
+
+    private var isDisplayAsleep = false
+    private var isScreenLocked = false
+
+    /// False while the display is off or the session is locked. Background
+    /// polling timers pause automatically and resume on wake/unlock.
+    var isDisplayActive: Bool { !isDisplayAsleep && !isScreenLocked }
+
+    func setDisplayAsleep(_ asleep: Bool) {
+        guard isDisplayAsleep != asleep else { return }
+        let wasActive = isDisplayActive
+        isDisplayAsleep = asleep
+        if isDisplayActive != wasActive {
+            applyWidgetActivation(settings.preferences)
+        }
+    }
+
+    func setScreenLocked(_ locked: Bool) {
+        guard isScreenLocked != locked else { return }
+        let wasActive = isDisplayActive
+        isScreenLocked = locked
+        if isDisplayActive != wasActive {
+            applyWidgetActivation(settings.preferences)
+        }
+    }
 
     /// The shortcut set last handed to `globalHotKey`, so an unrelated
     /// preference change does not unregister and re-register every chord.
@@ -407,6 +503,37 @@ final class AppEnvironment: ObservableObject {
         applyWidgetActivation(settings.preferences)
     }
 
+    /// Starts or stops CPU/memory/network and accessory-battery polling based
+    /// on whether the expanded panel is actually displaying them.
+    private func syncPanelScopedServices(
+        _ preferences: Preferences,
+        isExpanded: Bool? = nil,
+        tab: NotchTab? = nil
+    ) {
+        guard activatesServices else { return }
+        let expanded = isExpanded ?? notch.state.isExpanded
+        let currentTab = tab ?? notch.tab
+        let systemTabEnabled = settings.isTabEnabled(.system)
+        let showsMetrics = isDisplayActive
+            && systemTabEnabled
+            && expanded
+            && (currentTab == .system
+                || (currentTab == .home && preferences.showSystemSummaryOnHome))
+        if showsMetrics {
+            metrics.start()
+        } else {
+            metrics.stop()
+        }
+
+        if !systemTabEnabled {
+            deviceBatteries.stop()
+        } else if isDisplayActive && expanded && currentTab == .system {
+            deviceBatteries.start()
+        } else {
+            deviceBatteries.suspend()
+        }
+    }
+
     /// Brings every service in line with the current preferences.
     ///
     /// Runs on *every* preference change — a slider drag in Settings delivers
@@ -421,35 +548,34 @@ final class AppEnvironment: ObservableObject {
         // has explained them, none of them starts — otherwise a new user's
         // first sight of Bondex was a stack of unexplained dialogs.
         let mayAskForPermissions = preferences.hasCompletedOnboarding
+        let displayActive = isDisplayActive
         // Set before starting: it decides whether the first poll scans tabs.
         nowPlaying.includeBrowsers = preferences.browserMediaEnabled
-        if mayAskForPermissions, settings.isTabEnabled(.music) {
+        if displayActive, mayAskForPermissions, settings.isTabEnabled(.music) {
             nowPlaying.start()
         } else {
             nowPlaying.stop()
         }
 
+        // Power-source transitions use IOKit push notifications (zero timers),
+        // independent of whether the System gauges are visible.
         if settings.isTabEnabled(.system)
             || preferences.systemHUDEnabled
             || smartProfiles.needsPowerContext {
-            metrics.start()
+            metrics.startPowerMonitoring()
         } else {
-            metrics.stop()
+            metrics.stopPowerMonitoring()
         }
 
-        if preferences.systemHUDEnabled {
+        if displayActive, preferences.systemHUDEnabled {
             systemHUD.start()
         } else {
             systemHUD.stop()
         }
 
-        if settings.isTabEnabled(.system) {
-            deviceBatteries.start()
-        } else {
-            deviceBatteries.stop()
-        }
+        syncPanelScopedServices(preferences)
 
-        if preferences.privacyIndicatorsEnabled {
+        if displayActive, preferences.privacyIndicatorsEnabled {
             privacyActivity.start()
         } else {
             privacyActivity.stop()
@@ -478,7 +604,7 @@ final class AppEnvironment: ObservableObject {
             }
         }
 
-        if mayAskForPermissions,
+        if displayActive, mayAskForPermissions,
            preferences.upcomingMeetingsEnabled || smartProfiles.needsMeetingContext {
             meetings.start()
         } else {
@@ -487,14 +613,19 @@ final class AppEnvironment: ObservableObject {
 
         if preferences.agentActivityEnabled {
             agents.start()
+            // Keep hook DispatchSource active while asleep/locked so long runs
+            // still notify, but pause periodic process presence polling.
+            agents.setPresencePollingPaused(!displayActive)
         } else {
             agents.stop()
         }
 
-        if settings.isTabEnabled(.agents) {
+        if !settings.isTabEnabled(.agents) {
+            agentUsage.stop()
+        } else if displayActive {
             agentUsage.start()
         } else {
-            agentUsage.stop()
+            agentUsage.suspend()
         }
 
         if settings.isTabEnabled(.live) {
@@ -508,13 +639,13 @@ final class AppEnvironment: ObservableObject {
             breaks: preferences.buddyBreakGoal,
             breakInterval: TimeInterval(preferences.buddyBreakMinutes * 60)
         )
-        if settings.isTabEnabled(.buddy) {
+        if displayActive, settings.isTabEnabled(.buddy) {
             buddy.start()
         } else {
             buddy.stop()
         }
 
-        if settings.isTabEnabled(.clipboard) {
+        if displayActive, settings.isTabEnabled(.clipboard) {
             clipboard.start()
         } else {
             clipboard.stop()

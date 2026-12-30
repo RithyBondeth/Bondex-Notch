@@ -14,7 +14,7 @@ let package = Package(
             name: "BondexNotch",
             dependencies: [.product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/BondexNotch",
-            swiftSettings: [.swiftLanguageMode(.v5)],
+            swiftSettings: [.swiftLanguageMode(.v6)],
             linkerSettings: [
                 // Where Sparkle.framework is found at launch: inside the app
                 // bundle, and beside the bare binary `swift build` produces,
@@ -29,7 +29,7 @@ let package = Package(
             name: "BondexNotchTests",
             dependencies: ["BondexNotch"],
             path: "Tests/BondexNotchTests",
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            swiftSettings: [.swiftLanguageMode(.v6)]
         )
     ]
 )
