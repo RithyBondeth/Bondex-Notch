@@ -219,7 +219,6 @@ final class WellnessBuddyServiceTests: XCTestCase {
     private var defaults: UserDefaults!
 
     override func setUp() async throws {
-        try await super.setUp()
         suiteName = "com.bondex.notch.tests.buddy.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
     }
@@ -228,7 +227,6 @@ final class WellnessBuddyServiceTests: XCTestCase {
         defaults.removePersistentDomain(forName: suiteName)
         defaults = nil
         suiteName = nil
-        try await super.tearDown()
     }
 
     func testStatePersistsAcrossLaunches() {

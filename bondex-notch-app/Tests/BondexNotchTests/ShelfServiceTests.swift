@@ -10,7 +10,6 @@ final class ShelfServiceTests: XCTestCase {
     private var sourceURL: URL!
 
     override func setUp() async throws {
-        try await super.setUp()
         sourceURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("Bondex-Shelf-Test-\(UUID().uuidString).png")
         try Data([0x89, 0x50, 0x4E, 0x47]).write(to: sourceURL)
@@ -19,7 +18,6 @@ final class ShelfServiceTests: XCTestCase {
     override func tearDown() async throws {
         if let sourceURL { try? FileManager.default.removeItem(at: sourceURL) }
         sourceURL = nil
-        try await super.tearDown()
     }
 
     func testFinderFileURLResolvesWithoutCopying() async throws {
@@ -104,7 +102,6 @@ final class ShelfPersistenceTests: XCTestCase {
     private var folder: URL!
 
     override func setUp() async throws {
-        try await super.setUp()
         suite = "com.bondex.notch.tests.shelf.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)
         folder = FileManager.default.temporaryDirectory
@@ -115,7 +112,6 @@ final class ShelfPersistenceTests: XCTestCase {
     override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
-        try await super.tearDown()
     }
 
     private func file(_ name: String) throws -> URL {

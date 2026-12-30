@@ -10,7 +10,6 @@ final class FocusTimerTests: XCTestCase {
     private var defaults: UserDefaults!
 
     override func setUp() async throws {
-        try await super.setUp()
         suiteName = "com.bondex.notch.tests.focus.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
     }
@@ -19,7 +18,6 @@ final class FocusTimerTests: XCTestCase {
         defaults.removePersistentDomain(forName: suiteName)
         defaults = nil
         suiteName = nil
-        try await super.tearDown()
     }
 
     func testStartPauseResumeAndCancel() {

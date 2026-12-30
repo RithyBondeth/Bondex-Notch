@@ -12,7 +12,6 @@ final class FileActivityServiceTests: XCTestCase {
     private var service: FileActivityService!
 
     override func setUp() async throws {
-        try await super.setUp()
         directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("bondex-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -23,7 +22,6 @@ final class FileActivityServiceTests: XCTestCase {
     override func tearDown() async throws {
         service.stop()
         try? FileManager.default.removeItem(at: directory)
-        try await super.tearDown()
     }
 
     func testFilesPresentBeforeWatchingAreNotReportedAsActivity() async throws {
