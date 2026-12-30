@@ -37,6 +37,11 @@ struct NotchRootView: View {
     private var accent: Color { settings.effectiveAccentColor }
     private var geometry: NotchGeometry { notch.geometry }
     private var state: NotchState { notch.state }
+    private var isFloatingCapsule: Bool { geometry.isFloatingCapsule }
+    private var isGlassStyle: Bool {
+        settings.effectivePanelStyle == .glass
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    }
 
     /// Ambient colour driving the subtle glow below the hardware notch:
     /// warm amber when an agent needs attention, album-art hue when music is
@@ -54,6 +59,20 @@ struct NotchRootView: View {
         return accent
     }
 
+    /// Luminous wing accent for the active peek strip.
+    private var peekGlowAccent: Color {
+        if let hud = notch.systemHUD {
+            return Theme.systemHUDTint(for: hud)
+        }
+        if let banner = notch.banner {
+            return banner.tint
+        }
+        if hasAttention {
+            return Theme.attention
+        }
+        return ambientAccent
+    }
+
     private var hasAttention: Bool {
         notch.attentionAgentCount > 0 && settings.preferences.agentActivityEnabled
     }
@@ -68,6 +87,14 @@ struct NotchRootView: View {
     private var canvasSize: CGSize { geometry.contentSize(for: .expanded) }
 
     private var bottomRadius: CGFloat {
+        if isFloatingCapsule {
+            switch state {
+            case .collapsed, .peek:
+                return contentSize.height / 2
+            case .expanded:
+                return CGFloat(min(max(settings.preferences.bottomCornerRadius, 14), 38))
+            }
+        }
         switch state {
         case .collapsed: return Theme.collapsedBottomRadius
         case .peek: return Theme.peekBottomRadius
@@ -91,6 +118,7 @@ struct NotchRootView: View {
             // The interactive area follows the silhouette, not the constant
             // canvas, so the transparent margins stay click-through.
             .frame(width: contentSize.width, height: contentSize.height, alignment: .top)
+            .padding(.top, geometry.topInset)
             .contentShape(Rectangle())
             // Opens the notch, or latches the open panel. Never closes it: on
             // the expanded panel this catches every click that misses a
@@ -113,53 +141,82 @@ struct NotchRootView: View {
         let hoverScale: CGFloat = (!state.isExpanded && state == .peek && notch.isHoveringTrigger && !reduceMotion)
             ? 1.015
             : 1.0
+        let shadowIntensity = min(max(settings.preferences.shadowStrength, 0), 1)
+        let shadowOpacity: Double = state.isExpanded
+            ? 0.58 * shadowIntensity
+            : (isFloatingCapsule ? 0.44 * shadowIntensity : 0)
+        let shadowRadius: CGFloat = state.isExpanded ? 24 : (isFloatingCapsule ? 14 : 0)
+        let shadowY: CGFloat = state.isExpanded ? 11 : (isFloatingCapsule ? 6 : 0)
+
         // One fill for every state: swapping shape styles mid-transition would
         // snap rather than interpolate, and the gradient is subtle enough that a
         // 38pt peek strip just reads as having a defined bottom edge.
-        return shape
-            .fill(Theme.panelFill(
-                style: settings.effectivePanelStyle,
-                accent: ambientAccent,
-                opacity: settings.preferences.panelOpacity
-            ))
-            .overlay {
-                if state.isExpanded {
-                    shape
-                        .fill(Theme.panelGlow(accent: ambientAccent))
-                        .opacity(settings.effectivePanelStyle == .black ? 0.65 : 1)
-                        .animation(Motion.ambient, value: ambientAccent)
-                }
+        return ZStack {
+            if isGlassStyle && !isRenderingOffscreen {
+                PanelGlassBackdrop()
+                    .clipShape(shape)
             }
-            .overlay(
-                shape.stroke(
-                    strokeStyle,
-                    lineWidth: notch.isDropTargeted
-                        ? 1.6
-                        : (notch.isHoveringTrigger && !state.isExpanded ? 1.25 : (hasAttention ? 1.1 : 1))
-                )
+            shape
+                .fill(Theme.panelFill(
+                    style: settings.effectivePanelStyle,
+                    accent: ambientAccent,
+                    opacity: settings.preferences.panelOpacity
+                ))
+        }
+        .overlay {
+            if state.isExpanded {
+                shape
+                    .fill(Theme.panelGlow(accent: ambientAccent))
+                    .opacity(settings.effectivePanelStyle == .black ? 0.65 : 1)
+                    .animation(Motion.ambient, value: ambientAccent)
+            } else if state == .peek {
+                shape
+                    .fill(Theme.peekAmbientGlow(accent: peekGlowAccent))
+                    .opacity(settings.effectivePanelStyle == .black ? 0.55 : 0.9)
+                    .animation(Motion.ambient, value: peekGlowAccent)
+            }
+        }
+        .overlay {
+            if isGlassStyle {
+                shape
+                    .fill(Theme.panelSpecularSheen(accent: ambientAccent, isFloating: isFloatingCapsule))
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(
+            shape.stroke(
+                strokeStyle,
+                lineWidth: notch.isDropTargeted
+                    ? 1.6
+                    : (notch.isHoveringTrigger && !state.isExpanded ? 1.25 : (hasAttention ? 1.15 : (isGlassStyle || isFloatingCapsule ? 1.05 : 1)))
             )
-            .frame(width: silhouetteWidth, height: contentSize.height)
-            .scaleEffect(hoverScale, anchor: .top)
-            .shadow(
-                color: .black.opacity(
-                    state.isExpanded ? 0.56 * min(max(settings.preferences.shadowStrength, 0), 1) : 0
-                ),
-                radius: 22,
-                y: 10
-            )
-            .opacity(silhouetteOpacity)
-            .animation(Motion.hover, value: notch.isHoveringTrigger)
-            .animation(Motion.ambient, value: hasAttention)
+        )
+        .frame(width: silhouetteWidth, height: contentSize.height)
+        .scaleEffect(hoverScale, anchor: .top)
+        .shadow(
+            color: .black.opacity(shadowOpacity),
+            radius: shadowRadius,
+            y: shadowY
+        )
+        .opacity(silhouetteOpacity)
+        .animation(Motion.hover, value: notch.isHoveringTrigger)
+        .animation(Motion.ambient, value: hasAttention)
     }
 
     private var shape: NotchShape {
-        NotchShape(flareRadius: flareRadius, bottomRadius: bottomRadius)
+        NotchShape(
+            flareRadius: flareRadius,
+            bottomRadius: bottomRadius,
+            isFloatingCapsule: isFloatingCapsule
+        )
     }
 
     /// The fillets are drawn outside the body, so the shape is wider than the
-    /// content by one flare on each side.
+    /// content by one flare on each side. Floating capsules have no concave
+    /// bezel flare.
     private var flareRadius: CGFloat {
-        CGFloat(min(max(settings.preferences.flareRadius, 5), 20))
+        guard !isFloatingCapsule else { return 0 }
+        return CGFloat(min(max(settings.preferences.flareRadius, 5), 20))
     }
 
     private var silhouetteWidth: CGFloat { contentSize.width + flareRadius * 2 }
@@ -172,21 +229,27 @@ struct NotchRootView: View {
             let hudTint = Theme.systemHUDTint(for: hud)
             return Theme.panelRim(
                 strength: max(settings.preferences.rimStrength, 0.92),
-                tint: hudTint
+                tint: hudTint,
+                isFloating: isFloatingCapsule,
+                isGlass: isGlassStyle
             )
         }
         if !state.isExpanded, notch.isHoveringTrigger {
             return Theme.panelRim(
                 strength: max(settings.preferences.rimStrength, 0.96),
-                tint: ambientAccent
+                tint: ambientAccent,
+                isFloating: isFloatingCapsule,
+                isGlass: isGlassStyle
             )
         }
         let rimTint: Color? = hasAttention
             ? Theme.attention
-            : (state.isExpanded ? ambientAccent : nil)
+            : (state.isExpanded || state == .peek ? ambientAccent : nil)
         return Theme.panelRim(
             strength: hasAttention ? max(settings.preferences.rimStrength, 0.85) : settings.preferences.rimStrength,
-            tint: rimTint
+            tint: rimTint,
+            isFloating: isFloatingCapsule,
+            isGlass: isGlassStyle
         )
     }
 
@@ -258,6 +321,27 @@ struct NotchRootView: View {
                 .combined(with: .scale(scale: 0.96, anchor: .top))
                 .combined(with: .offset(y: -8))
         return transition.animation(Motion.content(settings.motion))
+    }
+}
+
+/// True behind-window frosted obsidian vibrancy used for the Liquid Glass
+/// panel style. Never instantiated during offscreen rendering or when Reduce
+/// Transparency is active.
+private struct PanelGlassBackdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.isEmphasized = true
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        if nsView.material != .hudWindow { nsView.material = .hudWindow }
+        if nsView.blendingMode != .behindWindow { nsView.blendingMode = .behindWindow }
+        if nsView.state != .active { nsView.state = .active }
     }
 }
 
@@ -382,6 +466,7 @@ private struct ShelfDropDelegate: DropDelegate {
                     return
                 }
                 environment.shelf.add(payloads: payloads)
+                Haptics.alignment()
                 environment.notch.tab = .shelf
                 environment.notch.expand()
                 environment.notch.setPinned(true)

@@ -40,12 +40,25 @@ enum Motion {
         }
     }
 
-    /// The main open/close spring. A controlled amount of bounce gives the
-    /// panel organic Dynamic-Island physicality sliding out of the notch
-    /// without wobbling the top fillets.
+    /// The main open spring. A controlled amount of bounce gives the panel
+    /// organic Dynamic-Island physicality sliding out of the notch without
+    /// wobbling the top fillets.
     static func panel(_ speed: Speed) -> Animation {
+        panelExpand(speed)
+    }
+
+    /// Lively liquid spring as the panel unfurls from the notch or widens for
+    /// a live peek.
+    static func panelExpand(_ speed: Speed) -> Animation {
         if reduceMotion { return .easeOut(duration: 0.12) }
-        return .spring(duration: 0.44 * speed.factor, bounce: 0.20)
+        return .spring(duration: 0.44 * speed.factor, bounce: 0.22)
+    }
+
+    /// Crisp, near-critically-damped retract as the panel tucks back into the
+    /// hardware notch, eliminating overshoot bounce or edge flicker on close.
+    static func panelCollapse(_ speed: Speed) -> Animation {
+        if reduceMotion { return .easeOut(duration: 0.10) }
+        return .spring(duration: 0.30 * speed.factor, bounce: 0.04)
     }
 
     /// Content transitions inside the panel — directional tab glides, card

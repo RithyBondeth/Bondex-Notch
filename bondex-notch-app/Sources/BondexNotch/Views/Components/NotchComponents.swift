@@ -624,6 +624,219 @@ struct ProgressRing: View {
     }
 }
 
+/// Smooth compact rolling sparkline with translucent vertical gradient fill
+/// and a luminous current-value endpoint dot.
+struct SparklineView: View {
+    var values: [Double]
+    var tint: Color
+    /// Optional fixed upper bound (e.g. `1.0` for 0–100% metrics). When nil,
+    /// scales dynamically to the sample peak with a minimum floor.
+    var maxValue: Double? = 1.0
+    var dynamicFloor: Double = 1.0
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            let points = normalizedPoints(width: width, height: height)
+
+            ZStack {
+                if points.count >= 2 {
+                    areaPath(points: points, height: height)
+                        .fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: tint.opacity(0.32), location: 0),
+                                    .init(color: tint.opacity(0.06), location: 0.78),
+                                    .init(color: .clear, location: 1)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+
+                    linePath(points: points)
+                        .stroke(
+                            LinearGradient(
+                                colors: [tint.opacity(0.42), tint],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
+                        )
+                        .shadow(color: tint.opacity(0.35), radius: 2.5)
+
+                    if let last = points.last {
+                        Circle()
+                            .fill(tint)
+                            .frame(width: 3.5, height: 3.5)
+                            .shadow(color: tint.opacity(0.75), radius: 3)
+                            .position(last)
+                    }
+                } else {
+                    // Quiet baseline until at least two samples arrive.
+                    Path { path in
+                        let y = height * 0.75
+                        path.move(to: CGPoint(x: 0, y: y))
+                        path.addLine(to: CGPoint(x: width, y: y))
+                    }
+                    .stroke(tint.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [2, 2.5]))
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func normalizedPoints(width: CGFloat, height: CGFloat) -> [CGPoint] {
+        guard values.count >= 2, width > 0, height > 0 else { return [] }
+        let peak = maxValue ?? max(values.max() ?? 0, dynamicFloor)
+        let denom = max(peak, 0.0001)
+        let topPad: CGFloat = 2.5
+        let bottomPad: CGFloat = 1.5
+        let usableHeight = max(height - topPad - bottomPad, 1)
+        let step = width / CGFloat(values.count - 1)
+
+        return values.enumerated().map { index, raw in
+            let clamped = min(max(raw / denom, 0), 1)
+            return CGPoint(
+                x: CGFloat(index) * step,
+                y: topPad + usableHeight * (1 - CGFloat(clamped))
+            )
+        }
+    }
+
+    private func linePath(points: [CGPoint]) -> Path {
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        for index in 1..<points.count {
+            let prev = points[index - 1]
+            let curr = points[index]
+            let midX = (prev.x + curr.x) / 2
+            path.addCurve(
+                to: curr,
+                control1: CGPoint(x: midX, y: prev.y),
+                control2: CGPoint(x: midX, y: curr.y)
+            )
+        }
+        return path
+    }
+
+    private func areaPath(points: [CGPoint], height: CGFloat) -> Path {
+        var path = linePath(points: points)
+        guard let first = points.first, let last = points.last else { return path }
+        path.addLine(to: CGPoint(x: last.x, y: height))
+        path.addLine(to: CGPoint(x: first.x, y: height))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Atmospheric blurred album-art backdrop layered inside media cards beneath
+/// a dark readability scrim, giving Music and Home cards genuine depth while
+/// keeping white typography crisp and accessible.
+struct MediaCardBackdrop: View {
+    var artwork: NSImage?
+    var tint: Color
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        GeometryReader { proxy in
+            ZStack {
+                shape.fill(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Theme.surfaceRaised.opacity(0.82), location: 0),
+                            .init(color: Theme.surfaceElevated.opacity(0.96), location: 0.48),
+                            .init(color: Color(white: 0.06), location: 1)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+
+                if let artwork, !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                    Image(nsImage: artwork)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width * 1.15, height: proxy.size.height * 1.15)
+                        .blur(radius: 30)
+                        .saturation(1.35)
+                        .opacity(0.28)
+                        .clipShape(shape)
+
+                    // Readability scrim: lets warm artwork colour breathe on
+                    // the left while guaranteeing crisp contrast under text and
+                    // transport controls.
+                    shape.fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.black.opacity(0.26), location: 0),
+                                .init(color: Color.black.opacity(0.54), location: 0.52),
+                                .init(color: Color.black.opacity(0.70), location: 1)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                }
+
+                shape.fill(
+                    RadialGradient(
+                        stops: [
+                            .init(color: tint.opacity(0.22), location: 0),
+                            .init(color: tint.opacity(0.06), location: 0.52),
+                            .init(color: .clear, location: 1)
+                        ],
+                        center: UnitPoint(x: 0.12, y: 0.18),
+                        startRadius: 4,
+                        endRadius: 240
+                    )
+                )
+
+                shape.fill(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(0.06), location: 0),
+                            .init(color: .clear, location: 0.28)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipShape(shape)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    /// Media card treatment with a masked, softly blurred album-art backdrop
+    /// and crisp specular rim lighting.
+    func notchMediaCard(padding: CGFloat = 11, artwork: NSImage?, tint: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        return self.padding(padding)
+            .background(MediaCardBackdrop(artwork: artwork, tint: tint))
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: tint.opacity(0.44), location: 0),
+                            .init(color: Color.white.opacity(0.14), location: 0.34),
+                            .init(color: Theme.hairline.opacity(0.48), location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.9
+                )
+            )
+            .shadow(color: .black.opacity(0.30), radius: 12, y: 5)
+    }
+}
+
 // MARK: - Artwork
 
 /// Album art with a graceful placeholder — artwork is frequently missing for

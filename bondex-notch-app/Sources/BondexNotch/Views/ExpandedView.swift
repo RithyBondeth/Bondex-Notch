@@ -12,8 +12,11 @@ struct ExpandedHeightKey: PreferenceKey {
 struct ExpandedView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Shared by the tab chips so the selection pill slides between them.
+    /// Shared by the tab tiles so the luminous glass selector glides between them.
     @Namespace private var tabSelection
+    /// Tracks which inactive tab is currently hovered so only one slot expands
+    /// its label at a time without adjacent chips fighting during pointer sweeps.
+    @State private var hoveredTab: NotchTab?
 
     @ObservedObject var environment: AppEnvironment
     @ObservedObject private var notch: NotchViewModel
@@ -23,6 +26,7 @@ struct ExpandedView: View {
     @ObservedObject private var focusMode: FocusModeService
     @ObservedObject private var audioRouting: AudioRoutingService
     @ObservedObject private var cameraMirror: CameraMirrorService
+    @ObservedObject private var shelf: ShelfService
     @ObservedObject private var updates: UpdateService
 
     init(environment: AppEnvironment) {
@@ -34,6 +38,7 @@ struct ExpandedView: View {
         self.focusMode = environment.focusMode
         self.audioRouting = environment.audioRouting
         self.cameraMirror = environment.cameraMirror
+        self.shelf = environment.shelf
         self.updates = environment.updates
     }
 
@@ -64,15 +69,6 @@ struct ExpandedView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
                 } else {
                     tabStrip
-                    // A system `Divider` renders as a light separator tuned for a light
-                    // window; on a near-black panel it reads as a bright scratch.
-                    Rectangle()
-                        .fill(LinearGradient(
-                            colors: [.clear, Theme.hairline, .clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ))
-                        .frame(height: 1)
                     // Overlapping, so the outgoing widget fades in place while
                     // the incoming one slides in, instead of the two stacking
                     // for a frame and jolting the panel's measured height.
@@ -162,6 +158,7 @@ struct ExpandedView: View {
 
                 if audioRouting.isMicMuted {
                     NotchButton(systemImage: "mic.slash.fill", size: 8.5, tint: Theme.micMutedTint) {
+                        Haptics.alignment()
                         _ = environment.toggleMicMute()
                     }
                     .help("Microphone muted — click to unmute")
@@ -190,6 +187,7 @@ struct ExpandedView: View {
                     size: 8.5,
                     tint: cameraMirror.isPresented ? accent : Theme.secondaryText
                 ) {
+                    Haptics.alignment()
                     withAnimation(Motion.content(settings.motion)) {
                         commandPalette.dismiss()
                         cameraMirror.toggle()
@@ -203,6 +201,7 @@ struct ExpandedView: View {
                     size: 8.5,
                     tint: notch.isLockedOpen ? accent : Theme.secondaryText
                 ) {
+                    Haptics.alignment()
                     withAnimation(Motion.interactive) {
                         notch.toggleLockOpen()
                     }
@@ -268,35 +267,92 @@ struct ExpandedView: View {
     }
 
     private var tabStrip: some View {
-        HStack(spacing: 2) {
-            ForEach(environment.availableTabs) { tab in
-                TabChip(
+        let tabs = environment.availableTabs
+        let isDense = tabs.count >= 10
+        let trayShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+
+        return HStack(spacing: isDense ? 2 : 3) {
+            ForEach(tabs) { tab in
+                TabTile(
                     tab: tab,
                     isSelected: notch.tab == tab,
+                    isHovered: hoveredTab == tab && notch.tab != tab,
+                    isDense: isDense,
                     accent: accent,
-                    selection: tabSelection
+                    liveIndicatorTint: liveIndicatorTint(for: tab),
+                    selection: tabSelection,
+                    onHoverChange: { hovering in
+                        withAnimation(Motion.hover) {
+                            if hovering {
+                                hoveredTab = tab
+                            } else if hoveredTab == tab {
+                                hoveredTab = nil
+                            }
+                        }
+                    }
                 ) {
+                    if notch.tab != tab { Haptics.alignment() }
+                    hoveredTab = nil
                     withAnimation(Motion.tabPill(settings.motion)) { notch.tab = tab }
                 }
             }
         }
         .padding(3)
-        .background(
-            Capsule(style: .continuous)
-                .fill(Color.white.opacity(0.05))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(
+        .frame(maxWidth: .infinity)
+        .background {
+            // Recessed dark-glass channel: deeper shadow lip along the top
+            // edge, soft specular floor below so the sliding selector tile
+            // reads as floating smoothly inside a milled groove.
+            trayShape
+                .fill(
                     LinearGradient(
-                        colors: [Color.white.opacity(0.14), Color.white.opacity(0.05)],
+                        stops: [
+                            .init(color: Color.black.opacity(0.46), location: 0),
+                            .init(color: Color.white.opacity(0.028), location: 0.48),
+                            .init(color: Color.white.opacity(0.055), location: 1)
+                        ],
                         startPoint: .top,
                         endPoint: .bottom
-                    ),
-                    lineWidth: 0.75
+                    )
                 )
+        }
+        .overlay(
+            trayShape.strokeBorder(
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.white.opacity(0.05), location: 0),
+                        .init(color: Color.white.opacity(0.08), location: 0.55),
+                        .init(color: Color.white.opacity(0.16), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.75
+            )
         )
-        .frame(maxWidth: .infinity)
+        .onDisappear { hoveredTab = nil }
+        .animation(Motion.tabPill(settings.motion), value: notch.tab)
+    }
+
+    /// Subtle luminous indicator dot shown on unselected tabs that have active
+    /// live state waiting inside.
+    private func liveIndicatorTint(for tab: NotchTab) -> Color? {
+        switch tab {
+        case .agents:
+            if notch.attentionAgentCount > 0 { return Theme.attention }
+            if notch.workingAgentCount > 0 { return accent }
+            return nil
+        case .music:
+            return notch.hasLiveActivity ? accent : nil
+        case .live:
+            return notch.customLiveActivityCount > 0 ? accent : nil
+        case .buddy:
+            return notch.buddyNeedsBreak ? Theme.attention : nil
+        case .shelf:
+            return shelf.items.isEmpty ? nil : accent
+        default:
+            return nil
+        }
     }
 
     // MARK: Widget
@@ -332,91 +388,151 @@ struct ExpandedView: View {
     }
 }
 
-// MARK: - Tab chip
+// MARK: - Tab tile
 
-private struct TabChip: View {
+/// Rounded-square slot inside the full-width recessed glass tray.
+/// Active tab shows a sliding frosted-glass selector tile with an ambient
+/// underline glow; hovering any inactive slot smoothly reveals its label in place.
+private struct TabTile: View {
     let tab: NotchTab
     let isSelected: Bool
+    let isHovered: Bool
+    let isDense: Bool
     let accent: Color
+    let liveIndicatorTint: Color?
     let selection: Namespace.ID
+    let onHoverChange: (Bool) -> Void
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovering = false
     @FocusState private var isFocused: Bool
+
+    private var showsLabel: Bool { isSelected || isHovered }
+    private let tileShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                SymbolIcon(
-                    name: tab.systemImage,
-                    size: 9.5,
-                    weight: .semibold,
-                    bounceTrigger: !reduceMotion && isSelected
-                )
-                .foregroundStyle(isSelected ? accent : (isHovering ? Theme.primaryText : Theme.secondaryText))
-                .frame(width: 12, height: 12)
-                if isSelected {
+                ZStack(alignment: .topTrailing) {
+                    SymbolIcon(
+                        name: tab.systemImage,
+                        size: isDense ? 10.5 : 11,
+                        weight: .semibold,
+                        bounceTrigger: !reduceMotion && isSelected
+                    )
+                    .foregroundStyle(
+                        isSelected
+                            ? accent
+                            : (isHovered ? Theme.primaryText : Theme.secondaryText)
+                    )
+                    .frame(width: 14, height: 14)
+
+                    if !isSelected, let dotTint = liveIndicatorTint {
+                        Circle()
+                            .fill(dotTint)
+                            .frame(width: 4, height: 4)
+                            .shadow(color: dotTint.opacity(0.8), radius: 2.5)
+                            .offset(x: 3.5, y: -1.5)
+                    }
+                }
+
+                if showsLabel {
                     Text(tab.title)
-                        .font(.system(size: Theme.TextSize.footnote, weight: .semibold))
+                        .font(.system(
+                            size: Theme.TextSize.footnote,
+                            weight: isSelected ? .semibold : .medium
+                        ))
+                        .foregroundStyle(
+                            isSelected ? Theme.primaryText : Theme.primaryText.opacity(0.88)
+                        )
+                        .lineLimit(1)
                         .fixedSize()
-                        // Width, not opacity: the label has to push the
-                        // neighbouring chips aside as it appears, or the strip
-                        // jumps a whole label's width in one frame.
                         .transition(
                             .asymmetric(
-                                insertion: .opacity.animation(Motion.hover.delay(0.05)),
-                                removal: .opacity.animation(.linear(duration: 0.05))
+                                insertion: .opacity.combined(with: .scale(scale: 0.92, anchor: .leading))
+                                    .animation(Motion.hover.delay(0.03)),
+                                removal: .opacity.animation(.linear(duration: 0.06))
                             )
                         )
                 }
             }
-            .foregroundStyle(isSelected ? Theme.primaryText : Theme.secondaryText)
-            .padding(.horizontal, isSelected ? 9 : 6.5)
-            .padding(.vertical, 4.5)
+            .padding(.horizontal, showsLabel ? (isDense ? 8.5 : 10) : (isDense ? 4 : 6))
+            .fixedSize(horizontal: showsLabel, vertical: false)
+            .frame(maxWidth: .infinity)
+            .frame(height: 26)
             .background {
                 if isSelected {
-                    // One pill, handed from chip to chip, so it slides to the
-                    // new tab instead of vanishing here and appearing there.
-                    Capsule(style: .continuous)
+                    // Sliding frosted-glass selector tile with top catch-light
+                    // and a subtle luminous accent bar anchored at the base.
+                    ZStack(alignment: .bottom) {
+                        tileShape
+                            .fill(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: Color.white.opacity(0.14), location: 0),
+                                        .init(color: accent.opacity(0.22), location: 0.25),
+                                        .init(color: accent.opacity(0.10), location: 1)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                        tileShape
+                            .strokeBorder(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: Color.white.opacity(0.36), location: 0),
+                                        .init(color: accent.opacity(0.46), location: 0.35),
+                                        .init(color: accent.opacity(0.18), location: 1)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.8
+                            )
+                        Capsule(style: .continuous)
+                            .fill(accent.opacity(0.9))
+                            .frame(width: 16, height: 2)
+                            .shadow(color: accent.opacity(0.75), radius: 4, y: 0)
+                            .padding(.bottom, 1.5)
+                    }
+                    .shadow(color: accent.opacity(0.18), radius: 8, y: 2)
+                    .shadow(color: Color.black.opacity(0.35), radius: 4, y: 1.5)
+                    .matchedGeometryEffect(id: "selection", in: selection)
+                } else if isHovered {
+                    tileShape
                         .fill(
                             LinearGradient(
-                                colors: [accent.opacity(0.24), accent.opacity(0.13)],
+                                colors: [Color.white.opacity(0.115), Color.white.opacity(0.05)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
                         )
                         .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: [accent.opacity(0.5), accent.opacity(0.2)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
-                                    lineWidth: 0.8
-                                )
+                            tileShape.strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.20), Color.white.opacity(0.06)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.65
+                            )
                         )
-                        .shadow(color: accent.opacity(0.22), radius: 8, y: 1)
-                        .matchedGeometryEffect(id: "selection", in: selection)
                 } else {
-                    Capsule(style: .continuous)
-                        .fill(Color.white.opacity(isHovering ? 0.11 : 0))
+                    Color.clear
                 }
             }
             .overlay(
-                Capsule(style: .continuous).strokeBorder(
+                tileShape.strokeBorder(
                     isFocused ? Color.white.opacity(0.9) : .clear,
                     lineWidth: 2
                 )
             )
-            .contentShape(Capsule())
-            .animation(Motion.hover, value: isHovering)
+            .contentShape(tileShape)
         }
-        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.94))
+        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.95))
         .focused($isFocused)
-        .onHover { isHovering = $0 }
-        // The chips are icons until selected; the name is a hover away.
+        .onHover(perform: onHoverChange)
         .help(tab.title)
         .accessibilityLabel(tab.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])

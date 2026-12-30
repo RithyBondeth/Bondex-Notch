@@ -38,6 +38,7 @@ struct SystemWidget: View {
                 gauge(
                     title: "CPU",
                     value: snapshot.cpuUsage,
+                    history: service.cpuHistory,
                     tint: tint(for: snapshot.cpuUsage),
                     help: "CPU load across all cores"
                 )
@@ -45,6 +46,7 @@ struct SystemWidget: View {
                 gauge(
                     title: "Memory",
                     value: snapshot.memoryFraction,
+                    history: service.memoryHistory,
                     tint: tint(for: snapshot.memoryFraction),
                     help: snapshot.memoryTotal > 0
                         ? "\(Int64(snapshot.memoryUsed).formattedBytes) of \(Int64(snapshot.memoryTotal).formattedBytes) used"
@@ -55,6 +57,7 @@ struct SystemWidget: View {
 
                 network
             }
+            .fixedSize(horizontal: false, vertical: true)
 
             if !compact {
                 SystemQuickTogglesRow(
@@ -83,6 +86,7 @@ struct SystemWidget: View {
     private func gauge(
         title: String,
         value: Double,
+        history: [Double],
         tint: Color,
         help: String
     ) -> some View {
@@ -99,8 +103,19 @@ struct SystemWidget: View {
             Text(title)
                 .font(.system(size: Theme.TextSize.caption, weight: .medium))
                 .foregroundStyle(Theme.tertiaryText)
+
+            if !compact {
+                SparklineView(
+                    values: history,
+                    tint: tint,
+                    maxValue: nil,
+                    dynamicFloor: 0.55
+                )
+                .frame(height: 14)
+                .padding(.top, 1)
+            }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .notchCard(padding: compact ? Theme.compactCardPadding : 10, tint: value >= 0.6 ? tint : nil)
         .help(help)
     }
@@ -129,13 +144,32 @@ struct SystemWidget: View {
                 .foregroundStyle(Theme.tertiaryText)
                 .contentTransition(.numericText())
                 .lineLimit(1)
+
+            if !compact {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Text(batteryFooterLabel)
+                        .font(.system(size: Theme.TextSize.micro, weight: .semibold))
+                        .foregroundStyle(snapshot.isCharging ? Theme.chargingTint : Theme.tertiaryText)
+                        .lineLimit(1)
+                }
+                .frame(height: 14)
+                .padding(.top, 1)
+            }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .notchCard(
             padding: compact ? Theme.compactCardPadding : 10,
             tint: (snapshot.isCharging || (snapshot.batteryLevel ?? 1) < 0.25) ? levelTint : nil
         )
         .help(batteryHelp)
+    }
+
+    private var batteryFooterLabel: String {
+        guard snapshot.batteryLevel != nil else { return "Plugged in" }
+        if snapshot.isCharging { return "Charging" }
+        if snapshot.isPluggedIn { return "Power adapter" }
+        return "On battery"
     }
 
     private var batteryHelp: String {
@@ -148,7 +182,7 @@ struct SystemWidget: View {
     }
 
     private var network: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             throughput(
                 systemImage: "arrow.down",
                 rate: snapshot.downloadRate,
@@ -162,8 +196,19 @@ struct SystemWidget: View {
             Text("Network")
                 .font(.system(size: Theme.TextSize.caption, weight: .medium))
                 .foregroundStyle(Theme.tertiaryText)
+
+            if !compact {
+                Spacer(minLength: 0)
+                SparklineView(
+                    values: service.downloadHistory,
+                    tint: accent,
+                    maxValue: nil,
+                    dynamicFloor: 64 * 1024
+                )
+                .frame(height: 14)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .notchCard(padding: compact ? Theme.compactCardPadding : 10)
     }
 
@@ -172,7 +217,7 @@ struct SystemWidget: View {
     private var hardwareSlidersCard: some View {
         VStack(spacing: 8) {
             if !audio.devices.isEmpty {
-                AudioOutputStrip(audio: audio, accent: accent)
+                AudioOutputStrip(audio: audio, accent: accent, pickerWidth: 146)
             }
             if !audio.devices.isEmpty && !audio.inputDevices.isEmpty {
                 Rectangle()
@@ -180,7 +225,7 @@ struct SystemWidget: View {
                     .frame(height: 0.6)
             }
             if !audio.inputDevices.isEmpty {
-                AudioInputStrip(audio: audio, accent: accent)
+                AudioInputStrip(audio: audio, accent: accent, pickerWidth: 146)
             }
             if (!audio.devices.isEmpty || !audio.inputDevices.isEmpty) && systemHUD.canControlDisplayBrightness {
                 Rectangle()
@@ -273,37 +318,47 @@ struct SystemWidget: View {
 
     private func deviceBatteryCell(_ device: BatteryDisplay) -> some View {
         let tint = batteryTint(device.level, charging: device.isCharging)
-        return HStack(spacing: 6) {
-            ZStack {
-                Circle().fill(tint.opacity(0.14))
-                Image(systemName: device.isCharging ? "bolt.fill" : device.systemImage)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(tint)
-            }
-            .frame(width: 25, height: 25)
+        return VStack(spacing: 5) {
+            HStack(spacing: 6) {
+                ZStack {
+                    Circle().fill(tint.opacity(0.14))
+                    Image(systemName: device.isCharging ? "bolt.fill" : device.systemImage)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(tint)
+                }
+                .frame(width: 24, height: 24)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(device.name)
-                    .font(.system(size: Theme.TextSize.caption, weight: .semibold))
-                    .foregroundStyle(Theme.primaryText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-                Text("\(Int((device.level * 100).rounded()))%")
-                    .font(.system(size: Theme.TextSize.caption, weight: .medium).monospacedDigit())
-                    .foregroundStyle(tint)
-                    .contentTransition(.numericText())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(device.name)
+                        .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                        .foregroundStyle(Theme.primaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                    Text("\(Int((device.level * 100).rounded()))%")
+                        .font(.system(size: Theme.TextSize.caption, weight: .medium).monospacedDigit())
+                        .foregroundStyle(tint)
+                        .contentTransition(.numericText())
+                }
+                Spacer(minLength: 0)
             }
+
+            MeterBar(value: device.level, tint: tint, height: 2.5)
         }
-        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
         .padding(.horizontal, 7)
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(Color.white.opacity(0.05))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
+                .strokeBorder(
+                    device.level <= 0.2 && !device.isCharging
+                        ? tint.opacity(0.32)
+                        : Color.white.opacity(0.08),
+                    lineWidth: 0.65
+                )
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(device.name)

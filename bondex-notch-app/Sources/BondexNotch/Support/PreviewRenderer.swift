@@ -12,6 +12,9 @@ import SwiftUI
 enum PreviewRenderer {
 
     static func run(outputDirectory: String) -> Int32 {
+        Haptics.isSuppressed = true
+        defer { Haptics.isSuppressed = false }
+
         // The notched display when there is one, so the shots use a real
         // notch's size rather than the stand-in pill.
         guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 })
@@ -51,6 +54,13 @@ enum PreviewRenderer {
         environment.metrics.start(interval: 0.6)
         RunLoop.current.run(until: Date().addingTimeInterval(2.0))
         environment.metrics.stop()
+        // Populate realistic rolling history so System sparklines render crisply.
+        environment.metrics.seedHistoryForPreview(
+            cpu: [0.16, 0.22, 0.19, 0.28, 0.36, 0.44, 0.38, 0.31, 0.26, 0.34, 0.41, 0.35, 0.29, 0.31],
+            memory: [0.58, 0.59, 0.60, 0.61, 0.62, 0.63, 0.64, 0.64, 0.65, 0.65, 0.66, 0.66, 0.66, 0.66],
+            download: [24_000, 68_000, 145_000, 320_000, 512_000, 418_000, 290_000, 460_000, 620_000, 540_000, 310_000, 280_000, 355_000, 384_000],
+            upload: [8_000, 12_000, 18_000, 14_000, 22_000, 16_000, 11_000, 15_000, 19_000, 14_000, 12_000, 10_000, 13_000, 12_000]
+        )
 
         let snapshot = environment.metrics.snapshot
         print("""
@@ -417,6 +427,43 @@ enum PreviewRenderer {
         if !render(environment, named: "expanded-customized", into: directory) { failures += 1 }
 
         environment.settings.preferences.panelWidth = 520
+        environment.settings.preferences.accent = .ocean
+        environment.settings.preferences.panelStyle = .glass
+        environment.settings.preferences.panelOpacity = 1
+        environment.settings.preferences.bottomCornerRadius = Double(Theme.bottomRadius)
+        environment.settings.preferences.flareRadius = Double(Theme.flareRadius)
+        environment.settings.preferences.rimStrength = 1
+        environment.settings.preferences.shadowStrength = 1
+        environment.notch.tab = .music
+        environment.notch.expand()
+        if !render(environment, named: "expanded-liquid-glass", into: directory) { failures += 1 }
+
+        // Floating Dynamic Island capsule preview on a simulated external
+        // non-notched display.
+        let originalGeometry = environment.notch.geometry
+        let floatingGeometry = NotchGeometry(
+            notchSize: CGSize(width: 190, height: 32),
+            hasHardwareNotch: false,
+            screenFrame: originalGeometry.screenFrame,
+            topInset: NotchGeometry.floatingTopInset
+        )
+        environment.settings.preferences.notchSilhouette = .floatingIsland
+        environment.notch.setGeometryForPreview(floatingGeometry)
+        environment.notch.tab = .home
+        environment.notch.expand()
+        if !render(environment, named: "expanded-floating-island", into: directory) { failures += 1 }
+        environment.notch.workingAgentCount = 0
+        environment.agents.seedForPreview([])
+        environment.notch.hasLiveActivity = true
+        environment.notch.collapse()
+        if !render(environment, named: "peek-floating-island", into: directory) { failures += 1 }
+
+        // Restore attached geometry & defaults for subsequent renders.
+        environment.settings.preferences.notchSilhouette = .attached
+        environment.settings.preferences.panelStyle = .gradient
+        environment.settings.preferences.accent = .graphite
+        environment.notch.setGeometryForPreview(originalGeometry)
+
         environment.cameraMirror.seedForPreview(presented: true)
         environment.notch.tab = .home
         environment.notch.expand()
@@ -700,6 +747,7 @@ enum PreviewRenderer {
     ) -> Bool {
         let size = environment.notch.geometry.windowSize
         let notchSize = environment.notch.geometry.notchSize
+        let showNotchGuide = environment.notch.geometry.hasHardwareNotch
         let view = NotchRootView(environment: environment, isRenderingOffscreen: true)
             .frame(width: size.width, height: size.height)
             // The panel is transparent by design; a backdrop makes the
@@ -709,10 +757,12 @@ enum PreviewRenderer {
             // under this is visible, and without marking it a peek that drew
             // its content there looked perfectly fine in every shot.
             .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(Color.red.opacity(0.16))
-                    .overlay(Rectangle().strokeBorder(Color.red.opacity(0.55), lineWidth: 0.5))
-                    .frame(width: notchSize.width, height: notchSize.height)
+                if showNotchGuide {
+                    Rectangle()
+                        .fill(Color.red.opacity(0.16))
+                        .overlay(Rectangle().strokeBorder(Color.red.opacity(0.55), lineWidth: 0.5))
+                        .frame(width: notchSize.width, height: notchSize.height)
+                }
             }
             .environment(\.isRenderingOffscreen, true)
 

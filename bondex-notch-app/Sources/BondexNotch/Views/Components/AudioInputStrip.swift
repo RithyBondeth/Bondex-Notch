@@ -6,10 +6,14 @@ import SwiftUI
 struct AudioInputStrip: View {
     @ObservedObject var audio: AudioRoutingService
     let accent: Color
+    /// Optional fixed width for the device picker capsule so stacked output and
+    /// input strips align their sliders and percentage labels in one crisp column.
+    var pickerWidth: CGFloat? = nil
 
     @Environment(\.isRenderingOffscreen) private var isRenderingOffscreen
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragVolume: Double?
+    @State private var lastDetentEdge: Int?
     @State private var isHoveringSlider = false
     @State private var isScrollingSlider = false
     @State private var isHoveringPicker = false
@@ -36,6 +40,7 @@ struct AudioInputStrip: View {
         VStack(spacing: 7) {
             HStack(spacing: 8) {
                 Button {
+                    Haptics.alignment()
                     _ = audio.toggleInputMute()
                 } label: {
                     Image(systemName: audio.isMicMuted ? "mic.slash.fill" : "mic.fill")
@@ -160,11 +165,17 @@ struct AudioInputStrip: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
                         let next = min(max(gesture.location.x / width, 0), 1)
+                        let edge: Int? = next <= 0.001 ? 0 : (next >= 0.999 ? 1 : nil)
+                        if let edge, edge != lastDetentEdge {
+                            Haptics.alignment()
+                        }
+                        lastDetentEdge = edge
                         dragVolume = next
                         audio.setInputVolume(next)
                     }
                     .onEnded { gesture in
                         let next = min(max(gesture.location.x / width, 0), 1)
+                        lastDetentEdge = nil
                         dragVolume = nil
                         audio.setInputVolume(next)
                     }
@@ -220,14 +231,17 @@ struct AudioInputStrip: View {
                     .foregroundStyle(Theme.primaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: 112, alignment: .leading)
+                    .frame(
+                        maxWidth: pickerWidth != nil ? .infinity : 112,
+                        alignment: .leading
+                    )
                 Image(systemName: "chevron.down")
                     .font(.system(size: 7.5, weight: .semibold))
                     .foregroundStyle(isShowingInputs ? accent : Theme.tertiaryText)
                     .rotationEffect(.degrees(isShowingInputs ? 180 : 0))
             }
             .padding(.horizontal, 8)
-            .frame(height: 22)
+            .frame(width: pickerWidth, height: 22)
             .background(
                 Capsule(style: .continuous)
                     .fill(
@@ -246,7 +260,7 @@ struct AudioInputStrip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(NotchPressButtonStyle(pressedScale: 0.95))
-        .fixedSize()
+        .fixedSize(horizontal: pickerWidth == nil, vertical: true)
         .onHover { isHoveringPicker = $0 }
         .animation(Motion.hover, value: isHoveringPicker)
         .help("Switch microphone input device")

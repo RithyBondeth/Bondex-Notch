@@ -159,8 +159,9 @@ struct HomeWidget: View {
                     }
 
                     if track.supportsTransport {
-                        HStack(spacing: 2) {
+                        HStack(spacing: 3) {
                             NotchButton(systemImage: "backward.fill", size: 10) {
+                                Haptics.tap()
                                 nowPlaying.previous()
                             }
                             .accessibilityLabel("Previous")
@@ -171,11 +172,13 @@ struct HomeWidget: View {
                                 isProminent: true,
                                 tint: mediaTint
                             ) {
+                                Haptics.tap()
                                 nowPlaying.playPause()
                             }
                             .accessibilityLabel(track.isPlaying ? "Pause" : "Play")
 
                             NotchButton(systemImage: "forward.fill", size: 10) {
+                                Haptics.tap()
                                 nowPlaying.next()
                             }
                             .accessibilityLabel("Next")
@@ -200,7 +203,7 @@ struct HomeWidget: View {
                     }
                 }
             }
-            .notchCard(padding: 10, tint: mediaTint)
+            .notchMediaCard(padding: 10, artwork: track.artwork, tint: mediaTint)
             .animation(Motion.ambient, value: track.trackKey)
         } else {
             HStack(spacing: 8) {

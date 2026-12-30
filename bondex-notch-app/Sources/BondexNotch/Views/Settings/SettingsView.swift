@@ -402,6 +402,14 @@ private struct GeneralSettings: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+                Toggle("Hide automatically during Mission Control", isOn: binding(\.hideInMissionControl))
+                Text("""
+                Steps aside while Mission Control or Exposé is open so Desktop Space names \
+                stay clear, while remaining available when dragging files onto the Shelf.
+                """)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
                 Toggle("Trackpad and scroll gestures on the notch", isOn: binding(\.gesturesEnabled))
                 Text("""
                 Swipe down to open, swipe up to close, swipe sideways to switch tabs or \
@@ -1219,9 +1227,31 @@ private struct ShortcutSettings: View {
 
 private struct AppearanceSettings: View {
     @ObservedObject var settings: SettingsStore
+    @State private var previewExpanded = true
 
     var body: some View {
         Form {
+            Section {
+                NotchAppearancePreview(
+                    settings: settings,
+                    isExpanded: $previewExpanded
+                )
+                .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+            } header: {
+                HStack {
+                    Text("Live preview")
+                    Spacer()
+                    Picker("Preview state", selection: $previewExpanded) {
+                        Text("Expanded").tag(true)
+                        Text("Peek").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 148)
+                }
+            }
+
             Section("Accent") {
                 Picker("Accent", selection: Binding(
                     get: { settings.preferences.accent },
@@ -1243,13 +1273,21 @@ private struct AppearanceSettings: View {
                 ColorPicker("Custom color", selection: customAccent, supportsOpacity: false)
             }
 
-
             Section("Panel") {
                 Picker("Background", selection: binding(\.panelStyle)) {
                     ForEach(Theme.PanelStyle.allCases) { style in
                         Text(style.displayName).tag(style)
                     }
                 }
+
+                Picker("External display shape", selection: binding(\.notchSilhouette)) {
+                    ForEach(NotchSilhouette.allCases) { silhouette in
+                        Text(silhouette.displayName).tag(silhouette)
+                    }
+                }
+                Text(settings.preferences.notchSilhouette.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
                 valueSlider(
                     "Width",
@@ -1293,9 +1331,40 @@ private struct AppearanceSettings: View {
                     step: 0.1,
                     valueLabel: "\(Int(settings.preferences.shadowStrength * 100))%"
                 )
+
+                DisclosureGroup("Camera-fit calibration") {
+                    valueSlider(
+                        "Notch width offset",
+                        value: binding(\.cameraFitWidthOffset),
+                        range: -16...16,
+                        step: 1,
+                        valueLabel: signedPoints(settings.preferences.cameraFitWidthOffset)
+                    )
+                    valueSlider(
+                        "Notch height offset",
+                        value: binding(\.cameraFitHeightOffset),
+                        range: -4...4,
+                        step: 1,
+                        valueLabel: signedPoints(settings.preferences.cameraFitHeightOffset)
+                    )
+                    HStack {
+                        Text("Fine-tunes alignment to the physical camera cutout on notched MacBooks.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if settings.preferences.cameraFitWidthOffset != 0
+                            || settings.preferences.cameraFitHeightOffset != 0 {
+                            Button("Zero") {
+                                settings.preferences.cameraFitWidthOffset = 0
+                                settings.preferences.cameraFitHeightOffset = 0
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
             }
 
-            Section("Motion") {
+            Section("Motion & feel") {
                 Picker("Animation speed", selection: Binding(
                     get: { settings.preferences.motionSpeed },
                     set: { settings.preferences.motionSpeed = $0 }
@@ -1305,6 +1374,11 @@ private struct AppearanceSettings: View {
                     }
                 }
                 .pickerStyle(.segmented)
+
+                Toggle("Subtle trackpad haptic feedback", isOn: binding(\.hapticsEnabled))
+                Text("Adds light Force Touch feedback when switching tabs, pinning, muting, or reaching slider limits.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section {
@@ -1312,6 +1386,11 @@ private struct AppearanceSettings: View {
             }
         }
         .modernSettingsForm()
+    }
+
+    private func signedPoints(_ value: Double) -> String {
+        let rounded = Int(value.rounded())
+        return rounded > 0 ? "+\(rounded) pt" : "\(rounded) pt"
     }
 
     private var customAccent: Binding<Color> {
@@ -1345,6 +1424,276 @@ private struct AppearanceSettings: View {
                 .font(.caption.monospacedDigit())
                 .frame(width: 54, alignment: .trailing)
         }
+    }
+}
+
+/// Interactive miniature desktop stage showing the user's live notch shape,
+/// material, accent, rim, corner radii, and shadow in real time.
+private struct NotchAppearancePreview: View {
+    @ObservedObject var settings: SettingsStore
+    @Binding var isExpanded: Bool
+
+    private var prefs: Preferences { settings.preferences }
+    private var accent: Color { settings.effectiveAccentColor }
+    private var isFloating: Bool { prefs.notchSilhouette == .floatingIsland }
+    private var isGlass: Bool { prefs.panelStyle == .glass }
+
+    private var scaledWidth: CGFloat {
+        if !isExpanded { return 188 }
+        let normalized = (min(max(prefs.panelWidth, 440), 680) - 440) / 240
+        return 220 + CGFloat(normalized) * 106
+    }
+
+    private var scaledHeight: CGFloat {
+        isExpanded ? 104 : 24
+    }
+
+    private var scaledFlare: CGFloat {
+        guard !isFloating else { return 0 }
+        return CGFloat(min(max(prefs.flareRadius, 5), 20)) * 0.68
+    }
+
+    private var scaledBottomRadius: CGFloat {
+        if isFloating && !isExpanded { return scaledHeight / 2 }
+        let base = isExpanded ? CGFloat(min(max(prefs.bottomCornerRadius, 10), 38)) : Theme.peekBottomRadius
+        return base * 0.68
+    }
+
+    var body: some View {
+        let shape = NotchShape(
+            flareRadius: scaledFlare,
+            bottomRadius: scaledBottomRadius,
+            isFloatingCapsule: isFloating
+        )
+
+        ZStack(alignment: .top) {
+            // Miniature desktop wallpaper backdrop so translucency, Liquid
+            // Glass, rim lighting, and shadows are immediately legible.
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color(red: 0.12, green: 0.15, blue: 0.25), location: 0),
+                            .init(color: Color(red: 0.09, green: 0.11, blue: 0.19), location: 0.52),
+                            .init(color: Color(red: 0.14, green: 0.10, blue: 0.20), location: 1)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay {
+                    RadialGradient(
+                        colors: [accent.opacity(0.32), .clear],
+                        center: UnitPoint(x: 0.24, y: 0.35),
+                        startRadius: 8,
+                        endRadius: 180
+                    )
+                }
+                .overlay {
+                    RadialGradient(
+                        colors: [Color(red: 0.34, green: 0.56, blue: 0.98).opacity(0.22), .clear],
+                        center: UnitPoint(x: 0.80, y: 0.72),
+                        startRadius: 6,
+                        endRadius: 150
+                    )
+                }
+                .overlay(alignment: .top) {
+                    // Subtle miniature menu bar strip.
+                    HStack {
+                        HStack(spacing: 6) {
+                            Circle().fill(Color.white.opacity(0.55)).frame(width: 5, height: 5)
+                            RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.35)).frame(width: 24, height: 3.5)
+                            RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.22)).frame(width: 18, height: 3.5)
+                        }
+                        Spacer()
+                        HStack(spacing: 5) {
+                            RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.26)).frame(width: 14, height: 3.5)
+                            RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.45)).frame(width: 22, height: 3.5)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 20)
+                    .background(Color.black.opacity(0.18))
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7)
+                )
+
+            // Live miniature notch body.
+            ZStack(alignment: .top) {
+                shape
+                    .fill(Theme.panelFill(
+                        style: prefs.panelStyle,
+                        accent: accent,
+                        opacity: prefs.panelOpacity
+                    ))
+                    .overlay {
+                        if isExpanded {
+                            shape
+                                .fill(Theme.panelGlow(accent: accent))
+                                .opacity(prefs.panelStyle == .black ? 0.65 : 1)
+                        } else {
+                            shape.fill(Theme.peekAmbientGlow(accent: accent))
+                        }
+                    }
+                    .overlay {
+                        if isGlass {
+                            shape.fill(Theme.panelSpecularSheen(accent: accent, isFloating: isFloating))
+                        }
+                    }
+                    .overlay(
+                        shape.stroke(
+                            Theme.panelRim(
+                                strength: prefs.rimStrength,
+                                tint: accent,
+                                isFloating: isFloating,
+                                isGlass: isGlass
+                            ),
+                            lineWidth: isGlass || isFloating ? 1.0 : 0.9
+                        )
+                    )
+                    .frame(width: scaledWidth + scaledFlare * 2, height: scaledHeight)
+                    .shadow(
+                        color: .black.opacity(
+                            (isExpanded ? 0.58 : (isFloating ? 0.44 : 0.15))
+                                * min(max(prefs.shadowStrength, 0), 1)
+                        ),
+                        radius: isExpanded ? 16 : 9,
+                        y: isExpanded ? 7 : 4
+                    )
+
+                Group {
+                    if isExpanded {
+                        expandedMiniatureContent
+                    } else {
+                        peekMiniatureContent
+                    }
+                }
+                .frame(width: scaledWidth, height: scaledHeight, alignment: .top)
+            }
+            .padding(.top, isFloating ? 6 : 0)
+            .animation(Motion.panelExpand(prefs.motionSpeed), value: isExpanded)
+            .animation(Motion.content(prefs.motionSpeed), value: isFloating)
+            .animation(Motion.hover, value: scaledWidth)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 132)
+    }
+
+    private var expandedMiniatureContent: some View {
+        VStack(spacing: 7) {
+            HStack {
+                Circle().fill(Color.white.opacity(0.24)).frame(width: 7, height: 7)
+                Spacer()
+                HStack(spacing: 4) {
+                    Circle().fill(Color.white.opacity(0.22)).frame(width: 7, height: 7)
+                    Circle().fill(Color.white.opacity(0.22)).frame(width: 7, height: 7)
+                }
+            }
+            .padding(.top, 6)
+
+            HStack(spacing: 3) {
+                ZStack(alignment: .bottom) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.14), accent.opacity(0.20)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(accent.opacity(0.55), lineWidth: 0.6)
+                        )
+                    Capsule()
+                        .fill(accent)
+                        .frame(width: 10, height: 1.5)
+                        .padding(.bottom, 1)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 13)
+
+                ForEach(0..<4, id: \.self) { _ in
+                    Circle()
+                        .fill(Color.white.opacity(0.24))
+                        .frame(width: 4.5, height: 4.5)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 13)
+                }
+            }
+            .padding(2)
+            .background(
+                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                    .fill(Color.black.opacity(0.45))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6)
+                    )
+            )
+
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [accent.opacity(0.85), accent.opacity(0.32)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 24, height: 24)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.white.opacity(0.75))
+                        .frame(width: 66, height: 4)
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.white.opacity(0.32))
+                        .frame(width: 46, height: 3)
+                    Capsule()
+                        .fill(accent.opacity(0.8))
+                        .frame(width: 54, height: 2)
+                }
+                Spacer(minLength: 0)
+                Circle()
+                    .fill(accent)
+                    .frame(width: 14, height: 14)
+            }
+            .padding(7)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.white.opacity(0.07))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(accent.opacity(0.28), lineWidth: 0.6)
+                    )
+            )
+        }
+        .padding(.horizontal, 11)
+    }
+
+    private var peekMiniatureContent: some View {
+        HStack {
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [accent.opacity(0.9), accent.opacity(0.35)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: 13, height: 13)
+            Spacer()
+            HStack(spacing: 1.8) {
+                ForEach([5.0, 9.0, 7.0, 4.0], id: \.self) { height in
+                    Capsule().fill(accent).frame(width: 1.8, height: height)
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(maxHeight: .infinity)
     }
 }
 

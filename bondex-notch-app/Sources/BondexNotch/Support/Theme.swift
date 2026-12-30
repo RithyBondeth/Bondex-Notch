@@ -47,6 +47,7 @@ enum Theme {
     enum PanelStyle: String, CaseIterable, Codable, Identifiable {
         case black
         case gradient
+        case glass
         case tinted
 
         var id: String { rawValue }
@@ -55,6 +56,7 @@ enum Theme {
             switch self {
             case .black: return "Pure black"
             case .gradient: return "Soft gradient"
+            case .glass: return "Liquid glass"
             case .tinted: return "Accent tint"
             }
         }
@@ -139,8 +141,21 @@ enum Theme {
             return AnyShapeStyle(LinearGradient(
                 stops: [
                     .init(color: .black.opacity(opacity), location: 0),
-                    .init(color: Color(red: 0.018, green: 0.021, blue: 0.029).opacity(opacity), location: 0.42),
-                    .init(color: Color(red: 0.035, green: 0.039, blue: 0.05).opacity(opacity), location: 1)
+                    .init(color: Color(red: 0.016, green: 0.020, blue: 0.029).opacity(opacity), location: 0.40),
+                    .init(color: Color(red: 0.036, green: 0.042, blue: 0.056).opacity(opacity), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            ))
+        case .glass:
+            // Deep translucent obsidian wash layered over behind-window vibrancy:
+            // stays near-opaque at the top bezel to blend cleanly into a hardware
+            // notch, then opens into luminous frosted obsidian glass below.
+            return AnyShapeStyle(LinearGradient(
+                stops: [
+                    .init(color: Color(red: 0.01, green: 0.012, blue: 0.018).opacity(min(opacity * 0.94, 0.96)), location: 0),
+                    .init(color: Color(red: 0.032, green: 0.038, blue: 0.054).opacity(opacity * 0.78), location: 0.48),
+                    .init(color: Color(red: 0.052, green: 0.060, blue: 0.082).opacity(opacity * 0.72), location: 1)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -149,7 +164,8 @@ enum Theme {
             return AnyShapeStyle(LinearGradient(
                 stops: [
                     .init(color: .black.opacity(opacity), location: 0),
-                    .init(color: accent.opacity(0.12 * opacity), location: 1)
+                    .init(color: Color(red: 0.02, green: 0.022, blue: 0.03).opacity(opacity), location: 0.34),
+                    .init(color: accent.opacity(0.15 * opacity), location: 1)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -157,18 +173,50 @@ enum Theme {
         }
     }
 
-    /// Rim light along the panel's edge. Brightest at the bottom corners, where a
-    /// real object would catch the light coming off the display, with an optional
-    /// ambient tint whisper (e.g. album art or attention amber).
-    static func panelRim(strength: Double, tint: Color? = nil) -> AnyShapeStyle {
+    /// Rim light along the panel's edge. Brightest at the bottom corners (and top
+    /// arc in floating-island mode), where precision-milled obsidian glass catches
+    /// light coming off the display, with an optional ambient tint whisper.
+    static func panelRim(
+        strength: Double,
+        tint: Color? = nil,
+        isFloating: Bool = false,
+        isGlass: Bool = false
+    ) -> AnyShapeStyle {
         let strength = min(max(strength, 0), 1)
         let highlight = tint ?? Color.white
+        let glassBoost = isGlass ? 1.28 : 1.0
+        if isFloating {
+            return AnyShapeStyle(LinearGradient(
+                stops: [
+                    .init(color: Color.white.opacity(min(0.30 * strength * glassBoost, 0.55)), location: 0),
+                    .init(color: highlight.opacity(min(0.14 * strength * glassBoost, 0.34)), location: 0.45),
+                    .init(color: Color.white.opacity(min(0.16 * strength * glassBoost, 0.38)), location: 0.85),
+                    .init(color: highlight.opacity(min(0.24 * strength * glassBoost, 0.45)), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            ))
+        }
         return AnyShapeStyle(LinearGradient(
             stops: [
-                .init(color: .white.opacity(0.05 * strength), location: 0),
-                .init(color: highlight.opacity(0.09 * strength), location: 0.48),
-                .init(color: Color.white.opacity(0.16 * strength), location: 0.88),
-                .init(color: highlight.opacity(0.22 * strength), location: 1)
+                .init(color: .white.opacity(0.05 * strength * glassBoost), location: 0),
+                .init(color: highlight.opacity(0.10 * strength * glassBoost), location: 0.46),
+                .init(color: Color.white.opacity(min(0.18 * strength * glassBoost, 0.40)), location: 0.86),
+                .init(color: highlight.opacity(min(0.25 * strength * glassBoost, 0.48)), location: 1)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        ))
+    }
+
+    /// Soft top-edge glass specular sheen layered inside the panel when Liquid
+    /// Glass is active, giving the silhouette tangible optical depth.
+    static func panelSpecularSheen(accent: Color, isFloating: Bool) -> AnyShapeStyle {
+        AnyShapeStyle(LinearGradient(
+            stops: [
+                .init(color: Color.white.opacity(isFloating ? 0.14 : 0.06), location: 0),
+                .init(color: accent.opacity(0.05), location: 0.18),
+                .init(color: .clear, location: 0.44)
             ],
             startPoint: .top,
             endPoint: .bottom
@@ -181,13 +229,30 @@ enum Theme {
     static func panelGlow(accent: Color) -> AnyShapeStyle {
         AnyShapeStyle(RadialGradient(
             stops: [
-                .init(color: accent.opacity(0.19), location: 0),
-                .init(color: accent.opacity(0.065), location: 0.42),
+                .init(color: accent.opacity(0.23), location: 0),
+                .init(color: accent.opacity(0.085), location: 0.38),
+                .init(color: accent.opacity(0.02), location: 0.72),
                 .init(color: .clear, location: 1)
             ],
-            center: UnitPoint(x: 0.5, y: 0.02),
+            center: UnitPoint(x: 0.5, y: 0.01),
             startRadius: 0,
-            endRadius: 290
+            endRadius: 320
+        ))
+    }
+
+    /// Subtle horizontal aura for active peek strips (media, HUD, attention),
+    /// radiating softly across the wings beside the camera cutout.
+    static func peekAmbientGlow(accent: Color) -> AnyShapeStyle {
+        AnyShapeStyle(LinearGradient(
+            stops: [
+                .init(color: accent.opacity(0.16), location: 0),
+                .init(color: accent.opacity(0.04), location: 0.30),
+                .init(color: .clear, location: 0.50),
+                .init(color: accent.opacity(0.04), location: 0.70),
+                .init(color: accent.opacity(0.16), location: 1)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
         ))
     }
 
@@ -293,9 +358,9 @@ extension View {
                     shape.fill(
                         LinearGradient(
                             stops: [
-                                .init(color: Theme.surfaceRaised.opacity(0.76), location: 0),
-                                .init(color: Theme.surfaceElevated.opacity(0.96), location: 0.52),
-                                .init(color: Color(white: 0.065), location: 1)
+                                .init(color: Theme.surfaceRaised.opacity(0.82), location: 0),
+                                .init(color: Theme.surfaceElevated.opacity(0.96), location: 0.48),
+                                .init(color: Color(white: 0.06), location: 1)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
@@ -305,24 +370,36 @@ extension View {
                         shape.fill(
                             RadialGradient(
                                 stops: [
-                                    .init(color: tint.opacity(0.16), location: 0),
-                                    .init(color: tint.opacity(0.045), location: 0.55),
+                                    .init(color: tint.opacity(0.20), location: 0),
+                                    .init(color: tint.opacity(0.06), location: 0.52),
                                     .init(color: .clear, location: 1)
                                 ],
-                                center: UnitPoint(x: 0.14, y: 0.15),
+                                center: UnitPoint(x: 0.14, y: 0.14),
                                 startRadius: 4,
-                                endRadius: 220
+                                endRadius: 240
                             )
                         )
                     }
+                    // Delicate upper-edge catch light that gives every card a
+                    // sculpted glass bevel without adding noise.
+                    shape.fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.055), location: 0),
+                                .init(color: .clear, location: 0.28)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
                 }
             }
             .overlay(
                 shape.strokeBorder(
                     LinearGradient(
                         stops: [
-                            .init(color: (tint ?? Color.white).opacity(tint == nil ? 0.24 : 0.34), location: 0),
-                            .init(color: Color.white.opacity(0.11), location: 0.36),
+                            .init(color: (tint ?? Color.white).opacity(tint == nil ? 0.28 : 0.40), location: 0),
+                            .init(color: Color.white.opacity(0.11), location: 0.34),
                             .init(color: Theme.hairline.opacity(0.45), location: 1)
                         ],
                         startPoint: .top,
@@ -331,7 +408,7 @@ extension View {
                     lineWidth: 0.85
                 )
             )
-            .shadow(color: .black.opacity(0.24), radius: 10, y: 4)
+            .shadow(color: .black.opacity(0.28), radius: 11, y: 4)
     }
 }
 

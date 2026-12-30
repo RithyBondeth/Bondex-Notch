@@ -69,8 +69,26 @@ struct PeekView: View {
                 .padding(.trailing, 4)
                 .frame(width: wingWidth, alignment: .leading)
 
-            // Reserved for the hardware notch.
-            Color.clear.frame(width: notchWidth)
+            // Reserved for the hardware notch. On floating-island external
+            // displays there is no physical camera cutout blocking the center,
+            // so a media peek can show a crisp centered track title between the
+            // artwork and equalizer.
+            Group {
+                if notch.geometry.isFloatingCapsule,
+                   notch.peekContent == .media,
+                   let track = nowPlaying.nowPlaying,
+                   !track.title.isEmpty {
+                    Text(track.title)
+                        .font(.system(size: Theme.TextSize.footnote, weight: .semibold))
+                        .foregroundStyle(Theme.primaryText.opacity(0.92))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.horizontal, 6)
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(width: notchWidth)
 
             trailing
                 .padding(.leading, 4)

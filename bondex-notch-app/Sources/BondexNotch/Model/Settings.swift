@@ -11,13 +11,19 @@ struct Preferences: Codable, Equatable {
     var accent: Theme.Accent = .graphite
     var customAccentHex = "6EA8FF"
     var panelStyle: Theme.PanelStyle = .gradient
+    var notchSilhouette: NotchSilhouette = .attached
     var panelWidth: Double = 520
     var panelOpacity: Double = 1
     var bottomCornerRadius: Double = Double(Theme.bottomRadius)
     var flareRadius: Double = Double(Theme.flareRadius)
+    var cameraFitWidthOffset: Double = 0
+    var cameraFitHeightOffset: Double = 0
     var rimStrength: Double = 1
     var shadowStrength: Double = 1
     var motionSpeed: Motion.Speed = .standard
+    /// Subtle Force Touch trackpad feedback on tab switches, pinning, mute,
+    /// slider detents, and gesture triggers.
+    var hapticsEnabled = true
 
     // Which tabs a new install starts with. Eleven icon-only chips was more
     // than most people use or can tell apart, so new installs begin with the
@@ -94,6 +100,9 @@ struct Preferences: Codable, Equatable {
     /// Automatically hide the notch and suppress hover reveals while a
     /// full-screen Space, movie, or game covers the display.
     var hideInFullscreen = true
+    /// Temporarily conceal the notch while Mission Control or Exposé overview
+    /// is open so Space titles stay unobstructed (remains visible during file drags).
+    var hideInMissionControl = true
     /// Trackpad and scroll-wheel gestures on the notch (swipe down to open,
     /// swipe up to close, swipe sideways to switch tabs or skip tracks).
     var gesturesEnabled = true
@@ -129,6 +138,33 @@ struct Preferences: Codable, Equatable {
     /// Which display the notch lives on. Replaces the old
     /// `showNotchOnExternalDisplays` switch; see `SettingsStore.decode`.
     var notchDisplay: NotchDisplay = .followPointer
+}
+
+/// Visual silhouette of the notch on displays without a hardware camera cutout.
+enum NotchSilhouette: String, CaseIterable, Codable, Identifiable {
+    /// Flush with the top edge of the display with sculpted concave fillets.
+    case attached
+    /// Floats cleanly below the top edge as a Dynamic Island capsule on
+    /// external or non-notched displays (always stays attached on notched Macs).
+    case floatingIsland
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .attached: return "Attached cutout"
+        case .floatingIsland: return "Floating island"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .attached:
+            return "Hangs flush from the top bezel with continuous concave fillets."
+        case .floatingIsland:
+            return "Floats below the top edge as a sculpted capsule on displays without a camera notch."
+        }
+    }
 }
 
 /// Where the notch panel appears when there is more than one display.
@@ -179,6 +215,7 @@ final class SettingsStore: ObservableObject {
     @Published var preferences: Preferences {
         didSet {
             guard preferences != oldValue else { return }
+            Haptics.isEnabled = preferences.hapticsEnabled
             persist()
             if preferences.launchAtLogin != oldValue.launchAtLogin, !isRevertingLoginItem {
                 applyLaunchAtLogin(preferences.launchAtLogin)
@@ -227,6 +264,7 @@ final class SettingsStore: ObservableObject {
         let loadedPreferences = defaults.data(forKey: Self.defaultsKey)
             .flatMap(Self.decode) ?? Preferences()
         preferences = loadedPreferences
+        Haptics.isEnabled = loadedPreferences.hapticsEnabled
     }
 
     /// Decodes a stored blob, tolerating one written by a different version.
@@ -341,13 +379,17 @@ final class SettingsStore: ObservableObject {
         preferences.accent = defaults.accent
         preferences.customAccentHex = defaults.customAccentHex
         preferences.panelStyle = defaults.panelStyle
+        preferences.notchSilhouette = defaults.notchSilhouette
         preferences.panelWidth = defaults.panelWidth
         preferences.panelOpacity = defaults.panelOpacity
         preferences.bottomCornerRadius = defaults.bottomCornerRadius
         preferences.flareRadius = defaults.flareRadius
+        preferences.cameraFitWidthOffset = defaults.cameraFitWidthOffset
+        preferences.cameraFitHeightOffset = defaults.cameraFitHeightOffset
         preferences.rimStrength = defaults.rimStrength
         preferences.shadowStrength = defaults.shadowStrength
         preferences.motionSpeed = defaults.motionSpeed
+        preferences.hapticsEnabled = defaults.hapticsEnabled
     }
 
     /// Exports current preferences as pretty-printed JSON suitable for backup,

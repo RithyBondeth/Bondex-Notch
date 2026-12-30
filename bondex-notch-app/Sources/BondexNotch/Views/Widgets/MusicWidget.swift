@@ -9,6 +9,7 @@ struct MusicWidget: View {
     @Environment(\.isRenderingOffscreen) private var isRenderingOffscreen
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrubFraction: Double?
+    @State private var showRemainingTime = false
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -106,9 +107,10 @@ struct MusicWidget: View {
 
             progress(track, tint: mediaTint)
 
-            HStack(spacing: 3) {
+            HStack(spacing: 4) {
                 if track.supportsTransport {
                     NotchButton(systemImage: "backward.fill", size: 11) {
+                        Haptics.tap()
                         service.previous()
                     }
                     .accessibilityLabel("Previous")
@@ -119,11 +121,13 @@ struct MusicWidget: View {
                         isProminent: true,
                         tint: mediaTint
                     ) {
+                        Haptics.tap()
                         service.playPause()
                     }
                     .accessibilityLabel(track.isPlaying ? "Pause" : "Play")
 
                     NotchButton(systemImage: "forward.fill", size: 11) {
+                        Haptics.tap()
                         service.next()
                     }
                     .accessibilityLabel("Next")
@@ -150,7 +154,7 @@ struct MusicWidget: View {
                     .opacity(0.95)
             }
         }
-        .notchCard(padding: 11, tint: mediaTint)
+        .notchMediaCard(padding: 11, artwork: track.artwork, tint: mediaTint)
         .animation(Motion.ambient, value: track.trackKey)
     }
 
@@ -239,8 +243,18 @@ struct MusicWidget: View {
                     }
                     HStack {
                         Text(shownPosition.clockString)
+                            .contentTransition(.numericText())
                         Spacer()
-                        Text(track.duration.clockString)
+                        Button {
+                            Haptics.alignment()
+                            showRemainingTime.toggle()
+                        } label: {
+                            let remaining = max(track.duration - shownPosition, 0)
+                            Text(showRemainingTime ? "-\(remaining.clockString)" : track.duration.clockString)
+                                .contentTransition(.numericText())
+                        }
+                        .buttonStyle(.plain)
+                        .help(showRemainingTime ? "Show total duration" : "Show time remaining")
                     }
                     .font(.system(size: Theme.TextSize.caption, weight: .medium).monospacedDigit())
                     .foregroundStyle(scrubFraction != nil ? Theme.primaryText : Theme.tertiaryText)

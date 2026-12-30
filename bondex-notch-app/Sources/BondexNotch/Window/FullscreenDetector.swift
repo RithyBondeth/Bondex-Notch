@@ -11,13 +11,34 @@ enum FullscreenDetector {
     /// macOS raises a display-spanning window at this level during active drag
     /// sessions; it is not an exclusive full-screen app.
     static let draggingWindowLayer = Int(CGWindowLevelForKey(.draggingWindow))
+    /// macOS Dock spawns its Mission Control / Exposé overview surfaces on this
+    /// layer, distinct from Dock's persistent layer-20 backing window on normal
+    /// desktops.
+    static let missionControlWindowLayer = 18
 
     struct WindowSnapshot: Equatable, Sendable {
         let windowID: CGWindowID
         let ownerPID: pid_t
+        let ownerName: String
         let layer: Int
         let alpha: Double
         let bounds: CGRect
+
+        init(
+            windowID: CGWindowID,
+            ownerPID: pid_t,
+            ownerName: String = "",
+            layer: Int,
+            alpha: Double,
+            bounds: CGRect
+        ) {
+            self.windowID = windowID
+            self.ownerPID = ownerPID
+            self.ownerName = ownerName
+            self.layer = layer
+            self.alpha = alpha
+            self.bounds = bounds
+        }
     }
 
     struct DisplaySnapshot: Equatable, Sendable {
@@ -59,9 +80,12 @@ enum FullscreenDetector {
                   covers(window.bounds, display.cgBounds) else { continue }
 
             // Above-normal full-display windows (borderless games, keynote,
-            // video overlays) — ignore macOS's drag-session overlay layer and
-            // system wallpaper/desktop layers (layer < 0).
-            if window.layer > 0, window.layer != draggingWindowLayer {
+            // video overlays) — ignore macOS's drag-session overlay layer,
+            // Dock's persistent layer-20 desktop-backing window, and wallpaper
+            // layers (layer < 0).
+            if window.layer > 0,
+               window.layer != draggingWindowLayer,
+               window.ownerName != "Dock" {
                 if window.ownerPID == frontmostOnDisplay || window.ownerPID == frontmostPID {
                     return true
                 }
@@ -86,11 +110,34 @@ enum FullscreenDetector {
         return window.insetBy(dx: -1, dy: -1).contains(display)
     }
 
-    /// Live query for `screen` against the current Window Server state.
+    /// Returns whether macOS Mission Control / Exposé is actively presenting
+    /// its overview on `display`.
+    ///
+    /// On a normal desktop, Dock holds a single full-screen backing window on
+    /// layer 20 and no windows on layer 18. Entering Mission Control or Exposé
+    /// surfaces Dock overview / Spaces-bar windows on layer 18 spanning the
+    /// display.
+    static func isMissionControlActive(
+        display: DisplaySnapshot,
+        windows: [WindowSnapshot]
+    ) -> Bool {
+        guard !display.cgBounds.isEmpty else { return false }
+        let minimumSpan = display.cgBounds.width * 0.55
+        return windows.contains { window in
+            guard window.alpha > 0.01,
+                  window.ownerName == "Dock",
+                  window.layer == missionControlWindowLayer else { return false }
+            let overlap = window.bounds.intersection(display.cgBounds)
+            return !overlap.isEmpty && overlap.width >= minimumSpan
+        }
+    }
+
+    /// Combined Window Server query for both full-screen and Mission Control
+    /// state using a single `CGWindowListCopyWindowInfo` snapshot.
     @MainActor
-    static func isScreenInFullscreen(_ screen: NSScreen) -> Bool {
+    static func overlayState(for screen: NSScreen) -> (isFullscreen: Bool, isMissionControl: Bool) {
         guard let displayID = screen.displayID,
-              let windows = currentOnScreenWindows() else { return false }
+              let windows = currentOnScreenWindows() else { return (false, false) }
 
         let snapshot = DisplaySnapshot(
             id: displayID,
@@ -105,13 +152,21 @@ enum FullscreenDetector {
         let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let ownPID = ProcessInfo.processInfo.processIdentifier
 
-        return isFullscreen(
+        let fullscreen = isFullscreen(
             display: snapshot,
             windows: windows,
             frontmostPID: frontmostPID,
             ownPID: ownPID,
             menuBarHiddenByApp: menuBarHiddenByApp
         )
+        let missionControl = isMissionControlActive(display: snapshot, windows: windows)
+        return (fullscreen, missionControl)
+    }
+
+    /// Live query for `screen` against the current Window Server state.
+    @MainActor
+    static func isScreenInFullscreen(_ screen: NSScreen) -> Bool {
+        overlayState(for: screen).isFullscreen
     }
 
     private static func currentOnScreenWindows() -> [WindowSnapshot]? {
@@ -130,9 +185,11 @@ enum FullscreenDetector {
                   let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary)
             else { return nil }
             let alpha = (entry[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
+            let ownerName = entry[kCGWindowOwnerName as String] as? String ?? ""
             return WindowSnapshot(
                 windowID: number,
                 ownerPID: pid,
+                ownerName: ownerName,
                 layer: layer,
                 alpha: alpha,
                 bounds: bounds

@@ -22,7 +22,7 @@ final class NotchWindowController {
     private var followWorkItem: DispatchWorkItem?
     private var followTargetID: CGDirectDisplayID?
     private var isMovingBetweenDisplays = false
-    private var isConcealedForFullscreen = false
+    private var isConcealedByOverlay = false
 
     /// How long the pointer has to stay on another display before the notch
     /// follows it. Long enough that sweeping across a display on the way to a
@@ -326,7 +326,7 @@ final class NotchWindowController {
         guard environment.settings.preferences.gesturesEnabled,
               let panel,
               event.window === panel,
-              !isConcealedForFullscreen,
+              !isConcealedByOverlay,
               !environment.commandPalette.isPresented else {
             return event
         }
@@ -388,6 +388,7 @@ final class NotchWindowController {
     }
 
     private func performGesture(_ action: NotchGestureInterpreter.Action) {
+        Haptics.tap()
         switch action {
         case .expand:
             environment.notch.setPinned(true)
@@ -411,6 +412,7 @@ final class NotchWindowController {
             return
         }
         let destination = (current + offset + tabs.count) % tabs.count
+        Haptics.alignment()
         withAnimation(Motion.tabPill(environment.settings.motion)) {
             environment.notch.tab = tabs[destination]
         }
@@ -442,7 +444,7 @@ final class NotchWindowController {
         environment.notch.pointerMoved(to: location)
     }
 
-    // MARK: Fullscreen auto-hide
+    // MARK: Fullscreen & Mission Control auto-hide
 
     private func observeFullscreen() {
         let workspace = NSWorkspace.shared.notificationCenter
@@ -452,54 +454,88 @@ final class NotchWindowController {
         workspace.publisher(for: NSWorkspace.didActivateApplicationNotification)
             .sink { [weak self] _ in onMainActor { self?.refreshFullscreenState() } }
             .store(in: &cancellables)
+        // Re-verify placement and overlay concealment after display wake or
+        // Fast User Switching so the panel never stays stuck hidden or shifted.
+        workspace.publisher(for: NSWorkspace.screensDidWakeNotification)
+            .sink { [weak self] _ in
+                onMainActor {
+                    self?.repositionForCurrentScreen()
+                    self?.refreshFullscreenState()
+                }
+            }
+            .store(in: &cancellables)
+        workspace.publisher(for: NSWorkspace.didWakeNotification)
+            .sink { [weak self] _ in
+                onMainActor {
+                    self?.repositionForCurrentScreen()
+                    self?.refreshFullscreenState()
+                }
+            }
+            .store(in: &cancellables)
+        workspace.publisher(for: NSWorkspace.sessionDidBecomeActiveNotification)
+            .sink { [weak self] _ in
+                onMainActor {
+                    self?.repositionForCurrentScreen()
+                    self?.refreshFullscreenState()
+                }
+            }
+            .store(in: &cancellables)
 
         environment.settings.preferencesDidChange
-            .map(\.hideInFullscreen)
+            .map { [$0.hideInFullscreen, $0.hideInMissionControl] }
             .removeDuplicates()
             .sink { [weak self] _ in self?.refreshFullscreenState() }
             .store(in: &cancellables)
 
         // Explicit open (e.g., global shortcut) overrides fullscreen concealment
-        // until the user collapses the panel again.
-        environment.notch.$state
-            .map(\.isExpanded)
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { self?.syncFullscreenPanelVisibility() }
-            }
-            .store(in: &cancellables)
+        // until the user collapses the panel again; file drags override both.
+        Publishers.CombineLatest(
+            environment.notch.$state.map(\.isExpanded).removeDuplicates(),
+            environment.notch.$isDropTargeted.removeDuplicates()
+        )
+        .sink { [weak self] _, _ in
+            DispatchQueue.main.async { self?.syncFullscreenPanelVisibility() }
+        }
+        .store(in: &cancellables)
 
-        // Borderless fullscreen apps (HTML5 fullscreen video, games) do not post
-        // Space change notifications. A gentle, high-tolerance check keeps them
-        // accurate while staying silent when display is asleep/locked or feature is off.
-        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+        // Borderless fullscreen apps (HTML5 fullscreen video, games) and Mission
+        // Control do not always post Space change notifications. A gentle,
+        // high-tolerance check keeps them accurate while staying silent when the
+        // display is asleep/locked or both auto-hide options are off.
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             onMainActor { self?.refreshFullscreenState() }
         }
-        timer.tolerance = 0.5
+        timer.tolerance = 0.35
         RunLoop.main.add(timer, forMode: .common)
         fullscreenTimer = timer
     }
 
     private func refreshFullscreenState() {
         guard environment.isDisplayActive else { return }
-        guard environment.settings.preferences.hideInFullscreen else {
+        let prefs = environment.settings.preferences
+        guard prefs.hideInFullscreen || prefs.hideInMissionControl else {
             environment.notch.setFullscreen(false)
+            environment.notch.setMissionControl(false)
             syncFullscreenPanelVisibility()
             return
         }
         guard let panel, let screen = panel.screen ?? NSScreen.main else { return }
-        let isFullscreen = FullscreenDetector.isScreenInFullscreen(screen)
-        environment.notch.setFullscreen(isFullscreen)
+        let overlay = FullscreenDetector.overlayState(for: screen)
+        environment.notch.setFullscreen(overlay.isFullscreen)
+        environment.notch.setMissionControl(overlay.isMissionControl)
         syncFullscreenPanelVisibility()
     }
 
     private func syncFullscreenPanelVisibility() {
         guard let panel, !isMovingBetweenDisplays else { return }
-        let shouldConceal = environment.notch.isHiddenInFullscreen
+        let hideForFullscreen = environment.notch.isHiddenInFullscreen
             && !environment.notch.state.isExpanded
             && !environment.notch.isDropTargeted
-        guard shouldConceal != isConcealedForFullscreen else { return }
-        isConcealedForFullscreen = shouldConceal
+        let hideForMissionControl = environment.notch.isHiddenInMissionControl
+            && !environment.notch.isDropTargeted
+        let shouldConceal = hideForFullscreen || hideForMissionControl
+        guard shouldConceal != isConcealedByOverlay else { return }
+        isConcealedByOverlay = shouldConceal
         panel.ignoresMouseEvents = shouldConceal
 
         let duration: TimeInterval = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.16
@@ -530,6 +566,19 @@ final class NotchWindowController {
             .map(\.notchDisplay)
             .removeDuplicates()
             .sink { [weak self] _ in self?.repositionForCurrentScreen() }
+            .store(in: &cancellables)
+
+        // Live geometry refresh when silhouette (attached vs floating island) or
+        // camera-fit calibration sliders change in Settings › Appearance.
+        environment.settings.preferencesDidChange
+            .map { prefs in
+                "\(prefs.notchSilhouette.rawValue)|\(prefs.cameraFitWidthOffset)|\(prefs.cameraFitHeightOffset)"
+            }
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                guard let self, let screen = self.panel?.screen ?? NSScreen.main else { return }
+                self.place(on: screen)
+            }
             .store(in: &cancellables)
     }
 
@@ -600,7 +649,13 @@ final class NotchWindowController {
 
         // Pushed into the top centre of the other display: the notch is
         // wanted there now, not in half a second.
-        let geometry = NotchGeometry.measure(screen: screen)
+        let prefs = environment.settings.preferences
+        let geometry = NotchGeometry.measure(
+            screen: screen,
+            silhouette: prefs.notchSilhouette,
+            widthOffset: CGFloat(prefs.cameraFitWidthOffset),
+            heightOffset: CGFloat(prefs.cameraFitHeightOffset)
+        )
         if NotchGeometry.pointer(location, isIn: geometry.hoverRect(for: .collapsed)) {
             cancelFollow()
             move(to: screen)
@@ -651,15 +706,19 @@ final class NotchWindowController {
                 if let screen = NSScreen.screens.first(where: { $0.displayID == target }) {
                     self.place(on: screen)
                 }
-                self.isConcealedForFullscreen = false
+                self.isConcealedByOverlay = false
                 panel.orderFrontRegardless()
                 CATransaction.flush()
-                let isFullscreen = panel.screen.map { FullscreenDetector.isScreenInFullscreen($0) } ?? false
-                self.environment.notch.setFullscreen(isFullscreen)
-                let targetAlpha: CGFloat = (self.environment.notch.isHiddenInFullscreen
-                    && !self.environment.notch.state.isExpanded) ? 0 : 1
-                self.isConcealedForFullscreen = targetAlpha == 0
-                panel.ignoresMouseEvents = self.isConcealedForFullscreen
+                let overlay = panel.screen.map { FullscreenDetector.overlayState(for: $0) }
+                    ?? (isFullscreen: false, isMissionControl: false)
+                self.environment.notch.setFullscreen(overlay.isFullscreen)
+                self.environment.notch.setMissionControl(overlay.isMissionControl)
+                let shouldHide = (self.environment.notch.isHiddenInFullscreen
+                    && !self.environment.notch.state.isExpanded)
+                    || self.environment.notch.isHiddenInMissionControl
+                let targetAlpha: CGFloat = shouldHide ? 0 : 1
+                self.isConcealedByOverlay = shouldHide
+                panel.ignoresMouseEvents = shouldHide
                 NSAnimationContext.runAnimationGroup({ context in
                     context.duration = 0.16
                     panel.animator().alphaValue = targetAlpha

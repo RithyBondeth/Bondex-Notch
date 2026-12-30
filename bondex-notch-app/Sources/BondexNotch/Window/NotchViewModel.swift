@@ -34,6 +34,15 @@ final class NotchViewModel: ObservableObject {
     /// True while a full-screen app covers the panel's display and
     /// `hideInFullscreen` is enabled.
     @Published private(set) var isHiddenInFullscreen = false
+    /// True while Mission Control / Exposé is open over the display and
+    /// `hideInMissionControl` is enabled.
+    @Published private(set) var isHiddenInMissionControl = false
+
+    /// True whenever a system presentation (full-screen app or Mission Control)
+    /// asks the collapsed/peek notch to step aside.
+    var isConcealedBySystemOverlay: Bool {
+        isHiddenInFullscreen || isHiddenInMissionControl
+    }
     /// Signal delivered to `ClipboardWidget` when the user presses ⌘1–⌘9 on
     /// the Clipboard tab to quick-copy a visible entry.
     @Published private(set) var clipboardQuickCopySerial = 0
@@ -210,7 +219,12 @@ final class NotchViewModel: ObservableObject {
     init(settings: SettingsStore, events: EventCenter, screen: NSScreen) {
         self.settings = settings
         self.events = events
-        self.geometry = NotchGeometry.measure(screen: screen)
+        self.geometry = NotchGeometry.measure(
+            screen: screen,
+            silhouette: settings.preferences.notchSilhouette,
+            widthOffset: CGFloat(settings.preferences.cameraFitWidthOffset),
+            heightOffset: CGFloat(settings.preferences.cameraFitHeightOffset)
+        )
 
         events.$latest
             .compactMap { $0 }
@@ -230,9 +244,20 @@ final class NotchViewModel: ObservableObject {
     // MARK: Geometry
 
     func updateGeometry(for screen: NSScreen) {
-        let measured = NotchGeometry.measure(screen: screen)
+        let measured = NotchGeometry.measure(
+            screen: screen,
+            silhouette: settings.preferences.notchSilhouette,
+            widthOffset: CGFloat(settings.preferences.cameraFitWidthOffset),
+            heightOffset: CGFloat(settings.preferences.cameraFitHeightOffset)
+        )
         guard measured != geometry else { return }
         geometry = measured
+    }
+
+    /// Overrides measured geometry directly for deterministic offscreen previews
+    /// (such as showcasing Floating Island mode on a notched Mac).
+    func setGeometryForPreview(_ customGeometry: NotchGeometry) {
+        geometry = customGeometry
     }
 
     /// Height the expanded panel needs for what it is currently showing, measured
@@ -285,7 +310,7 @@ final class NotchViewModel: ObservableObject {
     // MARK: Pointer
 
     func pointerMoved(to location: CGPoint) {
-        if isHiddenInFullscreen, !state.isExpanded {
+        if isConcealedBySystemOverlay, !state.isExpanded {
             setHoveringTrigger(false)
             cancelPendingOpen()
             return
@@ -343,7 +368,7 @@ final class NotchViewModel: ObservableObject {
         cancelPendingClose()
         // Opening the buddy's nudge is asking about the buddy.
         let opensBuddy = state == .peek && peekContent == .buddy
-        withAnimation(Motion.panel(settings.motion)) {
+        withAnimation(Motion.panelExpand(settings.motion)) {
             if opensBuddy { tab = .buddy }
             state = .expanded
             banner = nil
@@ -358,7 +383,7 @@ final class NotchViewModel: ObservableObject {
         setHoveringTrigger(false)
         cancelPendingOpen()
         cancelPendingClose()
-        withAnimation(Motion.panel(settings.motion)) {
+        withAnimation(Motion.panelCollapse(settings.motion)) {
             state = idleState
         }
     }
@@ -408,6 +433,16 @@ final class NotchViewModel: ObservableObject {
         let shouldHide = fullscreen && settings.preferences.hideInFullscreen
         guard isHiddenInFullscreen != shouldHide else { return }
         isHiddenInFullscreen = shouldHide
+        if shouldHide {
+            setHoveringTrigger(false)
+            cancelPendingOpen()
+        }
+    }
+
+    func setMissionControl(_ active: Bool) {
+        let shouldHide = active && settings.preferences.hideInMissionControl
+        guard isHiddenInMissionControl != shouldHide else { return }
+        isHiddenInMissionControl = shouldHide
         if shouldHide {
             setHoveringTrigger(false)
             cancelPendingOpen()
@@ -476,8 +511,12 @@ final class NotchViewModel: ObservableObject {
 
     private func refreshIdleState() {
         guard !state.isExpanded else { return }
-        withAnimation(Motion.panel(settings.motion)) {
-            state = idleState
+        let target = idleState
+        let animation = target == .collapsed
+            ? Motion.panelCollapse(settings.motion)
+            : Motion.panelExpand(settings.motion)
+        withAnimation(animation) {
+            state = target
         }
     }
 
@@ -492,8 +531,8 @@ final class NotchViewModel: ObservableObject {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.closeWorkItem = nil
-            guard !self.isPinned, !self.isLockedOpen, !self.holdsOpenForKeyboard, !self.holdsOpenForOverlay else { return }
-            withAnimation(Motion.panel(self.settings.motion)) {
+            guard self.state.isExpanded, !self.isPinned, !self.isLockedOpen, !self.holdsOpenForKeyboard, !self.holdsOpenForOverlay else { return }
+            withAnimation(Motion.panelCollapse(self.settings.motion)) {
                 self.state = self.idleState
             }
         }
@@ -542,11 +581,11 @@ final class NotchViewModel: ObservableObject {
     // MARK: Banners
 
     func show(systemHUD presentation: SystemHUDPresentation) {
-        guard settings.preferences.systemHUDEnabled, !state.isExpanded, !isHiddenInFullscreen else { return }
+        guard settings.preferences.systemHUDEnabled, !state.isExpanded, !isConcealedBySystemOverlay else { return }
 
         systemHUDWorkItem?.cancel()
         let resizes = state == .collapsed || peekContent != .systemHUD
-        withAnimation(resizes ? Motion.panel(settings.motion) : Motion.content(settings.motion)) {
+        withAnimation(resizes ? Motion.panelExpand(settings.motion) : Motion.content(settings.motion)) {
             systemHUD = presentation
             if state == .collapsed { state = .peek }
         }
@@ -554,7 +593,7 @@ final class NotchViewModel: ObservableObject {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.systemHUDWorkItem = nil
-            withAnimation(Motion.panel(self.settings.motion)) {
+            withAnimation(Motion.panelCollapse(self.settings.motion)) {
                 self.systemHUD = nil
                 if !self.state.isExpanded { self.state = self.idleState }
             }
@@ -569,8 +608,8 @@ final class NotchViewModel: ObservableObject {
         guard event.kind.deservesBanner else { return }
 
         // Never interrupt the expanded panel with a banner; the feed already
-        // shows it there. Also stay quiet while concealed in fullscreen.
-        guard !state.isExpanded, !isHiddenInFullscreen else { return }
+        // shows it there. Also stay quiet while concealed by fullscreen/Mission Control.
+        guard !state.isExpanded, !isConcealedBySystemOverlay else { return }
 
         bannerWorkItem?.cancel()
         // Growing out of the notch, or widening a playback or agent strip to
@@ -579,7 +618,7 @@ final class NotchViewModel: ObservableObject {
         // widening as content ran the silhouette on the quick content curve
         // while the panel's own moves use the spring.
         let resizes = state == .collapsed || peekContent != .banner
-        withAnimation(resizes ? Motion.panel(settings.motion) : Motion.content(settings.motion)) {
+        withAnimation(resizes ? Motion.panelExpand(settings.motion) : Motion.content(settings.motion)) {
             banner = event
             if state == .collapsed { state = .peek }
         }
@@ -587,7 +626,7 @@ final class NotchViewModel: ObservableObject {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.bannerWorkItem = nil
-            withAnimation(Motion.panel(self.settings.motion)) {
+            withAnimation(Motion.panelCollapse(self.settings.motion)) {
                 self.banner = nil
                 if !self.state.isExpanded { self.state = self.idleState }
             }
