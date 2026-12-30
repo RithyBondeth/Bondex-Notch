@@ -400,24 +400,20 @@ struct PeekView: View {
                 return hud.isActive ? (hud.detail ?? "ON") : "OFF"
             }()
             let highlightActive = hud.kind == .microphone ? true : hud.isActive
+            let tracking: CGFloat = (hud.kind == .capsLock || hud.kind == .microphone) ? 0.6 : 0.2
+            let textColor: Color = highlightActive ? tint : Theme.tertiaryText
+            let fillColor: Color = highlightActive ? tint.opacity(0.18) : Color.white.opacity(0.08)
+            let strokeColor: Color = highlightActive ? tint.opacity(0.38) : Color.white.opacity(0.12)
+            let shadowColor: Color = highlightActive ? tint.opacity(0.28) : .clear
             Text(badgeText)
                 .font(.system(size: Theme.TextSize.caption, weight: .bold).monospacedDigit())
-                .tracking(hud.kind == .capsLock || hud.kind == .microphone ? 0.6 : 0.2)
-                .foregroundStyle(highlightActive ? tint : Theme.tertiaryText)
+                .tracking(tracking)
+                .foregroundStyle(textColor)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 3.5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(highlightActive ? tint.opacity(0.18) : Color.white.opacity(0.08))
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(
-                            highlightActive ? tint.opacity(0.38) : Color.white.opacity(0.12),
-                            lineWidth: 0.7
-                        )
-                )
-                .shadow(color: highlightActive ? tint.opacity(0.28) : .clear, radius: 4)
+                .background(Capsule(style: .continuous).fill(fillColor))
+                .overlay(Capsule(style: .continuous).strokeBorder(strokeColor, lineWidth: 0.7))
+                .shadow(color: shadowColor, radius: 4)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(systemHUDAccessibilityLabel(hud))
                 .accessibilityValue(badgeText)

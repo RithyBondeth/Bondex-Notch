@@ -347,23 +347,19 @@ private struct BluetoothDeviceRow: View {
 
                 Spacer(minLength: 6)
 
+                let actionForeground: Color = isHovering
+                    ? .white
+                    : (device.isConnected ? Theme.bluetoothTint : Theme.secondaryText)
+                let actionFill: Color = device.isConnected
+                    ? (isHovering ? Color.white.opacity(0.14) : Theme.bluetoothTint.opacity(0.15))
+                    : (isHovering ? Theme.bluetoothTint.opacity(0.32) : Color.white.opacity(0.07))
+
                 Text(actionLabel)
                     .font(.system(size: Theme.TextSize.micro, weight: .semibold))
-                    .foregroundStyle(
-                        device.isConnected
-                            ? (isHovering ? Color.white : Theme.bluetoothTint)
-                            : (isHovering ? Color.white : Theme.secondaryText)
-                    )
+                    .foregroundStyle(actionForeground)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(
-                                device.isConnected
-                                    ? (isHovering ? Color.white.opacity(0.14) : Theme.bluetoothTint.opacity(0.15))
-                                    : (isHovering ? Theme.bluetoothTint.opacity(0.32) : Color.white.opacity(0.07))
-                            )
-                    )
+                    .background(Capsule(style: .continuous).fill(actionFill))
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 4.5)

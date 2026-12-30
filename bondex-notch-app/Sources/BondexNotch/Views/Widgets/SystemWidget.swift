@@ -318,30 +318,21 @@ struct SystemWidget: View {
 
     private func deviceBatteryCell(_ device: BatteryDisplay) -> some View {
         let tint = batteryTint(device.level, charging: device.isCharging)
+        let percent = Int((device.level * 100).rounded())
+        let isLow = device.level <= 0.2 && !device.isCharging
+        let iconName = device.isCharging ? "bolt.fill" : device.systemImage
+        let borderTint = isLow ? tint.opacity(0.32) : Color.white.opacity(0.08)
+        let accessibilitySummary = deviceBatteryAccessibilityValue(
+            percent: percent,
+            isCharging: device.isCharging,
+            isLow: isLow
+        )
+        let helpText = device.isCharging
+            ? "\(device.name): \(percent)% · Charging"
+            : "\(device.name): \(percent)%"
+
         return VStack(spacing: 5) {
-            HStack(spacing: 6) {
-                ZStack {
-                    Circle().fill(tint.opacity(0.14))
-                    Image(systemName: device.isCharging ? "bolt.fill" : device.systemImage)
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(tint)
-                }
-                .frame(width: 24, height: 24)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(device.name)
-                        .font(.system(size: Theme.TextSize.caption, weight: .semibold))
-                        .foregroundStyle(Theme.primaryText)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.72)
-                    Text("\(Int((device.level * 100).rounded()))%")
-                        .font(.system(size: Theme.TextSize.caption, weight: .medium).monospacedDigit())
-                        .foregroundStyle(tint)
-                        .contentTransition(.numericText())
-                }
-                Spacer(minLength: 0)
-            }
-
+            deviceBatteryHeader(name: device.name, percent: percent, iconName: iconName, tint: tint)
             MeterBar(value: device.level, tint: tint, height: 2.5)
         }
         .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
@@ -353,24 +344,53 @@ struct SystemWidget: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(
-                    device.level <= 0.2 && !device.isCharging
-                        ? tint.opacity(0.32)
-                        : Color.white.opacity(0.08),
-                    lineWidth: 0.65
-                )
+                .strokeBorder(borderTint, lineWidth: 0.65)
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(device.name)
-        .accessibilityValue(
-            "\(Int((device.level * 100).rounded())) percent"
-                + (device.isCharging ? ", charging" : "")
-                + (device.level <= 0.2 && !device.isCharging ? ", low battery" : "")
-        )
-        .help(
-            "\(device.name): \(Int((device.level * 100).rounded()))%"
-                + (device.isCharging ? " · Charging" : "")
-        )
+        .accessibilityValue(accessibilitySummary)
+        .help(helpText)
+    }
+
+    private func deviceBatteryHeader(
+        name: String,
+        percent: Int,
+        iconName: String,
+        tint: Color
+    ) -> some View {
+        HStack(spacing: 6) {
+            ZStack {
+                Circle().fill(tint.opacity(0.14))
+                Image(systemName: iconName)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            .frame(width: 24, height: 24)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                    .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                Text("\(percent)%")
+                    .font(.system(size: Theme.TextSize.caption, weight: .medium).monospacedDigit())
+                    .foregroundStyle(tint)
+                    .contentTransition(.numericText())
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func deviceBatteryAccessibilityValue(
+        percent: Int,
+        isCharging: Bool,
+        isLow: Bool
+    ) -> String {
+        var parts = ["\(percent) percent"]
+        if isCharging { parts.append("charging") }
+        if isLow { parts.append("low battery") }
+        return parts.joined(separator: ", ")
     }
 
     private func throughput(systemImage: String, rate: Double, tint: Color) -> some View {
