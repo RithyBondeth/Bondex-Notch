@@ -21,6 +21,14 @@
 
 set -euo pipefail
 
+# Match build-app.sh: Foundation Models and App Intents require full Xcode.
+if [[ -z "${DEVELOPER_DIR:-}" && -d "/Applications/Xcode.app/Contents/Developer" ]]; then
+  ACTIVE_DEVELOPER_ROOT="$(xcode-select -p 2>/dev/null || true)"
+  if [[ "$ACTIVE_DEVELOPER_ROOT" == "/Library/Developer/CommandLineTools" ]]; then
+    export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+  fi
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="RithyBondeth/Bondex-Notch"
 SPARKLE_BIN="$ROOT/.build/artifacts/sparkle/Sparkle/bin"
@@ -168,16 +176,19 @@ xmllint --noout "$OUT/appcast.xml" || fail "the appcast is not valid XML"
   || fail "sign_update could not sign the appcast"
 
 # The checksum goes at the foot of the GitHub release notes, as 1.0.0's did,
-# so a download can be checked by hand.
+# so a download can be checked by hand, and into the generated Homebrew Cask.
 SHA256="$(shasum -a 256 "$DMG" | cut -d' ' -f1)"
 GITHUB_NOTES="$OUT/release-notes.md"
 { cat "$NOTES"; printf '\n**SHA-256:** `%s`\n' "$SHA256"; } > "$GITHUB_NOTES"
+CASK="$OUT/bondex-notch.rb"
+"$ROOT/scripts/generate-cask.sh" "$VERSION" "$SHA256" "$CASK"
 
 if [[ "$DRY_RUN" == true ]]; then
   echo "==> Dry run: nothing published"
   echo "    $DMG"
   echo "    $OUT/appcast.xml"
   echo "    $GITHUB_NOTES (SHA-256 $SHA256)"
+  echo "    $CASK"
   exit 0
 fi
 
@@ -193,3 +204,5 @@ gh release create "$TAG" "$DMG" "$OUT/appcast.xml" \
   --verify-tag
 
 echo "==> Released https://github.com/$REPO/releases/tag/$TAG"
+echo "    To update the Homebrew Cask, run:"
+echo "      cp \"$CASK\" \"$ROOT/../Casks/bondex-notch.rb\""

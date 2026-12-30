@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import QuickLookUI
 import UniformTypeIdentifiers
 
 struct ShelfItem: Identifiable, Equatable {
@@ -192,22 +193,92 @@ final class ShelfService: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([item.url])
     }
 
+    var existingURLs: [URL] {
+        items.filter(\.existsOnDisk).map(\.url)
+    }
+
+    static var isAirDropAvailable: Bool {
+        NSSharingService(named: .sendViaAirDrop) != nil
+    }
+
+    /// Opens macOS Quick Look for `item`, letting Left/Right arrows step
+    /// through the rest of the shelf's existing files.
+    func quickLook(_ item: ShelfItem) {
+        refreshLocations()
+        guard let current = items.first(where: { $0.id == item.id }),
+              current.existsOnDisk else { return }
+        let urls = existingURLs
+        let index = urls.firstIndex(of: current.url) ?? 0
+        ShelfQuickLook.shared.preview(urls: urls, startingAt: index)
+    }
+
+    /// Sends one item directly to AirDrop when available.
+    @discardableResult
+    func airDrop(_ item: ShelfItem) -> Bool {
+        refreshLocations()
+        guard let current = items.first(where: { $0.id == item.id }),
+              current.existsOnDisk else { return false }
+        return airDrop(urls: [current.url])
+    }
+
+    /// Sends one or more existing files directly to AirDrop.
+    @discardableResult
+    func airDrop(urls: [URL]) -> Bool {
+        let valid = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !valid.isEmpty,
+              let service = NSSharingService(named: .sendViaAirDrop),
+              service.canPerform(withItems: valid) else { return false }
+        NSApp.activate(ignoringOtherApps: true)
+        service.perform(withItems: valid)
+        return true
+    }
+
+    /// Opens the macOS system Share Sheet (AirDrop, Mail, Messages, Notes,
+    /// extensions) anchored under the pointer inside the visible notch panel.
+    func share(urls: [URL], from anchorView: NSView? = nil) {
+        refreshLocations()
+        let valid = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !valid.isEmpty else { return }
+
+        let targetView = anchorView
+            ?? NSApp.windows.first(where: { $0 is NotchPanel && $0.isVisible })?.contentView
+            ?? NSApp.keyWindow?.contentView
+        guard let targetView, let window = targetView.window else {
+            _ = airDrop(urls: valid)
+            return
+        }
+
+        let windowPoint = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let viewPoint = targetView.convert(windowPoint, from: nil)
+        let clamped = NSPoint(
+            x: min(max(viewPoint.x, 8), max(targetView.bounds.width - 8, 8)),
+            y: min(max(viewPoint.y, 8), max(targetView.bounds.height - 8, 8))
+        )
+        let picker = NSSharingServicePicker(items: valid)
+        picker.show(
+            relativeTo: NSRect(origin: clamped, size: NSSize(width: 1, height: 1)),
+            of: targetView,
+            preferredEdge: .minY
+        )
+    }
+
+    func copyPath(_ item: ShelfItem, pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        pasteboard.setString(item.url.path, forType: .string)
+    }
+
     /// Resolves the file URLs out of a drop. Returns on the main actor once
     /// every provider has reported.
     func resolve(providers: [NSItemProvider]) async -> [URL] {
-        await withTaskGroup(of: URL?.self) { group in
-            for provider in providers {
-                group.addTask {
-                    if let url = await Self.loadFileURL(from: provider) { return url }
-                    return await Self.materializeImage(from: provider)
-                }
+        var urls: [URL] = []
+        for provider in providers {
+            if let url = await Self.loadFileURL(from: provider) {
+                urls.append(url)
+            } else if let url = await Self.materializeImage(from: provider) {
+                urls.append(url)
             }
-            var urls: [URL] = []
-            for await url in group {
-                if let url { urls.append(url) }
-            }
-            return urls
         }
+        return urls
     }
 
     private static func loadFileURL(from provider: NSItemProvider) async -> URL? {
@@ -305,5 +376,63 @@ final class ShelfService: ObservableObject {
         let directory = copiesDirectory.standardizedFileURL.path
         let candidate = url.standardizedFileURL.path
         return candidate.hasPrefix(directory + "/")
+    }
+}
+
+/// Drives macOS's shared `QLPreviewPanel` for shelf files. Registered via both
+/// `NotchPanel` and `AppDelegate` so Quick Look works reliably even when the
+/// non-activating notch panel is not the key window.
+@MainActor
+final class ShelfQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+
+    static let shared = ShelfQuickLook()
+
+    private(set) var urls: [URL] = []
+    private(set) var currentIndex = 0
+
+    func preview(urls: [URL], startingAt index: Int = 0) {
+        let valid = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !valid.isEmpty else { return }
+
+        self.urls = valid
+        self.currentIndex = min(max(index, 0), valid.count - 1)
+
+        guard let panel = QLPreviewPanel.shared() else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        panel.dataSource = self
+        panel.delegate = self
+        panel.reloadData()
+        panel.currentPreviewItemIndex = self.currentIndex
+        if !panel.isVisible {
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func beginControl(_ panel: QLPreviewPanel) {
+        panel.dataSource = self
+        panel.delegate = self
+        panel.reloadData()
+        if !urls.isEmpty {
+            panel.currentPreviewItemIndex = min(currentIndex, urls.count - 1)
+        }
+    }
+
+    func endControl(_ panel: QLPreviewPanel) {
+        if panel.dataSource === self { panel.dataSource = nil }
+        if panel.delegate === self { panel.delegate = nil }
+    }
+
+    // MARK: QLPreviewPanelDataSource
+
+    nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        MainActor.assumeIsolated { urls.count }
+    }
+
+    nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        let url: URL? = MainActor.assumeIsolated {
+            guard urls.indices.contains(index) else { return nil }
+            return urls[index]
+        }
+        return url as NSURL?
     }
 }

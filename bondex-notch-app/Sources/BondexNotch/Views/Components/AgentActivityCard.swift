@@ -25,12 +25,24 @@ struct AgentActivityCard: View {
     }
 
     /// The session behind a working agent, from the usage logs: which project
-    /// it is in and which model it is running. Only while the Agents tab is
-    /// enabled (it owns the log reader), and only for a session active in the
-    /// last few minutes, so an old session is never passed off as this one.
+    /// it is in and which model it is running. Prefers an exact session-ID or
+    /// project match when concurrent sessions of the same agent are running,
+    /// falling back to the provider's newest recent session.
     private func session(for agent: AgentActivity) -> AgentSession? {
         guard let provider = UsageProvider(rawValue: agent.kind.id) else { return nil }
-        return usage.snapshot.latestSession(for: provider, within: 15 * 60)
+        let now = Date()
+        let recent = usage.snapshot.sessions.filter {
+            $0.provider == provider && now.timeIntervalSince($0.lastActivity) < 15 * 60
+        }
+        if let sessionID = agent.sessionID,
+           let exact = recent.first(where: { $0.id.lowercased() == "\(provider.rawValue):\(sessionID)" }) {
+            return exact
+        }
+        if let project = agent.project,
+           let matchingProject = recent.first(where: { $0.project == project }) {
+            return matchingProject
+        }
+        return recent.first
     }
 
     /// Beyond this the card stops listing and starts counting.
@@ -86,7 +98,7 @@ struct AgentActivityCard: View {
                         .foregroundStyle(Theme.primaryText)
                         .lineLimit(1)
                         .fixedSize()
-                    if let project = session?.project {
+                    if let project = agent.project ?? session?.project {
                         Text(project)
                             .font(.system(size: Theme.TextSize.body, weight: .medium))
                             .foregroundStyle(Theme.secondaryText)

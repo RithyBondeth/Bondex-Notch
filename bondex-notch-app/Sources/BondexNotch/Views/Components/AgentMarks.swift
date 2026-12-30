@@ -35,7 +35,7 @@ enum AgentMarks {
     /// the hole wound as a second subpath, which only reads as a hole under the
     /// even-odd rule. Harmless for the marks without holes: their subpaths never
     /// overlap, so both rules agree.
-    static let fillRule: CGPathFillRule = .evenOdd
+    static var fillRule: CGPathFillRule { .evenOdd }
 
     /// The mark as a filled path, laid out in `box`.
     ///
@@ -124,22 +124,23 @@ enum AgentMarks {
         return path
     }
 
-    /// opencode: a block cursor.
+    /// opencode: sharp orthogonal 4×5 terminal-grid "O" with its lower inner
+    /// counter block, measured from the official `opencode.svg` (`240×300`,
+    /// 60px grid units: outer `0..4 × 0..5`, counter `1..3 × 1..4`, lower
+    /// block `1..3 × 2..4`).
     ///
-    /// PROVISIONAL. The supplied artwork did not survive the trip into this
-    /// session — it arrived as the empty rectangle a font renders for a glyph it
-    /// does not have — so this is a stand-in built from that outline: a filled
-    /// block with a rectangular cut-out. It is deliberately plain, and should be
-    /// replaced once the real mark is to hand.
+    /// In a single-colour monochrome path, the lower counter block is inset
+    /// slightly inside the cutout so the even-odd fill rule renders both the
+    /// crisp outer frame and the signature lower inner block instead of merging
+    /// them into an indistinguishable rectangle.
     private static func opencode(in box: CGRect) -> CGPath {
         let path = CGMutablePath()
-        path.addRoundedRect(
-            in: rect(0.12, 0.06, 0.76, 0.88, box),
-            cornerWidth: box.width * 0.06,
-            cornerHeight: box.width * 0.06
-        )
-        // Wound as a second subpath so the even-odd rule punches it out.
-        path.addRect(rect(0.32, 0.26, 0.36, 0.48, box))
+        // Outer 4:5 frame centred in the unit square (x: 0.10...0.90, y: 0...1).
+        path.addRect(rect(0.10, 0.00, 0.80, 1.00, box))
+        // Inner counter cutout (2:3, exact 1-unit border all around).
+        path.addRect(rect(0.30, 0.20, 0.40, 0.60, box))
+        // Lower inner block (filled back in by even-odd, inset for monochrome legibility).
+        path.addRect(rect(0.36, 0.46, 0.28, 0.28, box))
         return path
     }
 

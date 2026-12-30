@@ -197,6 +197,20 @@ final class AgentHookInputTests: XCTestCase {
         )
     }
 
+    func testParseExtractsSessionIDAndProjectFromHookPayload() throws {
+        let object: [String: Any] = [
+            "hook_event_name": "PreToolUse",
+            "session_id": "sess-42",
+            "cwd": "/Users/dev/Bondex-Notch/.claude/worktrees/feature-a",
+            "tool_name": "Edit",
+            "tool_input": ["file_path": "/Users/dev/Bondex-Notch/Sources/Main.swift"]
+        ]
+        let parsed = AgentHookInput.parse(from: try JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(parsed.action, .busy(status: "Editing Main.swift"))
+        XCTAssertEqual(parsed.sessionID, "sess-42")
+        XCTAssertEqual(parsed.project, "Bondex-Notch")
+    }
+
     private func payload(
         event: String,
         tool: String? = nil,
@@ -406,6 +420,17 @@ final class AgentMarkTests: XCTestCase {
             XCTAssertEqual(AgentMarks.aspect(for: kind), 1, accuracy: 0.001, kind.id)
         }
     }
+
+    /// Official opencode mark: 4×5 outer frame, inner cutout, and lower counter block.
+    func testOpenCodeMarkDrawsFrameCutoutAndLowerBlock() {
+        let path = AgentMarks.path(for: .opencode, in: box)
+        var subpaths = 0
+        path.applyWithBlock { element in
+            if element.pointee.type == .moveToPoint { subpaths += 1 }
+        }
+        XCTAssertEqual(subpaths, 3)
+        XCTAssertEqual(path.boundingBox.width / path.boundingBox.height, 0.8, accuracy: 0.01)
+    }
 }
 
 /// Two agents at once is a real state, not a corner case: a Claude Code session
@@ -451,6 +476,76 @@ final class ConcurrentAgentTests: XCTestCase {
         let found = Set(AgentActivityService.signalledAgents())
         XCTAssertTrue(found.contains(first), "an agent with no built-in support must still be found")
         XCTAssertTrue(found.contains(second))
+    }
+
+    func testSessionIDSanitizationAndFilenameParsing() {
+        XCTAssertEqual(AgentActivityService.sanitizeSessionID("ABC-123_def"), "abc-123_def")
+        XCTAssertNil(AgentActivityService.sanitizeSessionID("   "))
+
+        let unsafeA = AgentActivityService.sanitizeSessionID("../../../etc/passwd")
+        let unsafeB = AgentActivityService.sanitizeSessionID("session/with/slashes")
+        XCTAssertNotNil(unsafeA)
+        XCTAssertNotNil(unsafeB)
+        XCTAssertNotEqual(unsafeA, unsafeB)
+        XCTAssertFalse(unsafeA?.contains("/") ?? true)
+        XCTAssertFalse(unsafeA?.contains(".") ?? true)
+
+        XCTAssertEqual(
+            AgentActivityService.parseSignalFilename("claude"),
+            .init(kind: .claude, sessionID: nil)
+        )
+        XCTAssertEqual(
+            AgentActivityService.parseSignalFilename("claude.sess-1"),
+            .init(kind: .claude, sessionID: "sess-1")
+        )
+        XCTAssertNil(AgentActivityService.parseSignalFilename(".DS_Store"))
+        XCTAssertNil(AgentActivityService.parseSignalFilename("claude."))
+        XCTAssertNil(AgentActivityService.parseSignalFilename("claude.bad.dot"))
+    }
+
+    /// Two concurrent sessions of the same agent must keep independent signal
+    /// files so one finishing does not wipe out the sibling session.
+    @MainActor
+    func testConcurrentSessionsOfTheSameAgentStayIndependent() throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("bondex-sessions-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let service = AgentActivityService(events: EventCenter(), signalDirectory: directory)
+
+        try AgentActivityService.markBusy(
+            .claude,
+            status: "Editing PeekView.swift",
+            sessionID: "session-a",
+            project: "Bondex-Notch",
+            directory: directory
+        )
+        try AgentActivityService.markNeedsAttention(
+            .claude,
+            message: "Approve: Running swift test",
+            sessionID: "session-b",
+            project: "Portfolio",
+            directory: directory
+        )
+
+        service.refresh()
+        XCTAssertEqual(service.active.count, 2)
+        // Waiting session sorts first.
+        XCTAssertEqual(service.active[0].sessionID, "session-b")
+        XCTAssertTrue(service.active[0].needsAttention)
+        XCTAssertEqual(service.active[0].project, "Portfolio")
+        XCTAssertEqual(service.active[1].sessionID, "session-a")
+        XCTAssertFalse(service.active[1].needsAttention)
+        XCTAssertEqual(service.active[1].project, "Bondex-Notch")
+
+        // Ending session-b must leave session-a running untouched.
+        try AgentActivityService.markIdle(.claude, sessionID: "session-b", directory: directory)
+        service.refresh()
+        XCTAssertEqual(service.active.count, 1)
+        XCTAssertEqual(service.active[0].sessionID, "session-a")
+        XCTAssertEqual(service.active[0].status, "Editing PeekView.swift")
+        XCTAssertEqual(service.active[0].project, "Bondex-Notch")
     }
 }
 

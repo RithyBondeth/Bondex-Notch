@@ -1,5 +1,6 @@
 import AppKit
 import AppIntents
+import QuickLookUI
 import SwiftUI
 
 @MainActor
@@ -100,6 +101,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         showSettings()
         return true
+    }
+
+    override nonisolated func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        true
+    }
+
+    override nonisolated func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        guard let panel else { return }
+        MainActor.assumeIsolated {
+            ShelfQuickLook.shared.beginControl(panel)
+        }
+    }
+
+    override nonisolated func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        guard let panel else { return }
+        MainActor.assumeIsolated {
+            ShelfQuickLook.shared.endControl(panel)
+        }
     }
 
     // MARK: Settings

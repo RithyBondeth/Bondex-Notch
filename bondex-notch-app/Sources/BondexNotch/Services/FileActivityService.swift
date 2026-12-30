@@ -144,6 +144,7 @@ final class FileActivityService: ObservableObject {
                 self.scan()
             }
         }
+        timer.tolerance = 0.2
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
 

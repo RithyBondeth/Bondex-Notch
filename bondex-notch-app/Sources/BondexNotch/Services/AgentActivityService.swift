@@ -110,10 +110,14 @@ struct AgentKind: Hashable, Identifiable, Sendable {
 /// One agent, and what it is currently doing.
 struct AgentActivity: Identifiable, Equatable {
     let kind: AgentKind
+    /// Identifies one concurrent session of `kind`, when a hook supplies one.
+    var sessionID: String? = nil
     /// When this run of work began, for the elapsed clock in the peek.
     var startedAt: Date
     /// Optional one-line description the agent supplied, e.g. a tool name.
     var status: String?
+    /// Project name from the hook's working directory, when available.
+    var project: String? = nil
     /// True when a lifecycle hook reported real work. False means Bondex only
     /// knows that the process is open, which must not be presented as thinking.
     var isHookReported = true
@@ -121,7 +125,7 @@ struct AgentActivity: Identifiable, Equatable {
     /// to approve. `status` then says what it is waiting for.
     var needsAttention = false
 
-    var id: String { kind.id }
+    var id: String { sessionID.map { "\(kind.id).\($0)" } ?? kind.id }
 
     func elapsed(at date: Date = Date()) -> TimeInterval {
         max(date.timeIntervalSince(startedAt), 0)
@@ -185,21 +189,42 @@ final class AgentActivityService: ObservableObject {
             .appendingPathComponent(".bondex-notch/agents", isDirectory: true)
     }
 
+    struct Signal: Equatable {
+        let date: Date
+        let status: String?
+        let needsAttention: Bool
+        let project: String?
+    }
+
+    struct SignalReference: Hashable, Sendable {
+        let kind: AgentKind
+        let sessionID: String?
+
+        var id: String { sessionID.map { "\(kind.id).\($0)" } ?? kind.id }
+        var filename: String { id }
+    }
+
     private let events: EventCenter
+    private let directory: URL
     private var source: DispatchSourceFileSystemObject?
     private var descriptor: CInt = -1
     /// Runs only while something is active, to expire a stale signal. There is
     /// nothing to poll for when no agent is working — the watcher wakes us.
     private var expiryTimer: Timer?
     private var presenceTimer: Timer?
+    private var isStarted = false
+    private var presencePollingPaused = false
     private var presentAgents: Set<AgentKind> = []
     private var presenceStartedAt: [AgentKind: Date] = [:]
-    private var workingStartedAt: [AgentKind: Date] = [:]
-    /// Agents already reported as waiting, so each wait is announced once.
-    private var waitingAgents: Set<AgentKind> = []
+    /// Keyed by `AgentActivity.id` so concurrent sessions of the same agent
+    /// keep independent clocks and completion tracking.
+    private var workingStartedAt: [String: (kind: AgentKind, startedAt: Date)] = [:]
+    /// Activity IDs already reported as waiting, so each wait is announced once.
+    private var waitingAgents: Set<String> = []
 
-    init(events: EventCenter) {
+    init(events: EventCenter, signalDirectory: URL = AgentActivityService.signalDirectory) {
         self.events = events
+        self.directory = signalDirectory
     }
 
     var isWorking: Bool { !active.isEmpty }
@@ -210,27 +235,51 @@ final class AgentActivityService: ObservableObject {
     /// restart forgot when each run began — so every working agent's clock in
     /// the peek jumped back to the time since its last tool call.
     func start() {
-        guard presenceTimer == nil else { return }
+        guard !isStarted else { return }
+        isStarted = true
         // Created eagerly: a directory watcher needs something to watch, and a
         // hook firing before the directory exists would otherwise be the one
         // signal that goes missing.
         try? FileManager.default.createDirectory(
-            at: Self.signalDirectory, withIntermediateDirectories: true
+            at: directory, withIntermediateDirectories: true
         )
         watch()
         refresh()
-        refreshPresence()
+        if !presencePollingPaused {
+            startPresenceTimer()
+        }
+    }
 
+    /// Pauses the 5-second `proc_pidpath` scan while the display is asleep or
+    /// locked, while keeping the `DispatchSource` hook watcher live so long
+    /// agent runs still deliver "Needs you" and completion notifications.
+    func setPresencePollingPaused(_ paused: Bool) {
+        guard presencePollingPaused != paused else { return }
+        presencePollingPaused = paused
+        guard isStarted else { return }
+        if paused {
+            presenceTimer?.invalidate()
+            presenceTimer = nil
+        } else {
+            startPresenceTimer()
+        }
+    }
+
+    private func startPresenceTimer() {
+        guard presenceTimer == nil else { return }
+        refreshPresence()
         // Desktop agents may not emit hooks, so presence is user-visible and
         // needs to react promptly when one launches or quits.
         let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
             onMainActor { self?.refreshPresence() }
         }
+        timer.tolerance = 1.0
         RunLoop.main.add(timer, forMode: .common)
         presenceTimer = timer
     }
 
     func stop() {
+        isStarted = false
         source?.cancel()
         source = nil
         descriptor = -1
@@ -255,7 +304,7 @@ final class AgentActivityService: ObservableObject {
     // MARK: Signals
 
     private func watch() {
-        descriptor = open(Self.signalDirectory.path, O_EVTONLY)
+        descriptor = open(directory.path, O_EVTONLY)
         guard descriptor >= 0 else {
             Log.agent.error("Could not watch the agent signal directory")
             return
@@ -275,39 +324,47 @@ final class AgentActivityService: ObservableObject {
         self.source = source
     }
 
-    private func refresh() {
+    func refresh() {
         let now = Date()
         var fresh: [AgentActivity] = []
 
-        for kind in Self.signalledAgents() {
-            guard let signal = Self.readSignal(for: kind),
+        for reference in Self.signalledReferences(directory: directory) {
+            guard let signal = Self.readSignal(
+                for: reference.kind,
+                sessionID: reference.sessionID,
+                directory: directory
+            ),
                   Self.isFresh(signal, at: now)
             else { continue }
 
             // The *file's* date is a heartbeat that moves on every tool call, so
             // the run's start is remembered here instead — otherwise the elapsed
             // clock in the peek would reset itself every few seconds.
-            let started = workingStartedAt[kind] ?? signal.date
-            workingStartedAt[kind] = started
+            let started = workingStartedAt[reference.id]?.startedAt ?? signal.date
+            workingStartedAt[reference.id] = (reference.kind, started)
             fresh.append(AgentActivity(
-                kind: kind,
+                kind: reference.kind,
+                sessionID: reference.sessionID,
                 startedAt: started,
                 status: signal.status,
+                project: signal.project,
                 needsAttention: signal.needsAttention
             ))
         }
 
         // Anything that was working and is no longer reporting has finished.
-        // Keyed off what we were tracking rather than off a fixed list, because
-        // the set of agents is only known from the directory.
-        let stillWorking = Set(fresh.map(\.kind))
-        for kind in Array(workingStartedAt.keys) where !stillWorking.contains(kind) {
-            finish(kind)
+        // Keyed off each session ID rather than only `AgentKind`, so one
+        // session finishing never ends or drops a sibling session of the same
+        // agent.
+        let stillWorkingIDs = Set(fresh.map(\.id))
+        for id in Array(workingStartedAt.keys) where !stillWorkingIDs.contains(id) {
+            finish(id)
         }
 
         // A running desktop/CLI host is the fallback when lifecycle hooks are
         // unavailable. Never overwrite a richer hook-backed activity.
-        for kind in presentAgents where !stillWorking.contains(kind) {
+        let stillWorkingKinds = Set(fresh.map(\.kind))
+        for kind in presentAgents where !stillWorkingKinds.contains(kind) {
             let started = presenceStartedAt[kind] ?? now
             presenceStartedAt[kind] = started
             fresh.append(AgentActivity(
@@ -325,7 +382,8 @@ final class AgentActivityService: ObservableObject {
         // agent you just set going is the one nearest the notch.
         fresh.sort {
             if $0.needsAttention != $1.needsAttention { return $0.needsAttention }
-            return $0.startedAt > $1.startedAt
+            if $0.startedAt != $1.startedAt { return $0.startedAt > $1.startedAt }
+            return $0.id < $1.id
         }
         announceNewWaits(in: fresh)
         if fresh != active { active = fresh }
@@ -341,10 +399,14 @@ final class AgentActivityService: ObservableObject {
             < (signal.needsAttention ? attentionStaleAfter : staleAfter)
     }
 
+    nonisolated static func isFresh(_ signal: Signal, at now: Date) -> Bool {
+        isFresh((signal.date, signal.status, signal.needsAttention), at: now)
+    }
+
     private func announceNewWaits(in activities: [AgentActivity]) {
-        let waiting = Set(activities.filter(\.needsAttention).map(\.kind))
+        let waiting = Set(activities.filter(\.needsAttention).map(\.id))
         for activity in activities
-        where activity.needsAttention && !waitingAgents.contains(activity.kind) {
+        where activity.needsAttention && !waitingAgents.contains(activity.id) {
             // Into the feed, so a wait you missed leaves a trace; not as a
             // banner, because the peek is already showing it.
             events.post(NotchEvent(
@@ -358,15 +420,74 @@ final class AgentActivityService: ObservableObject {
         waitingAgents = waiting
     }
 
-    /// Every agent with a signal file present.
+    /// Every agent with at least one signal file present.
     ///
     /// Read from the directory rather than from `AgentKind.known`, which is what
     /// lets an agent Bondex has never heard of report itself. Names that are not
     /// plain (a stray dotfile, anything with a path separator in it) are dropped
-    /// by `AgentKind.init(name:)` rather than trusted.
+    /// rather than trusted.
     nonisolated static func signalledAgents(fileManager: FileManager = .default) -> [AgentKind] {
-        let names = (try? fileManager.contentsOfDirectory(atPath: signalDirectory.path)) ?? []
-        return names.compactMap(AgentKind.init(name:))
+        var seen = Set<AgentKind>()
+        return signalledReferences(fileManager: fileManager)
+            .map(\.kind)
+            .filter { seen.insert($0).inserted }
+    }
+
+    /// Every agent/session signal file currently present in `signalDirectory`.
+    nonisolated static func signalledReferences(
+        directory: URL = signalDirectory,
+        fileManager: FileManager = .default
+    ) -> [SignalReference] {
+        let names = (try? fileManager.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.compactMap(parseSignalFilename)
+    }
+
+    /// Turns a hook's `session_id` into a filesystem-safe suffix so concurrent
+    /// sessions of the same agent write to separate signal files without ever
+    /// escaping `signalDirectory`.
+    nonisolated static func sanitizeSessionID(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        let lowered = trimmed.lowercased()
+        let isPlain = lowered.count <= 64
+            && lowered.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+        if isPlain { return lowered }
+
+        // Deterministic FNV-1a 64-bit hash keeps distinct non-plain session IDs
+        // separated while staying strictly path-safe.
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in trimmed.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return String(format: "s-%016llx", hash)
+    }
+
+    /// Parses either a legacy `<agent>` filename or a session-scoped
+    /// `<agent>.<session>` filename.
+    nonisolated static func parseSignalFilename(_ filename: String) -> SignalReference? {
+        guard !filename.isEmpty else { return nil }
+        guard let dot = filename.firstIndex(of: ".") else {
+            guard let kind = AgentKind(name: filename) else { return nil }
+            return SignalReference(kind: kind, sessionID: nil)
+        }
+        let agentPart = String(filename[..<dot])
+        let sessionPart = String(filename[filename.index(after: dot)...])
+        guard let kind = AgentKind(name: agentPart),
+              !sessionPart.isEmpty,
+              sessionPart.count <= 64,
+              sessionPart.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
+        else { return nil }
+        return SignalReference(kind: kind, sessionID: sessionPart.lowercased())
+    }
+
+    nonisolated static func signalURL(
+        for kind: AgentKind,
+        sessionID: String? = nil,
+        directory: URL = signalDirectory
+    ) -> URL {
+        let filename = sanitizeSessionID(sessionID).map { "\(kind.id).\($0)" } ?? kind.id
+        return directory.appendingPathComponent(filename)
     }
 
     /// A signal that stops being refreshed has to expire on its own: the file has
@@ -378,6 +499,7 @@ final class AgentActivityService: ObservableObject {
         let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
             onMainActor { self?.refresh() }
         }
+        timer.tolerance = 1.0
         RunLoop.main.add(timer, forMode: .common)
         expiryTimer = timer
     }
@@ -385,40 +507,42 @@ final class AgentActivityService: ObservableObject {
     /// Posts to the feed when a run ends, so work you walked away from leaves a
     /// trace. Feed only — the peek reported it live for the whole run, and a
     /// banner afterwards would announce something you just watched happen.
-    private func finish(_ kind: AgentKind) {
-        guard let started = workingStartedAt.removeValue(forKey: kind) else { return }
-        let elapsed = Date().timeIntervalSince(started)
-        onFinished?(kind, elapsed)
+    private func finish(_ id: String) {
+        guard let entry = workingStartedAt.removeValue(forKey: id) else { return }
+        let elapsed = Date().timeIntervalSince(entry.startedAt)
+        onFinished?(entry.kind, elapsed)
         // Anything this short is not a piece of work worth a line in the feed.
         guard elapsed >= 20 else { return }
         events.post(NotchEvent(
             kind: .agent,
-            title: "\(kind.displayName) finished",
+            title: "\(entry.kind.displayName) finished",
             subtitle: "Worked for \(elapsed.clockString)",
-            agent: kind
+            agent: entry.kind
         ))
     }
 
-    /// Reads one agent's signal file: when it was last touched, and the optional
-    /// status line in it.
+    /// Reads one agent's (or session's) signal file: when it was last touched,
+    /// the optional status line, attention marker, and optional project name.
     nonisolated static func readSignal(
         for kind: AgentKind,
+        sessionID: String? = nil,
+        directory: URL = signalDirectory,
         fileManager: FileManager = .default
-    ) -> (date: Date, status: String?, needsAttention: Bool)? {
-        let url = signalDirectory.appendingPathComponent(kind.id)
+    ) -> Signal? {
+        let url = signalURL(for: kind, sessionID: sessionID, directory: directory)
         guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]),
               let date = values.contentModificationDate
         else { return nil }
 
-        // Line one is the status. A second line of exactly `attention` marks a
-        // wait; files written before this existed have no second line and read
-        // as ordinary work.
+        // Line 1: status. Line 2: exact `attention` marker (empty for busy).
+        // Line 3 (optional): project name from the hook's working directory.
         let lines = ((try? String(contentsOf: url, encoding: .utf8)) ?? "")
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
         let status = lines.first.flatMap { $0.isEmpty ? nil : String($0.prefix(60)) }
         let needsAttention = lines.count > 1 && lines[1] == attentionMarker
-        return (date, status, needsAttention)
+        let project = lines.count > 2 ? (lines[2].isEmpty ? nil : String(lines[2].prefix(80))) : nil
+        return Signal(date: date, status: status, needsAttention: needsAttention, project: project)
     }
 
     private nonisolated static let attentionMarker = "attention"
@@ -426,15 +550,28 @@ final class AgentActivityService: ObservableObject {
     // MARK: Writing (the CLI side)
 
     /// Marks an agent busy. Called by `--agent-busy`, which is what a hook runs.
-    nonisolated static func markBusy(_ kind: AgentKind, status: String?) throws {
+    nonisolated static func markBusy(
+        _ kind: AgentKind,
+        status: String?,
+        sessionID: String? = nil,
+        project: String? = nil,
+        directory: URL = signalDirectory
+    ) throws {
         try FileManager.default.createDirectory(
-            at: signalDirectory, withIntermediateDirectories: true
+            at: directory, withIntermediateDirectories: true
         )
-        let url = signalDirectory.appendingPathComponent(kind.id)
-        // One line only: the second line is where a wait is marked, and only
-        // the first is ever shown anyway.
-        let firstLine = status?.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        try firstLine.write(to: url, atomically: true, encoding: .utf8)
+        let url = signalURL(for: kind, sessionID: sessionID, directory: directory)
+        // Line 1 is status, line 2 is reserved exclusively for `attention` so
+        // arbitrary status text can never pose as a wait, and line 3 carries
+        // the optional project name.
+        let firstLine = singleLine(status) ?? ""
+        let payload: String
+        if let cleanProject = singleLine(project), !cleanProject.isEmpty {
+            payload = "\(firstLine)\n\n\(cleanProject)"
+        } else {
+            payload = firstLine
+        }
+        try payload.write(to: url, atomically: true, encoding: .utf8)
         // An atomic write replaces the file, so its modification date is now —
         // which is exactly the heartbeat the watcher reads.
     }
@@ -442,21 +579,44 @@ final class AgentActivityService: ObservableObject {
     /// Marks an agent as waiting on the user. Called by `--agent-attention`,
     /// and by `--agent-hook` for a permission prompt or a question. The next
     /// busy or idle signal replaces it.
-    nonisolated static func markNeedsAttention(_ kind: AgentKind, message: String?) throws {
+    nonisolated static func markNeedsAttention(
+        _ kind: AgentKind,
+        message: String?,
+        sessionID: String? = nil,
+        project: String? = nil,
+        directory: URL = signalDirectory
+    ) throws {
         try FileManager.default.createDirectory(
-            at: signalDirectory, withIntermediateDirectories: true
+            at: directory, withIntermediateDirectories: true
         )
-        let url = signalDirectory.appendingPathComponent(kind.id)
-        let firstLine = (message ?? "Needs you")
-            .split(whereSeparator: \.isNewline).first.map(String.init) ?? "Needs you"
-        try "\(firstLine)\n\(attentionMarker)".write(to: url, atomically: true, encoding: .utf8)
+        let url = signalURL(for: kind, sessionID: sessionID, directory: directory)
+        let firstLine = singleLine(message) ?? "Needs you"
+        let payload: String
+        if let cleanProject = singleLine(project), !cleanProject.isEmpty {
+            payload = "\(firstLine)\n\(attentionMarker)\n\(cleanProject)"
+        } else {
+            payload = "\(firstLine)\n\(attentionMarker)"
+        }
+        try payload.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    /// Marks an agent idle. Called by `--agent-idle`, from a `Stop` hook.
-    nonisolated static func markIdle(_ kind: AgentKind) throws {
-        let url = signalDirectory.appendingPathComponent(kind.id)
+    /// Marks an agent (or one specific session of it) idle. Called by
+    /// `--agent-idle` or a `Stop` hook.
+    nonisolated static func markIdle(
+        _ kind: AgentKind,
+        sessionID: String? = nil,
+        directory: URL = signalDirectory
+    ) throws {
+        let url = signalURL(for: kind, sessionID: sessionID, directory: directory)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         try FileManager.default.removeItem(at: url)
+    }
+
+    private nonisolated static func singleLine(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let line = value.split(whereSeparator: \.isNewline).first
+            .map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
+        return line.isEmpty ? nil : line
     }
 
     // MARK: Presence
@@ -503,9 +663,10 @@ final class AgentActivityService: ObservableObject {
     nonisolated static func agentKind(of pid: pid_t) -> AgentKind? {
         // `PROC_PIDPATHINFO_MAXSIZE` is a C macro (4 * MAXPATHLEN) and macros do
         // not survive the import into Swift, so the size is spelled out.
-        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
-        return agentKind(forExecutablePath: String(cString: buffer))
+        var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        return agentKind(forExecutablePath: String(decoding: buffer.prefix(Int(length)), as: UTF8.self))
     }
 
     /// Split out from the pid lookup so the matching rules can be tested without

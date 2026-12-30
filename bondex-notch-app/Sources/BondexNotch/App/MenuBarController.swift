@@ -25,6 +25,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func install() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = BondexLogoMark.menuBarImage()
+        item.button?.toolTip = "Bondex Notch"
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
@@ -120,6 +121,22 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         feedback.target = self
         menu.addItem(feedback)
 
+        let reportIssue = NSMenuItem(
+            title: "Report Issue on GitHub…",
+            action: #selector(reportGitHubIssue),
+            keyEquivalent: ""
+        )
+        reportIssue.target = self
+        menu.addItem(reportIssue)
+
+        let copyDiagnostics = NSMenuItem(
+            title: "Copy Diagnostics",
+            action: #selector(copyDiagnostics),
+            keyEquivalent: ""
+        )
+        copyDiagnostics.target = self
+        menu.addItem(copyDiagnostics)
+
         let welcome = NSMenuItem(
             title: "Welcome Tour…",
             action: #selector(showWelcome),
@@ -151,23 +168,85 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         environment.updates.checkNow()
     }
 
+    private static let issuesURL = URL(
+        string: "https://github.com/RithyBondeth/Bondex-Notch/issues/new"
+    )!
+
+    private var currentDiagnostics: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
+        let hasNotch = NSScreen.screens.contains { $0.safeAreaInsets.top > 0 }
+        let displays = NSScreen.screens.count
+        #if arch(arm64)
+        let arch = "arm64"
+        #elseif arch(x86_64)
+        let arch = "x86_64"
+        #else
+        let arch = "unknown"
+        #endif
+        let updater = environment.updates.isConfigured
+            ? (environment.updates.startError ?? "Configured")
+            : "Development build"
+        return Self.diagnosticSummary(
+            version: version,
+            build: build,
+            osVersion: osVersion,
+            architecture: arch,
+            displayCount: displays,
+            hasHardwareNotch: hasNotch,
+            enabledTabs: environment.availableTabs,
+            updateStatus: updater
+        )
+    }
+
+    /// Privacy-safe support summary with no personal data, paths, or URLs.
+    nonisolated static func diagnosticSummary(
+        version: String,
+        build: String,
+        osVersion: String,
+        architecture: String,
+        displayCount: Int,
+        hasHardwareNotch: Bool,
+        enabledTabs: [NotchTab],
+        updateStatus: String
+    ) -> String {
+        let tabs = enabledTabs.map(\.title).joined(separator: ", ")
+        return """
+        App Version: \(version) (\(build))
+        Architecture: \(architecture)
+        macOS: \(osVersion)
+        Displays: \(displayCount) (Hardware Notch: \(hasHardwareNotch ? "Yes" : "No"))
+        Enabled Tabs: \(tabs.isEmpty ? "None" : tabs)
+        Updates: \(updateStatus)
+        """
+    }
+
     @objc private func sendFeedback() {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-        let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
-        let hasNotch = (NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) != nil) ? "Yes" : "No"
-        let subject = "Bondex Notch Feedback (v\(version))".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let subject = "Bondex Notch Feedback (v\(version))"
+            .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         let body = """
         [Describe your feedback, feature request, or issue here]
 
         ---
-        App Version: \(version)
-        macOS: \(osVersion)
-        Hardware Notch: \(hasNotch)
+        \(currentDiagnostics)
         """.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
 
         if let url = URL(string: "mailto:support@bondeth.site?subject=\(subject)&body=\(body)") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    @objc private func reportGitHubIssue() {
+        NSWorkspace.shared.open(Self.issuesURL)
+    }
+
+    @objc private func copyDiagnostics() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(currentDiagnostics, forType: .string)
+        environment.accessibilityAnnouncements.announce("Diagnostics copied to clipboard")
     }
 
     @objc private func togglePanel() {

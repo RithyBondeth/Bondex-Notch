@@ -197,6 +197,20 @@ final class BrowserMediaReader: @unchecked Sendable {
         return outcome.value?.isEmpty == false
     }
 
+    /// Seeks the pinned media element to `position` (in seconds).
+    @discardableResult
+    func seek(to position: TimeInterval, on app: MediaApp) -> Bool {
+        guard let reference = pinned, reference.app == app else { return false }
+        let outcome = execute(Self.seekScript(to: position), in: reference)
+        return outcome.value?.isEmpty == false
+    }
+
+    static func seekScript(to position: TimeInterval) -> String {
+        let clamped = position.isFinite ? max(position, 0) : 0
+        let seconds = String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), clamped)
+        return "(function(){\(findElement)if(!b)return '';b.currentTime=\(seconds);return 'OK'})()"
+    }
+
     // MARK: Locating
 
     private struct Candidates {

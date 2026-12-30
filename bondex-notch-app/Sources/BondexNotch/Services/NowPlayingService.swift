@@ -51,6 +51,7 @@ struct NowPlaying: Equatable {
             && lhs.artist == rhs.artist
             && lhs.album == rhs.album
             && lhs.isPlaying == rhs.isPlaying
+            && lhs.supportsTransport == rhs.supportsTransport
             && abs(lhs.duration - rhs.duration) < 0.5
             && abs(lhs.position - rhs.position) < 0.9
             && lhs.artwork === rhs.artwork
@@ -112,14 +113,26 @@ final class NowPlayingService: ObservableObject {
         }
     }
 
+    var isRunning: Bool { timer != nil }
+
     private var timer: Timer?
     private let reader = MediaReader()
+    /// Dedicated serial queue for AppleScript / OSA execution so blocking
+    /// Apple Events and Dia's pacing sleep never stall Swift Concurrency's
+    /// cooperative thread pool.
+    private let mediaQueue = DispatchQueue(
+        label: "com.bondex.notch.media",
+        qos: .utility
+    )
     private let events: EventCenter
     private var lastAnnouncedTrackKey: String?
     private var artworkKey: String?
     private var artworkFailureKey: String?
     private var artworkRetryAfter = Date.distantPast
     private var isSampling = false
+    /// Bumped whenever the user issues a transport command (including seek), so
+    /// an already-in-flight poll cannot snap the UI back to the pre-seek value.
+    private var transportGeneration = 0
     private var artworkTask: Task<Void, Never>?
     /// Browser launches already told that they are hiding web media, keyed by
     /// bundle and process, so the banner comes once per launch rather than on
@@ -140,6 +153,7 @@ final class NowPlayingService: ObservableObject {
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             onMainActor { self?.refresh() }
         }
+        timer.tolerance = min(interval * 0.2, 0.25)
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -176,15 +190,41 @@ final class NowPlayingService: ObservableObject {
     func next() { perform(.next) }
     func previous() { perform(.previous) }
 
-    private func perform(_ command: MediaReader.Transport) {
-        guard let track = nowPlaying, track.supportsTransport else { return }
+    /// Seeks the active player or pinned browser tab to `position` (seconds).
+    func seek(to position: TimeInterval) {
+        guard var track = nowPlaying,
+              track.supportsTransport,
+              !track.isLive,
+              track.duration > 0,
+              position.isFinite else { return }
+
+        let target = min(max(position, 0), track.duration)
+        track.position = target
+        track.sampledAt = Date()
+        nowPlaying = track
+
+        transportGeneration &+= 1
         let source = track.source
         let reader = self.reader
-        Task.detached(priority: .userInitiated) {
+        mediaQueue.async(qos: .userInitiated) { [weak self] in
+            reader.seek(to: target, on: source)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                self?.refresh()
+            }
+        }
+    }
+
+    private func perform(_ command: MediaReader.Transport) {
+        guard let track = nowPlaying, track.supportsTransport else { return }
+        transportGeneration &+= 1
+        let source = track.source
+        let reader = self.reader
+        mediaQueue.async(qos: .userInitiated) { [weak self] in
             reader.perform(command, on: source)
             // Reflect the new transport state without waiting for the next tick.
-            try? await Task.sleep(nanoseconds: 180_000_000)
-            await MainActor.run { self.refresh() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                self?.refresh()
+            }
         }
     }
 
@@ -199,18 +239,19 @@ final class NowPlayingService: ObservableObject {
         // it is asked off the main thread — so the target list is resolved here and
         // handed to the reader, which then only talks to Apple Events.
         let reader = self.reader
+        let generation = transportGeneration
         let players = MediaApp.runningPlayers()
         let browsers = includeBrowsers ? MediaApp.runningBrowsers() : []
 
-        Task.detached(priority: .utility) {
+        mediaQueue.async { [weak self] in
             let result = reader.read(players: players, browsers: browsers)
-            await MainActor.run { self.apply(result) }
+            onMainActor { self?.apply(result, generation: generation) }
         }
     }
 
-    private func apply(_ result: MediaReader.Result) {
+    private func apply(_ result: MediaReader.Result, generation: Int) {
         isSampling = false
-        guard !isPreviewSeeded else { return }
+        guard !isPreviewSeeded, generation == transportGeneration else { return }
         automationDenied = result.automationDenied
         blockedBrowser = includeBrowsers ? result.blockedBrowser : nil
         blockedOnMediaSite = blockedBrowser != nil && result.blockedOnMediaSite
@@ -538,5 +579,26 @@ final class MediaReader: @unchecked Sendable {
                 "tell application \"\(app.scriptName)\" to \(verb)"
             ))
         }
+    }
+
+    func seek(to position: TimeInterval, on app: MediaApp) {
+        engine.withLock {
+            if app.isBrowser {
+                _ = browsers.seek(to: position, on: app)
+                return
+            }
+            let script = Self.seekScript(to: position, for: app)
+            guard !script.isEmpty else { return }
+            _ = engine.run(script)
+        }
+    }
+
+    static func seekScript(to position: TimeInterval, for app: MediaApp) -> String {
+        guard !app.isBrowser else { return "" }
+        let clamped = position.isFinite ? max(position, 0) : 0
+        let seconds = String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), clamped)
+        return app.onlyWhileRunning(
+            "tell application \"\(app.scriptName)\" to set player position to \(seconds)"
+        )
     }
 }

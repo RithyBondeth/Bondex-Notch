@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookUI
 import SwiftUI
 
 /// The floating panel that hangs off the top edge of the display.
@@ -45,6 +46,24 @@ final class NotchPanel: NSPanel {
     /// keystrokes when the panel is used interactively.
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override nonisolated func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        true
+    }
+
+    override nonisolated func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        guard let panel else { return }
+        MainActor.assumeIsolated {
+            ShelfQuickLook.shared.beginControl(panel)
+        }
+    }
+
+    override nonisolated func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        guard let panel else { return }
+        MainActor.assumeIsolated {
+            ShelfQuickLook.shared.endControl(panel)
+        }
+    }
 }
 
 /// Hosting view that only accepts clicks inside the panel's currently visible

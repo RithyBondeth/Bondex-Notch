@@ -13,7 +13,8 @@ final class BrowserScriptTests: XCTestCase {
             ("read", BrowserMediaReader.readScript),
             ("playPause", reader.script(for: .playPause)),
             ("next", reader.script(for: .next)),
-            ("previous", reader.script(for: .previous))
+            ("previous", reader.script(for: .previous)),
+            ("seek", BrowserMediaReader.seekScript(to: 42.5))
         ]
     }
 
@@ -82,6 +83,23 @@ final class BrowserScriptTests: XCTestCase {
             BrowserMediaReader.decodeJavaScriptResult(plain, from: .webkit),
             plain
         )
+    }
+
+    func testSeekScriptsFormatSecondsAndClampInvalidValues() {
+        let browserSeek = BrowserMediaReader.seekScript(to: 95.5)
+        XCTAssertTrue(browserSeek.contains("b.currentTime=95.500"))
+        XCTAssertTrue(BrowserMediaReader.seekScript(to: -10).contains("b.currentTime=0.000"))
+        XCTAssertTrue(BrowserMediaReader.seekScript(to: .nan).contains("b.currentTime=0.000"))
+
+        let musicSeek = MediaReader.seekScript(to: 95.5, for: .music)
+        XCTAssertTrue(musicSeek.contains("if application id \"com.apple.Music\" is running then"))
+        XCTAssertTrue(musicSeek.contains("set player position to 95.500"))
+
+        let spotifySeek = MediaReader.seekScript(to: 12.25, for: .spotify)
+        XCTAssertTrue(spotifySeek.contains("if application id \"com.spotify.client\" is running then"))
+        XCTAssertTrue(spotifySeek.contains("set player position to 12.250"))
+
+        XCTAssertEqual(MediaReader.seekScript(to: 10, for: .chrome), "")
     }
 }
 
@@ -596,6 +614,37 @@ final class NowPlayingInterpolationTests: XCTestCase {
         let live = track(isPlaying: true, position: 42, duration: 0)
         XCTAssertTrue(live.isLive)
         XCTAssertEqual(live.progress(at: Date()), 0)
+    }
+
+    func testEqualityIncludesSupportsTransport() {
+        var interactive = track(isPlaying: true, position: 30)
+        var titleOnly = interactive
+        titleOnly.supportsTransport = false
+        XCTAssertNotEqual(interactive, titleOnly)
+        interactive.supportsTransport = false
+        XCTAssertEqual(interactive, titleOnly)
+    }
+
+    @MainActor
+    func testSeekOptimisticallyUpdatesAndClampsPosition() {
+        let service = NowPlayingService(events: EventCenter())
+        service.seedForPreview(track(isPlaying: false, position: 20, duration: 200))
+
+        service.seek(to: 120)
+        XCTAssertEqual(service.nowPlaying?.position ?? -1, 120, accuracy: 0.001)
+
+        service.seek(to: 999)
+        XCTAssertEqual(service.nowPlaying?.position ?? -1, 200, accuracy: 0.001)
+
+        service.seek(to: -5)
+        XCTAssertEqual(service.nowPlaying?.position ?? -1, 0, accuracy: 0.001)
+
+        // Title-only / live tracks ignore seek requests.
+        var titleOnly = track(isPlaying: true, position: 45, duration: 200)
+        titleOnly.supportsTransport = false
+        service.seedForPreview(titleOnly)
+        service.seek(to: 90)
+        XCTAssertEqual(service.nowPlaying?.position ?? -1, 45, accuracy: 0.001)
     }
 }
 

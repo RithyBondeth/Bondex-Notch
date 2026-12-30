@@ -160,12 +160,10 @@ first interaction, and never starts under `prefers-reduced-motion`.
 - **Content lives in `content/site.ts`.** The panel-state diagram reads its
   widths from there rather than from CSS, because those are facts about the
   product, not styling.
-- **Type.** Archivo for display (variable on the width axis — the hero headline
-  opens from `wdth` 74 to 112 on load, once, the way the panel widens when it
-  wakes), DM Sans for body, JetBrains Mono for labels and the panel's readouts,
-  where tabular figures are the point. All three are self-hosted at build time
-  by `next/font`, so the exported HTML makes no third-party requests. The
-  headline animation is pure CSS, so it survives with JavaScript disabled.
+- **Type.** Ubuntu for display and body copy, paired with Ubuntu Mono for
+  compact technical labels and panel readouts where tabular figures matter.
+  Both families are self-hosted at build time by `next/font`, so the site makes
+  no third-party font requests.
 - **Palette is dark-on-saturated in every mode.** The product is a black panel
   on a desktop, and a light rendering would misrepresent it.
   `prefers-contrast: more` firms up text, slabs and hairlines and drops the
@@ -175,9 +173,9 @@ first interaction, and never starts under `prefers-reduced-motion`.
 - The demo panel is fixed-width by nature. Below 900px it is scaled rather than
   reflowed, because a reflowed panel would no longer be the product.
 
-## Before going live
+## Release notes
 
-- The download button opens the repository's latest GitHub Release. Publish a
-  release with `Bondex Notch.dmg` attached before linking people to it.
+- The download button links to the repository's latest GitHub Release carrying
+  `Bondex.Notch.dmg`.
 - The "Genuinely light" card deliberately does not quote a memory figure. Add
   one only once it has been measured on a release build.

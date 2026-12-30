@@ -66,4 +66,26 @@ final class DeviceBatteryServiceTests: XCTestCase {
         service.stop()
         XCTAssertTrue(service.devices.isEmpty)
     }
+
+    func testSuspendStopsTimerWhileKeepingCachedDevices() {
+        let mouse = DeviceBattery(
+            id: "mouse-1",
+            name: "Magic Mouse",
+            level: 0.65,
+            isCharging: false,
+            kind: .mouse
+        )
+        let service = DeviceBatteryService(readBatteries: { [mouse] })
+
+        service.start(interval: 30)
+        XCTAssertTrue(service.isRunning)
+        XCTAssertEqual(service.devices, [mouse])
+
+        service.suspend()
+        XCTAssertFalse(service.isRunning)
+        XCTAssertEqual(service.devices, [mouse], "Suspending should keep cached values for reopen")
+
+        service.stop()
+        XCTAssertTrue(service.devices.isEmpty)
+    }
 }
