@@ -100,8 +100,12 @@ final class NotificationService: NSObject, ObservableObject {
 
     private func refreshStatus() async {
         guard let center else { return }
-        let settings = await center.notificationSettings()
-        authorizationStatus = settings.authorizationStatus
+        let status: UNAuthorizationStatus = await withCheckedContinuation { continuation in
+            center.getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus)
+            }
+        }
+        authorizationStatus = status
     }
 
     /// Post an alert *and* record it in the in-app feed, so the two never drift.

@@ -59,14 +59,15 @@ final class UpcomingMeetingService: ObservableObject {
     }
 
     func requestAuthorization() {
-        Task {
-            do {
-                _ = try await store.requestFullAccessToEvents()
-            } catch {
+        store.requestFullAccessToEvents { [weak self] _, error in
+            if let error {
                 Log.app.error("Calendar authorization failed: \(error.localizedDescription)")
             }
-            authorizationStatus = EKEventStore.authorizationStatus(for: .event)
-            refresh()
+            onMainActor {
+                guard let self else { return }
+                self.authorizationStatus = EKEventStore.authorizationStatus(for: .event)
+                self.refresh()
+            }
         }
     }
 
