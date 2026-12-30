@@ -1,6 +1,6 @@
 cask "bondex-notch" do
-  version "1.2.1"
-  sha256 "714890d5d216951e1d7af7f517c1ec295698b8678cd219e92abcb4400427e3c7"
+  version "1.3.0"
+  sha256 "1a95b8e9f57d144370c5ac63189cfc55b2153f767c44e45ee699088f26fcac82"
 
   url "https://github.com/RithyBondeth/Bondex-Notch/releases/download/v#{version}/Bondex.Notch.dmg"
   name "Bondex Notch"
