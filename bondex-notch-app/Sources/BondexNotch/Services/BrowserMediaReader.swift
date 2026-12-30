@@ -43,6 +43,7 @@ final class BrowserMediaReader: @unchecked Sendable {
     }
 
     private let engine: AppleScriptEngine
+    private let activeAudioProvider: @Sendable (Set<String>) -> Set<String>
     /// The tab media was last found in, probed directly on the next tick so the
     /// common case costs one Apple Event rather than a full scan.
     private var pinned: TabRef?
@@ -52,6 +53,10 @@ final class BrowserMediaReader: @unchecked Sendable {
     /// was reported on one tick in three and its fix flickered in and out of
     /// the panel.
     private var sweepFailure: Reading?
+    /// Most recent tab inventory per scriptable browser from `tabListScript`,
+    /// reused by the zero-JS CoreAudio fallback so blocked browsers don't need
+    /// a second AppleScript sweep on every tick.
+    private var cachedWindows: [String: [WindowInventory]] = [:]
 
     /// How often to sweep every open tab when nothing is pinned. A scan touches
     /// every window of every running browser, so it must not run at tick rate.
@@ -59,14 +64,21 @@ final class BrowserMediaReader: @unchecked Sendable {
     /// Upper bound on JavaScript evaluations per scan.
     private let probeLimit = 6
 
-    init(engine: AppleScriptEngine) {
+    init(
+        engine: AppleScriptEngine,
+        activeAudioProvider: @escaping @Sendable (Set<String>) -> Set<String> = {
+            BrowserAudioMonitor.activeOutputBundleIdentifiers(runningBundleIDs: $0)
+        }
+    ) {
         self.engine = engine
+        self.activeAudioProvider = activeAudioProvider
     }
 
     func reset() {
         pinned = nil
         lastScanAt = nil
         sweepFailure = nil
+        cachedWindows.removeAll()
     }
 
     // MARK: Reading
@@ -105,7 +117,7 @@ final class BrowserMediaReader: @unchecked Sendable {
             self.pinned = nil
         }
 
-        let scriptable = apps.filter { !$0.readsByWindowTitleOnly }
+        let scriptable = apps.filter { !$0.readsByWindowTitleOnly && $0.engine != .external }
         let titleOnly = apps.filter(\.readsByWindowTitleOnly)
 
         // Sweeping every tab means evaluating JavaScript in up to `probeLimit` of
@@ -123,6 +135,17 @@ final class BrowserMediaReader: @unchecked Sendable {
                 for reference in candidates.tabs.prefix(probeLimit) {
                     let outcome = probe(reference)
                     record(outcome.failure, from: app, host: reference.host)
+                    // Once a browser refuses JavaScript or Automation for one tab,
+                    // every other tab in that browser will refuse the same way.
+                    // Stopping immediately avoids stacking 0.55s Dia pacing sleeps
+                    // on `mediaQueue`, while still flagging `failedOnMediaSite` if
+                    // any candidate tab is a known media host.
+                    if outcome.failure == .javaScriptDisabled || outcome.failure == .automationDenied {
+                        if let mediaTab = candidates.tabs.first(where: { Self.isKnownMediaHost($0.host) }) {
+                            record(outcome.failure, from: app, host: mediaTab.host)
+                        }
+                        break
+                    }
                     guard let track = outcome.track else { continue }
 
                     if track.isPlaying {
@@ -151,6 +174,50 @@ final class BrowserMediaReader: @unchecked Sendable {
             }
         }
 
+        // Zero-setup fallback: when a browser is actively outputting audio
+        // according to CoreAudio (`kAudioProcessPropertyIsRunningOutput`) but
+        // JavaScript-from-Apple-Events is still disabled (such as Dia after a
+        // normal launch, or Chrome/Safari before toggling the menu item), show
+        // the live track from the JS-free tab title and URL right away instead
+        // of leaving the notch empty. Keep `failure` intact so the UI can still
+        // offer a quiet "Enable controls" upgrade pill.
+        let runningIDs = Set(apps.map { $0.bundleIdentifier.lowercased() })
+        let activeAudio = activeAudioProvider(runningIDs)
+        if !activeAudio.isEmpty {
+            let fallbackBase = failure == nil ? (sweepFailure ?? Reading()) : blocked()
+            for app in scriptable where activeAudio.contains(app.bundleIdentifier.lowercased()) {
+                let windows = cachedWindows[app.bundleIdentifier] ?? fetchWindows(in: app)
+                if let track = Self.audibleTrack(from: windows, in: app) {
+                    return Reading(
+                        track: track,
+                        failure: fallbackBase.failure,
+                        failedApp: fallbackBase.failedApp,
+                        failedOnMediaSite: fallbackBase.failedOnMediaSite
+                    )
+                }
+            }
+            for app in apps where app.engine == .external
+                && activeAudio.contains(app.bundleIdentifier.lowercased()) {
+                return Reading(
+                    track: NowPlaying(
+                        source: app,
+                        title: "Audio playing",
+                        artist: app.displayName,
+                        album: "",
+                        isPlaying: true,
+                        duration: 0,
+                        position: 0,
+                        artwork: nil,
+                        artworkURL: nil,
+                        supportsTransport: false
+                    ),
+                    failure: fallbackBase.failure,
+                    failedApp: fallbackBase.failedApp,
+                    failedOnMediaSite: fallbackBase.failedOnMediaSite
+                )
+            }
+        }
+
         return failure == nil ? (sweepFailure ?? Reading()) : blocked()
     }
 
@@ -161,6 +228,9 @@ final class BrowserMediaReader: @unchecked Sendable {
     /// candidate returned. Counts and outcomes only — no URL or title leaves
     /// this method, so the output can be pasted into a support thread.
     func diagnose(_ app: MediaApp) -> [String] {
+        guard app.engine != .external else {
+            return ["\(app.displayName).mode=extension-or-coreaudio"]
+        }
         let listing = engine.run(tabListScript(for: app))
         guard let raw = listing.value else {
             return ["\(app.displayName).tabList=failed(\(String(describing: listing.failure)))"]
@@ -227,14 +297,18 @@ final class BrowserMediaReader: @unchecked Sendable {
     private func locateCandidates(in app: MediaApp) -> Candidates {
         let outcome = engine.run(tabListScript(for: app))
         guard let raw = outcome.value else {
+            cachedWindows.removeValue(forKey: app.bundleIdentifier)
             return Candidates(tabs: [], failure: outcome.failure)
         }
+
+        let windows = Self.parseWindows(raw)
+        cachedWindows[app.bundleIdentifier] = windows
 
         var activeMedia: [TabRef] = []
         var backgroundMedia: [TabRef] = []
         var activeOther: [TabRef] = []
 
-        for window in Self.parseWindows(raw) {
+        for window in windows {
             for (offset, url) in window.urls.enumerated() {
                 guard let host = URL(string: url)?.host else { continue }
 
@@ -255,6 +329,106 @@ final class BrowserMediaReader: @unchecked Sendable {
             tabs: activeMedia + backgroundMedia + activeOther,
             failure: outcome.failure
         )
+    }
+
+    private func fetchWindows(in app: MediaApp) -> [WindowInventory] {
+        guard let raw = engine.run(tabListScript(for: app)).value else { return [] }
+        let windows = Self.parseWindows(raw)
+        cachedWindows[app.bundleIdentifier] = windows
+        return windows
+    }
+
+    /// Selects the most likely playing tab from a JS-free window inventory when
+    /// CoreAudio has confirmed that `app` is currently outputting audio.
+    static func audibleTrack(from windows: [WindowInventory], in app: MediaApp) -> NowPlaying? {
+        struct TabInfo {
+            let url: URL
+            let host: String
+            let title: String
+            let isActive: Bool
+        }
+
+        var allTabs: [TabInfo] = []
+        for window in windows where window.urls.count == window.titles.count {
+            for (offset, pair) in zip(window.urls, window.titles).enumerated() {
+                guard let url = URL(string: pair.0), let host = url.host else { continue }
+                let cleaned = strippedTitle(pair.1)
+                guard !cleaned.isEmpty else { continue }
+                allTabs.append(TabInfo(
+                    url: url,
+                    host: host,
+                    title: cleaned,
+                    isActive: offset + 1 == window.activeTab
+                ))
+            }
+        }
+
+        let mediaTabs = allTabs.filter { isKnownMediaHost($0.host) }
+        let chosen = mediaTabs.first(where: \.isActive)
+            ?? (mediaTabs.count == 1 ? mediaTabs.first : nil)
+            ?? mediaTabs.first
+            ?? allTabs.first(where: \.isActive)
+        guard let chosen else { return nil }
+
+        return NowPlaying(
+            source: app,
+            title: chosen.title,
+            artist: mediaSiteDisplayName(forHost: chosen.host) ?? "",
+            album: "",
+            isPlaying: true,
+            duration: 0,
+            position: 0,
+            artwork: nil,
+            artworkURL: fallbackArtworkURL(for: chosen.url),
+            supportsTransport: false
+        )
+    }
+
+    /// Deterministic public thumbnail URL for YouTube / YouTube Music watch or
+    /// short links so the zero-JS fallback still displays real video artwork.
+    static func fallbackArtworkURL(for url: URL) -> URL? {
+        guard let host = url.host?.lowercased() else { return nil }
+        var videoID: String?
+        if host == "youtu.be" {
+            videoID = url.pathComponents.dropFirst().first
+        } else if host == "youtube.com" || host.hasSuffix(".youtube.com") {
+            if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let v = components.queryItems?.first(where: { $0.name == "v" })?.value {
+                videoID = v
+            } else {
+                let parts = url.pathComponents
+                if let idx = parts.firstIndex(where: { $0 == "shorts" || $0 == "live" || $0 == "embed" }),
+                   parts.indices.contains(idx + 1) {
+                    videoID = parts[idx + 1]
+                }
+            }
+        }
+        guard let videoID,
+              videoID.count == 11,
+              videoID.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
+        else { return nil }
+        return URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg")
+    }
+
+    static func mediaSiteDisplayName(forHost host: String) -> String? {
+        let lower = host.lowercased()
+        let names: [(suffix: String, label: String)] = [
+            ("music.youtube.com", "YouTube Music"),
+            ("youtube.com", "YouTube"),
+            ("youtu.be", "YouTube"),
+            ("spotify.com", "Spotify Web"),
+            ("soundcloud.com", "SoundCloud"),
+            ("music.apple.com", "Apple Music"),
+            ("podcasts.apple.com", "Apple Podcasts"),
+            ("twitch.tv", "Twitch"),
+            ("vimeo.com", "Vimeo"),
+            ("netflix.com", "Netflix"),
+            ("bandcamp.com", "Bandcamp"),
+            ("tidal.com", "TIDAL"),
+            ("deezer.com", "Deezer"),
+            ("bilibili.com", "Bilibili")
+        ]
+        return names.first(where: { lower == $0.suffix || lower.hasSuffix(".\($0.suffix)") })?.label
     }
 
     /// Hosts probed even when their tab is in the background. The active tab is
@@ -337,7 +511,7 @@ final class BrowserMediaReader: @unchecked Sendable {
     }
 
     /// One window's tabs, as returned by a bulk query.
-    private struct WindowInventory {
+    struct WindowInventory: Equatable {
         var index: Int
         var activeTab: Int
         var urls: [String]
@@ -526,7 +700,7 @@ final class BrowserMediaReader: @unchecked Sendable {
             tell application "\(reference.app.scriptName)" to execute \
             (tab \(reference.tab) of window \(reference.window)) javascript \(literal)
             """
-        case .music, .spotify:
+        case .music, .spotify, .external:
             return ""
         }
     }
@@ -536,7 +710,7 @@ final class BrowserMediaReader: @unchecked Sendable {
     /// Deliberately free of JavaScript, so it works before the user has enabled
     /// the toggle. Tabs are fetched a list at a time rather than one property at a
     /// time, for the reason spelled out on `audibleWindowScript`.
-    private func tabListScript(for app: MediaApp) -> String {
+    func tabListScript(for app: MediaApp) -> String {
         if app.engine == .dia {
             return app.onlyWhileRunning("""
             tell application "\(app.scriptName)"
@@ -547,13 +721,35 @@ final class BrowserMediaReader: @unchecked Sendable {
                 repeat with wi from 1 to windowCount
                     try
                         set tabURLs to URL of every tab of window wi
-                        set focusedStates to isFocused of every tab of window wi
                         set activeIndex to 0
-                        repeat with ti from 1 to count of focusedStates
-                            if item ti of focusedStates is true then set activeIndex to ti
-                        end repeat
+                        try
+                            set activeTabID to id of active tab of window wi
+                            set tabIDs to id of every tab of window wi
+                            repeat with ti from 1 to count of tabIDs
+                                if item ti of tabIDs is activeTabID then
+                                    set activeIndex to ti
+                                    exit repeat
+                                end if
+                            end repeat
+                        end try
+                        if activeIndex is 0 then
+                            try
+                                set focusedStates to isFocused of every tab of window wi
+                                repeat with ti from 1 to count of focusedStates
+                                    if item ti of focusedStates is true then
+                                        set activeIndex to ti
+                                        exit repeat
+                                    end if
+                                end repeat
+                            end try
+                        end if
                         set out to out & "U" & sep & wi & sep & ¬
                             (tabURLs as text) & linefeed
+                        try
+                            set tabTitles to title of every tab of window wi
+                            set out to out & "N" & sep & wi & sep & ¬
+                                (tabTitles as text) & linefeed
+                        end try
                         set out to out & "A" & sep & wi & sep & activeIndex & linefeed
                     end try
                 end repeat
@@ -565,6 +761,7 @@ final class BrowserMediaReader: @unchecked Sendable {
         let activeIndex = app.engine == .chromium
             ? "active tab index of window wi"
             : "index of current tab of window wi"
+        let titleProperty = app.engine == .webkit ? "name" : "title"
 
         return app.onlyWhileRunning("""
         tell application "\(app.scriptName)"
@@ -576,6 +773,10 @@ final class BrowserMediaReader: @unchecked Sendable {
                 try
                     set out to out & "U" & sep & wi & sep & ¬
                         ((URL of every tab of window wi) as text) & linefeed
+                    try
+                        set out to out & "N" & sep & wi & sep & ¬
+                            ((\(titleProperty) of every tab of window wi) as text) & linefeed
+                    end try
                     set out to out & "A" & sep & wi & sep & \(activeIndex) & linefeed
                 end try
             end repeat

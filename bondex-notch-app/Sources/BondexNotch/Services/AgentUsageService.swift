@@ -1,13 +1,38 @@
 import Darwin
 import Foundation
+import SQLite3
 
 /// Where each agent keeps the files the Agents tab reads.
 struct AgentUsageRoots: Equatable {
     var claude: [URL]
     var codex: [URL]
+    var antigravity: [URL]
+    var antigravitySummariesDB: URL?
+    var antigravityConfig: URL?
+    var antigravityAppStorage: URL?
     var claudeAppHistory: URL
     /// Claude Code's cached account profile, for the plan name.
     var claudeProfile: URL?
+
+    init(
+        claude: [URL],
+        codex: [URL],
+        antigravity: [URL] = [],
+        antigravitySummariesDB: URL? = nil,
+        antigravityConfig: URL? = nil,
+        antigravityAppStorage: URL? = nil,
+        claudeAppHistory: URL,
+        claudeProfile: URL? = nil
+    ) {
+        self.claude = claude
+        self.codex = codex
+        self.antigravity = antigravity
+        self.antigravitySummariesDB = antigravitySummariesDB
+        self.antigravityConfig = antigravityConfig
+        self.antigravityAppStorage = antigravityAppStorage
+        self.claudeAppHistory = claudeAppHistory
+        self.claudeProfile = claudeProfile
+    }
 
     /// The default locations, honouring the same environment overrides the
     /// agents themselves do. An app launched from Finder rarely inherits them,
@@ -36,9 +61,32 @@ struct AgentUsageRoots: Equatable {
             ]
         }
 
+        var antigravityDataDirs = [
+            home.appendingPathComponent(".gemini/antigravity", isDirectory: true),
+            home.appendingPathComponent(".gemini/antigravity-cli", isDirectory: true),
+            home.appendingPathComponent(".gemini/antigravity-ide", isDirectory: true)
+        ]
+        if let custom = environment["ANTIGRAVITY_HOME"], !custom.isEmpty {
+            antigravityDataDirs.insert(URL(fileURLWithPath: custom, isDirectory: true), at: 0)
+        }
+        let antigravity = antigravityDataDirs.map { $0.appendingPathComponent("brain", isDirectory: true) }
+        let summariesDB = antigravityDataDirs.first?
+            .appendingPathComponent("conversation_summaries.db")
+        let antigravityConfigDir = environment["ANTIGRAVITY_CONFIG_DIR"]
+            .flatMap { $0.isEmpty ? nil : $0 }
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? home.appendingPathComponent(".gemini/config", isDirectory: true)
+        let antigravityConfig = antigravityConfigDir.appendingPathComponent("config.json")
+        let antigravityAppStorage = home
+            .appendingPathComponent("Library/Application Support/Antigravity/app_storage.json")
+
         return AgentUsageRoots(
             claude: unique(claude),
             codex: unique(codex),
+            antigravity: unique(antigravity),
+            antigravitySummariesDB: summariesDB,
+            antigravityConfig: antigravityConfig,
+            antigravityAppStorage: antigravityAppStorage,
             claudeAppHistory: ClaudeAppLimitsReader.historyURL(home: home),
             claudeProfile: claudeConfigs.first.map { $0.appendingPathComponent(".claude.json") }
                 ?? home.appendingPathComponent(".claude.json")
@@ -91,6 +139,11 @@ final class AgentUsageLedger {
     /// Claude request keys already counted, with the slot they landed in so the
     /// set can be trimmed along with the usage it guards.
     private var seenClaude: [String: Int] = [:]
+    /// Antigravity step keys already counted (`<conversationID>:<step_index>`).
+    private var seenAntigravity: [String: Int] = [:]
+    /// Cached conversation ID -> project name map from Antigravity's summaries DB.
+    private var antigravityProjects: [String: String] = [:]
+    private var antigravityDBModified: Date?
 
     /// Something was read or dropped since the last archive, so an idle minute
     /// writes nothing to disk.
@@ -113,6 +166,20 @@ final class AgentUsageLedger {
                 hasLogs.insert(provider)
                 present.insert(file.path)
                 read(file, provider: provider, now: now)
+            }
+        }
+
+        let antigravityFiles = Self.antigravityTranscriptFiles(
+            in: roots.antigravity,
+            modifiedAfter: cutoff,
+            fileManager: fileManager
+        )
+        if !antigravityFiles.isEmpty {
+            refreshAntigravityProjects(from: roots.antigravitySummariesDB)
+            for file in antigravityFiles {
+                hasLogs.insert(.antigravity)
+                present.insert(file.path)
+                read(file, provider: .antigravity, now: now)
             }
         }
 
@@ -142,16 +209,34 @@ final class AgentUsageLedger {
         }
         defer { try? handle.close() }
 
+        let antigravityConversationID = provider == .antigravity
+            ? AntigravityLogParser.conversationID(forTranscript: file)
+            : nil
+        let antigravityProject = antigravityConversationID.flatMap { antigravityProjects[$0] }
+
         do {
             try handle.seek(toOffset: cursor.offset)
             var carry = Data()
             var consumed = cursor.offset
-            let markers = provider == .claude ? [ClaudeLogParser.marker] : CodexLogParser.markers
+            let markers: [[UInt8]]
+            switch provider {
+            case .claude: markers = [ClaudeLogParser.marker]
+            case .codex: markers = CodexLogParser.markers
+            case .antigravity: markers = [AntigravityLogParser.marker]
+            }
 
             while let chunk = try handle.read(upToCount: 4 << 20), !chunk.isEmpty {
                 carry.append(chunk)
                 let used = Self.forEachLine(in: carry, containingAny: markers) { line in
-                    ingest(line, provider: provider, file: path, cursor: &cursor, now: now)
+                    ingest(
+                        line,
+                        provider: provider,
+                        file: path,
+                        antigravityConversationID: antigravityConversationID,
+                        antigravityProject: antigravityProject,
+                        cursor: &cursor,
+                        now: now
+                    )
                 }
                 consumed += UInt64(used)
                 carry.removeSubrange(0..<used)
@@ -164,7 +249,15 @@ final class AgentUsageLedger {
         cursors[path] = cursor
     }
 
-    private func ingest(_ line: Data, provider: UsageProvider, file: String, cursor: inout Cursor, now: Date) {
+    private func ingest(
+        _ line: Data,
+        provider: UsageProvider,
+        file: String,
+        antigravityConversationID: String?,
+        antigravityProject: String?,
+        cursor: inout Cursor,
+        now: Date
+    ) {
         switch provider {
         case .claude:
             guard let record = ClaudeLogParser.record(from: line) else { return }
@@ -215,7 +308,62 @@ final class AgentUsageLedger {
                     }
                 }
             }
+
+        case .antigravity:
+            let cid = antigravityConversationID ?? file
+            guard let record = AntigravityLogParser.record(from: line, conversationID: cid) else {
+                return
+            }
+            if let key = record.key {
+                guard seenAntigravity[key] == nil else { return }
+                seenAntigravity[key] = Self.slot(for: record.date)
+            }
+            let session = "antigravity:" + record.session
+            let project = sessions[session]?.project ?? antigravityProject
+            add(
+                record.tally,
+                key: Key(provider: .antigravity, project: project ?? "", model: record.model),
+                session: session,
+                at: record.date,
+                now: now
+            )
         }
+    }
+
+    private func refreshAntigravityProjects(from dbURL: URL?) {
+        guard let dbURL, FileManager.default.fileExists(atPath: dbURL.path) else { return }
+        let walURL = URL(fileURLWithPath: dbURL.path + "-wal")
+        let dbMod = try? dbURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let walMod = try? walURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let latestMod = [dbMod, walMod].compactMap { $0 }.max()
+        if let latestMod, latestMod == antigravityDBModified { return }
+        antigravityDBModified = latestMod
+
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
+              let db else {
+            if let db { sqlite3_close(db) }
+            return
+        }
+        defer { sqlite3_close(db) }
+
+        let sql = "SELECT conversation_id, workspace_uris FROM conversation_summaries WHERE workspace_uris IS NOT NULL AND workspace_uris != ''"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return }
+        defer { sqlite3_finalize(stmt) }
+
+        var projects: [String: String] = [:]
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let idPtr = sqlite3_column_text(stmt, 0),
+                  let uriPtr = sqlite3_column_text(stmt, 1)
+            else { continue }
+            let id = String(cString: idPtr)
+            let uris = String(cString: uriPtr)
+            if let project = AntigravityLogParser.projectName(fromWorkspaceURIs: uris) {
+                projects[id] = project
+            }
+        }
+        antigravityProjects = projects
     }
 
     private func add(_ tally: UsageTally, key: Key, session: String, at date: Date, now: Date) {
@@ -241,14 +389,17 @@ final class AgentUsageLedger {
 
     private func prune(before cutoff: Date) {
         let oldest = Self.slot(for: cutoff)
-        let before = (slots.count, sessions.count, seenClaude.count)
+        let before = (slots.count, sessions.count, seenClaude.count, seenAntigravity.count)
         slots = slots.filter { $0.key >= oldest }
         sessions = sessions.filter { $0.value.lastActivity >= cutoff }
         // Keys are kept a day longer than usage, so a resumed session copying
         // a just-expired request forward cannot count it again.
         let keyCutoff = oldest - Int(86_400 / Self.slotLength)
         seenClaude = seenClaude.filter { $0.value >= keyCutoff }
-        if before != (slots.count, sessions.count, seenClaude.count) { hasUnsavedChanges = true }
+        seenAntigravity = seenAntigravity.filter { $0.value >= keyCutoff }
+        if before != (slots.count, sessions.count, seenClaude.count, seenAntigravity.count) {
+            hasUnsavedChanges = true
+        }
     }
 
     // MARK: Archive
@@ -264,7 +415,7 @@ final class AgentUsageLedger {
     /// price differently, and figures read from other folders are not these
     /// folders' figures, so either one starts the scan afresh.
     struct Archive: Codable {
-        static let currentFormat = 1
+        static let currentFormat = 4
 
         struct Slot: Codable {
             var slot: Int
@@ -284,10 +435,11 @@ final class AgentUsageLedger {
         var sessions: [AgentSession]
         fileprivate var cursors: [String: Cursor]
         var seenClaude: [String: Int]
+        var seenAntigravity: [String: Int]
     }
 
     static func rootsIdentity(_ roots: AgentUsageRoots) -> [String] {
-        (roots.claude + roots.codex).map(\.standardizedFileURL.path).sorted()
+        (roots.claude + roots.codex + roots.antigravity).map(\.standardizedFileURL.path).sorted()
     }
 
     func archive(appVersion: String, roots: AgentUsageRoots) -> Archive {
@@ -310,7 +462,8 @@ final class AgentUsageLedger {
             codexPlan: codexPlan,
             sessions: Array(sessions.values),
             cursors: cursors,
-            seenClaude: seenClaude
+            seenClaude: seenClaude,
+            seenAntigravity: seenAntigravity
         )
     }
 
@@ -331,6 +484,7 @@ final class AgentUsageLedger {
         sessions = Dictionary(uniqueKeysWithValues: archive.sessions.map { ($0.id, $0) })
         cursors = archive.cursors
         seenClaude = archive.seenClaude
+        seenAntigravity = archive.seenAntigravity
         prune(before: now.addingTimeInterval(-Self.horizon))
         hasUnsavedChanges = false
     }
@@ -383,12 +537,42 @@ final class AgentUsageLedger {
         return files
     }
 
+    /// Finds Antigravity conversation transcripts
+    /// (`<brain>/<conversation-id>/.system_generated/logs/transcript.jsonl`).
+    static func antigravityTranscriptFiles(
+        in directories: [URL],
+        modifiedAfter cutoff: Date,
+        fileManager: FileManager
+    ) -> [URL] {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey]
+        var files: [URL] = []
+        for directory in directories {
+            let resolved = directory.resolvingSymlinksInPath()
+            guard let conversations = try? fileManager.contentsOfDirectory(
+                at: resolved,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for conversation in conversations {
+                let transcript = conversation
+                    .appendingPathComponent(".system_generated/logs/transcript.jsonl")
+                guard let values = try? transcript.resourceValues(forKeys: Set(keys)),
+                      values.isRegularFile == true,
+                      (values.contentModificationDate ?? .distantPast) >= cutoff
+                else { continue }
+                files.append(transcript)
+            }
+        }
+        return files
+    }
+
     // MARK: Summaries
 
     func snapshot(
         now: Date,
         claudeLimits: ProviderLimits?,
         claudePlan: String? = nil,
+        antigravityBadge: String? = nil,
         calendar: Calendar = .current
     ) -> AgentUsageSnapshot {
         let recent = sessions.values.sorted { $0.lastActivity > $1.lastActivity }
@@ -396,20 +580,127 @@ final class AgentUsageLedger {
             sessions: Array(recent.prefix(Self.sessionLimit)),
             scannedAt: now
         )
+        for range in UsageRange.allCases {
+            snapshot.summaries[range] = summary(range, now: now, calendar: calendar)
+        }
+        let todayStart = calendar.startOfDay(for: now)
+        let weekStart = calendar.date(byAdding: .day, value: -(UsageRange.week.barCount - 1), to: todayStart)
+            ?? todayStart.addingTimeInterval(-6 * 86_400)
         for provider in UsageProvider.allCases {
             let newest = recent.first { $0.provider == provider }
+            let limits: ProviderLimits?
+            let plan: String?
+            switch provider {
+            case .claude:
+                limits = claudeLimits
+                plan = claudePlan
+            case .codex:
+                limits = codexLimits
+                plan = codexPlan
+            case .antigravity:
+                limits = nil
+                plan = antigravityBadge
+            }
+            let activity = localActivity(
+                for: provider,
+                today: snapshot.summaries[.today]?.byProvider[provider] ?? UsageTally(),
+                week: snapshot.summaries[.week]?.byProvider[provider] ?? UsageTally(),
+                month: snapshot.summaries[.month]?.byProvider[provider] ?? UsageTally(),
+                weekStart: weekStart,
+                now: now
+            )
             snapshot.providers[provider] = ProviderStatus(
-                limits: provider == .claude ? claudeLimits : codexLimits,
-                plan: provider == .claude ? claudePlan : codexPlan,
+                limits: limits,
+                activity: activity,
+                plan: plan,
                 model: newest?.model,
                 lastActivity: newest?.lastActivity,
                 hasLogs: hasLogs.contains(provider)
             )
         }
-        for range in UsageRange.allCases {
-            snapshot.summaries[range] = summary(range, now: now, calendar: calendar)
-        }
         return snapshot
+    }
+
+    private func localActivity(
+        for provider: UsageProvider,
+        today: UsageTally,
+        week: UsageTally,
+        month: UsageTally,
+        weekStart: Date,
+        now: Date
+    ) -> ProviderActivity? {
+        guard hasLogs.contains(provider) || month.tokens.total > 0 else { return nil }
+        let fiveHourSlots = 20 // 5 hours ÷ 15-minute slots
+        let nowSlot = Self.slot(for: now)
+        let fiveHourStartSlot = nowSlot - (fiveHourSlots - 1)
+        let monthStartSlot = nowSlot - 30 * 96
+
+        var bySlot: [(slot: Int, tokens: Int)] = []
+        var fiveHourTokens = 0
+        var earliestActiveFiveHourSlot: Int?
+
+        for (slot, entries) in slots where slot >= monthStartSlot && slot <= nowSlot {
+            var total = 0
+            for (key, tally) in entries where key.provider == provider {
+                total += tally.tokens.total
+            }
+            guard total > 0 else { continue }
+            bySlot.append((slot, total))
+            if slot >= fiveHourStartSlot {
+                fiveHourTokens += total
+                if let current = earliestActiveFiveHourSlot {
+                    if slot < current { earliestActiveFiveHourSlot = slot }
+                } else {
+                    earliestActiveFiveHourSlot = slot
+                }
+            }
+        }
+        bySlot.sort { $0.slot < $1.slot }
+
+        var peakFiveHour = 0
+        var running = 0
+        var left = 0
+        for right in bySlot.indices {
+            running += bySlot[right].tokens
+            while bySlot[right].slot - bySlot[left].slot >= fiveHourSlots {
+                running -= bySlot[left].tokens
+                left += 1
+            }
+            if running > peakFiveHour { peakFiveHour = running }
+        }
+
+        let resetsAt: Date? = earliestActiveFiveHourSlot.flatMap { slot in
+            let end = Date(timeIntervalSince1970: Double(slot) * Self.slotLength + 5 * 3_600)
+            return end > now ? end : nil
+        }
+
+        let sessionsWeek = sessions.values.reduce(into: 0) { count, session in
+            if session.provider == provider, session.lastActivity >= weekStart {
+                count += 1
+            }
+        }
+
+        let cacheSource: TokenTally
+        if today.tokens.prompt > 0 {
+            cacheSource = today.tokens
+        } else if week.tokens.prompt > 0 {
+            cacheSource = week.tokens
+        } else {
+            cacheSource = month.tokens
+        }
+        let cacheShare = cacheSource.prompt > 0
+            ? Double(cacheSource.cacheRead) / Double(cacheSource.prompt)
+            : nil
+
+        return ProviderActivity(
+            fiveHourTokens: fiveHourTokens,
+            peakFiveHourTokens: peakFiveHour,
+            fiveHourResetsAt: resetsAt,
+            weekTokens: week.tokens.total,
+            monthTokens: month.tokens.total,
+            sessionsWeek: sessionsWeek,
+            cacheShare: cacheShare
+        )
     }
 
     private func summary(_ range: UsageRange, now: Date, calendar: Calendar) -> UsageRangeSummary {
@@ -508,6 +799,8 @@ final class AgentUsageScanner: @unchecked Sendable {
     /// only reread when it changes.
     private var profileModified: Date?
     private var claudePlan: String?
+    private var antigravityMetaModified: (Date?, Date?) = (nil, nil)
+    private var antigravityBadge: String?
 
     init(roots: AgentUsageRoots, cacheURL: URL? = nil) {
         self.roots = roots
@@ -523,7 +816,13 @@ final class AgentUsageScanner: @unchecked Sendable {
                 .flatMap(ClaudeAppLimitsReader.samples(from:))
                 .flatMap { ClaudeAppLimitsReader.limits(from: $0, now: now) }
             refreshClaudePlan()
-            completion(ledger.snapshot(now: now, claudeLimits: claudeLimits, claudePlan: claudePlan))
+            refreshAntigravityBadge()
+            completion(ledger.snapshot(
+                now: now,
+                claudeLimits: claudeLimits,
+                claudePlan: claudePlan,
+                antigravityBadge: antigravityBadge
+            ))
         }
     }
 
@@ -535,6 +834,20 @@ final class AgentUsageScanner: @unchecked Sendable {
         claudePlan = (try? Data(contentsOf: url, options: .mappedIfSafe)).flatMap(ClaudePlanReader.plan(from:))
     }
 
+    private func refreshAntigravityBadge() {
+        let configMod = roots.antigravityConfig.flatMap {
+            try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        }
+        let storageMod = roots.antigravityAppStorage.flatMap {
+            try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        }
+        guard configMod != antigravityMetaModified.0 || storageMod != antigravityMetaModified.1 else { return }
+        antigravityMetaModified = (configMod, storageMod)
+        let configData = roots.antigravityConfig.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+        let storageData = roots.antigravityAppStorage.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+        antigravityBadge = AntigravityConfigReader.badge(configData: configData, appStorageData: storageData)
+    }
+
     /// Drops everything read, so a stopped feature holds no usage in memory —
     /// or on disk, when the feature itself was switched off.
     func reset(deletingCache: Bool = true) {
@@ -542,6 +855,8 @@ final class AgentUsageScanner: @unchecked Sendable {
             ledger = AgentUsageLedger()
             profileModified = nil
             claudePlan = nil
+            antigravityMetaModified = (nil, nil)
+            antigravityBadge = nil
             hasRestored = false
             lastSavedAt = nil
             if deletingCache, let cacheURL { try? FileManager.default.removeItem(at: cacheURL) }

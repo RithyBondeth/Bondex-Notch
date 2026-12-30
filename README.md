@@ -48,14 +48,14 @@ This repository contains both the native app and its website:
 
 ## Features
 
-- **Now playing:** controls and interactive timeline scrubbing for Music, Spotify, and browser audio tabs.
-- **Live activities:** downloads and file activity, focus timers, upcoming calendar meetings (with join links across major providers), and device battery levels.
+- **Now playing & audio controls:** controls, interactive timeline scrubbing for Music, Spotify, and browser audio tabs, plus an inline system volume slider and audio output device switcher (AirPods, speakers, DACs).
+- **Live activities:** downloads and custom-folder file activity, focus timers, Keep Awake (display sleep prevention), upcoming calendar meetings with calendar filtering and an expandable today's agenda (with join links across major providers), and device battery levels.
 - **Wellness Buddy:** gentle posture, hydration, and break reminders with a notch mascot and daily goals.
 - **System metrics** and an event-driven custom system HUD.
 - **Drag-and-drop shelf** for holding files temporarily, with Quick Look preview, direct AirDrop, macOS Share Sheet, and copy-path actions.
 - **Clipboard history** and **Quick Capture** with optional on-device Apple Intelligence tags and action items.
-- **Command palette** with global hotkeys and custom quick actions.
-- **AI agent activity:** multi-session live status, "Needs you" alerts, and local token/spend tracking for Claude Code, Codex, Gemini CLI, and other agents.
+- **Command palette** with global hotkeys and custom quick actions (apps, websites, Apple Shortcuts, Keep Awake, and widget toggles).
+- **AI agent activity:** multi-session live status, click-to-focus terminal/IDE jumping, "Needs you" alerts, and local token/spend tracking for Claude Code, Codex, and Antigravity.
 - **Privacy indicators** for camera and microphone activity (event-driven, no camera/mic permissions required).
 - **Smart profiles,** App Intents and Shortcuts support, clickable notifications, and an onboarding flow.
 - **Signed automatic updates** through Sparkle (EdDSA-verified, opt-in).
@@ -115,7 +115,7 @@ Open [http://localhost:4173](http://localhost:4173).
 
 ## Good to Know
 
-- **Media is read from the playing app itself,** because macOS has no public system-wide Now Playing API. Web players need "Allow JavaScript from Apple Events" turned on once per browser, and the panel tells you when it is still off.
+- **Media is read from the playing app itself,** because macOS has no public system-wide Now Playing API. For browsers, Bondex automatically detects playing tabs with zero setup (via CoreAudio output detection + JS-free tab titles), and includes an optional one-time **Companion Browser Extension** (Native Messaging) in Settings › Widgets › Media for permanent artwork, scrubbing, and playback controls across Dia, Chrome, Arc, Brave, Edge, and Firefox without launch flags.
 - **The Activity widget** is a feed of events Bondex observes itself. No Mac app can read other applications' notifications.
 - **First install** of a build without an Apple Developer ID needs **Open Anyway** in Privacy & Security.
 

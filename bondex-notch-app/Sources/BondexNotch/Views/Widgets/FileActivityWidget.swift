@@ -18,14 +18,14 @@ struct FileActivityWidget: View {
         if service.accessDenied {
             EmptyStateView(
                 systemImage: "folder.badge.questionmark",
-                title: "Downloads folder not readable",
+                title: "\(service.watchedFolderName) folder not readable",
                 subtitle: "Grant access in System Settings ›\nPrivacy & Security › Files and Folders."
             )
         } else if service.activities.isEmpty {
             EmptyStateView(
                 systemImage: "arrow.down.circle",
                 title: "No recent transfers",
-                subtitle: "Downloads appear here as they arrive."
+                subtitle: "Transfers in \(service.watchedFolderName) appear here as they arrive."
             )
         } else {
             list

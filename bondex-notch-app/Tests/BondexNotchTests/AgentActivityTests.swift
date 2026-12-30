@@ -18,6 +18,17 @@ final class AgentDetectionTests: XCTestCase {
         XCTAssertEqual(AgentActivityService.agentKind(forExecutablePath: path), .codex)
     }
 
+    func testAntigravityIsRecognisedFromAppAndCLIPaths() {
+        XCTAssertEqual(
+            AgentActivityService.agentKind(forExecutablePath: "/Applications/Antigravity.app/Contents/MacOS/Antigravity"),
+            .antigravity
+        )
+        XCTAssertEqual(
+            AgentActivityService.agentKind(forExecutablePath: "/usr/local/bin/agy"),
+            .antigravity
+        )
+    }
+
     func testDetectionDoesNotDependOnUsernameInstallRootOrVersion() {
         let paths: [(String, AgentKind)] = [
             ("/opt/homebrew/bin/claude", .claude),
@@ -416,7 +427,7 @@ final class AgentMarkTests: XCTestCase {
     /// wrong stretches a mark instead of failing visibly.
     func testAspectsMatchTheArtwork() {
         XCTAssertEqual(AgentMarks.aspect(for: .claude), 1.6, accuracy: 0.001)
-        for kind in [AgentKind.codex, .gemini, .opencode, .ollama] {
+        for kind in [AgentKind.codex, .antigravity, .opencode, .ollama] {
             XCTAssertEqual(AgentMarks.aspect(for: kind), 1, accuracy: 0.001, kind.id)
         }
     }
@@ -629,5 +640,69 @@ final class PeekPriorityTests: XCTestCase {
         notch.hasLiveActivity = true
 
         XCTAssertEqual(notch.peekContent, .agent(agents: 1))
+    }
+
+    func testEnclosingAppBundleExtractsTopLevelAppForNestedHelpers() {
+        let vscodeHelper = "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper"
+        XCTAssertEqual(
+            AgentActivityService.enclosingAppBundleURL(forExecutablePath: vscodeHelper)?.path,
+            "/Applications/Visual Studio Code.app"
+        )
+
+        let ghostty = "/Applications/Ghostty.app/Contents/MacOS/ghostty"
+        XCTAssertEqual(
+            AgentActivityService.enclosingAppBundleURL(forExecutablePath: ghostty)?.path,
+            "/Applications/Ghostty.app"
+        )
+
+        XCTAssertNil(AgentActivityService.enclosingAppBundleURL(forExecutablePath: "/bin/zsh"))
+    }
+
+    func testSignalRoundTripsCwdAndHostBundleIdentifier() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agent-focus-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let kind = try XCTUnwrap(AgentKind(name: "bondex-focus-test"))
+        try AgentActivityService.markNeedsAttention(
+            kind,
+            message: "Approve: Running swift test",
+            sessionID: "sess-9",
+            project: "Bondex-Notch",
+            cwd: "/Users/dev/Bondex-Notch",
+            hostBundleIdentifier: "com.mitchellh.ghostty",
+            directory: dir
+        )
+
+        let signal = try XCTUnwrap(
+            AgentActivityService.readSignal(for: kind, sessionID: "sess-9", directory: dir)
+        )
+        XCTAssertTrue(signal.needsAttention)
+        XCTAssertEqual(signal.status, "Approve: Running swift test")
+        XCTAssertEqual(signal.project, "Bondex-Notch")
+        XCTAssertEqual(signal.cwd, "/Users/dev/Bondex-Notch")
+        XCTAssertEqual(signal.hostBundleIdentifier, "com.mitchellh.ghostty")
+    }
+
+    func testFocusActivatesCapturedHostBundleIdentifier() {
+        var activated: [String] = []
+        let service = AgentActivityService(
+            events: EventCenter(),
+            activateApplication: { bundleID in
+                activated.append(bundleID)
+                return true
+            }
+        )
+        let activity = AgentActivity(
+            kind: .claude,
+            startedAt: Date(),
+            status: "Approve: Running swift test",
+            project: "Bondex-Notch",
+            hostBundleIdentifier: "com.mitchellh.ghostty",
+            needsAttention: true
+        )
+
+        XCTAssertTrue(service.focus(activity))
+        XCTAssertEqual(activated, ["com.mitchellh.ghostty"])
     }
 }

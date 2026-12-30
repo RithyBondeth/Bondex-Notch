@@ -162,6 +162,22 @@ struct LogWaterIntent: AppIntent {
     }
 }
 
+struct ToggleKeepAwakeIntent: AppIntent {
+    static let title: LocalizedStringResource = "Toggle Keep Awake"
+    static let description = IntentDescription(
+        "Turns Keep Awake on or off in Bondex Notch to prevent display sleep."
+    )
+    static let openAppWhenRun = true
+    @Dependency private var environment: AppEnvironment
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        environment.performAppIntentCommand(.toggleKeepAwake)
+        let active = environment.keepAwake.isActive
+        return .result(dialog: active ? "Keep Awake is on." : "Keep Awake is off.")
+    }
+}
+
 struct ShowNotchWidgetIntent: AppIntent {
     static let title: LocalizedStringResource = "Show Notch Widget"
     static let description = IntentDescription("Opens a widget in Bondex Notch.")
@@ -225,6 +241,15 @@ struct BondexNotchShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Log Water",
             systemImageName: "drop.fill"
+        )
+        AppShortcut(
+            intent: ToggleKeepAwakeIntent(),
+            phrases: [
+                "Toggle keep awake in \(.applicationName)",
+                "Keep my Mac awake with \(.applicationName)"
+            ],
+            shortTitle: "Keep Awake",
+            systemImageName: "cup.and.saucer.fill"
         )
         AppShortcut(
             intent: ShowNotchWidgetIntent(),

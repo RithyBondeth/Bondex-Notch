@@ -42,6 +42,10 @@ enum AgentPricing {
         static func openAI(_ input: Double, _ output: Double, cacheRead: Double) -> Rates {
             Rates(input: input, output: output, cacheWrite: input, cacheWriteLong: input, cacheRead: cacheRead)
         }
+
+        static func google(_ input: Double, _ output: Double, cacheRead: Double) -> Rates {
+            Rates(input: input, output: output, cacheWrite: input, cacheWriteLong: input, cacheRead: cacheRead)
+        }
     }
 
     /// Exact model IDs, without date stamps. Matching is exact on purpose: a
@@ -103,7 +107,29 @@ enum AgentPricing {
         "codex-mini-latest": .openAI(1.5, 6, cacheRead: 0.375),
         "o3": .openAI(2, 8, cacheRead: 0.5),
         "o4-mini": .openAI(1.1, 4.4, cacheRead: 0.275),
-        "gpt-4.1": .openAI(2, 8, cacheRead: 0.5)
+        "gpt-4.1": .openAI(2, 8, cacheRead: 0.5),
+
+        // Google models Antigravity runs (standard <=200k context tier)
+        "gemini-4-carbon": .google(4, 20, cacheRead: 0.2),
+        "gemini-4-neon": .google(3, 15, cacheRead: 0.15),
+        "gemini-4-hydrogen": .google(1.5, 7.5, cacheRead: 0.075),
+        "gemini-4-helium": .google(1.5, 7.5, cacheRead: 0.075),
+        "gemini-helium": .google(1.5, 7.5, cacheRead: 0.075),
+        "gemini-3.1-pro-preview": .google(2, 12, cacheRead: 0.2),
+        "gemini-3.1-pro": .google(2, 12, cacheRead: 0.2),
+        "gemini-3-pro-preview": .google(2, 12, cacheRead: 0.2),
+        "gemini-3-pro": .google(2, 12, cacheRead: 0.2),
+        "gemini-3-flash-preview": .google(0.5, 3, cacheRead: 0.05),
+        "gemini-3-flash": .google(0.5, 3, cacheRead: 0.05),
+        "gemini-2.5-pro": .google(1.25, 10, cacheRead: 0.125),
+        "gemini-2.5-pro-preview": .google(1.25, 10, cacheRead: 0.125),
+        "gemini-2.5-pro-exp": .google(1.25, 10, cacheRead: 0.125),
+        "gemini-2.5-flash": .google(0.3, 2.5, cacheRead: 0.03),
+        "gemini-2.5-flash-preview": .google(0.3, 2.5, cacheRead: 0.03),
+        "gemini-2.5-flash-lite": .google(0.1, 0.4, cacheRead: 0.01),
+        "gemini-2.5-flash-lite-preview": .google(0.1, 0.4, cacheRead: 0.01),
+        "gemini-2.0-flash": .google(0.1, 0.4, cacheRead: 0.025),
+        "gemini-2.0-flash-lite": .google(0.075, 0.3, cacheRead: 0.025)
     ]
 
     /// Anthropic's server-side web search, per request.
@@ -126,12 +152,28 @@ enum AgentPricing {
         if let bracket = id.firstIndex(of: "[") { id = String(id[..<bracket]) }
         if let slash = id.lastIndex(of: "/") { id = String(id[id.index(after: slash)...]) }
         if let range = id.range(of: "anthropic.") { id = String(id[range.upperBound...]) }
+        if let range = id.range(of: "google.") { id = String(id[range.upperBound...]) }
         if let at = id.firstIndex(of: "@") { id = String(id[..<at]) }
         if let range = id.range(of: #"-v\d+(:\d+)?$"#, options: .regularExpression) {
             id.removeSubrange(range)
         }
         if let range = id.range(of: #"-\d{8}$"#, options: .regularExpression) {
             id.removeSubrange(range)
+        }
+        if let range = id.range(of: #"-\d{2}-\d{2}$"#, options: .regularExpression) {
+            id.removeSubrange(range)
+        }
+        // Antigravity appends thinking-effort and tier tags (`-tiered`,
+        // `-xhigh`, `-high`, `-medium`, `-low`) to Gemini model IDs without
+        // changing their per-token API list rates.
+        if id.hasPrefix("gemini-") {
+            for suffix in ["-xhigh", "-high", "-medium", "-low"] where id.hasSuffix(suffix) {
+                id.removeLast(suffix.count)
+                break
+            }
+            if id.hasSuffix("-tiered") {
+                id.removeLast("-tiered".count)
+            }
         }
         return id
     }

@@ -8,6 +8,7 @@ import Foundation
 enum UsageProvider: String, CaseIterable, Identifiable, Sendable, Codable {
     case claude
     case codex
+    case antigravity
 
     var id: String { rawValue }
 
@@ -15,6 +16,7 @@ enum UsageProvider: String, CaseIterable, Identifiable, Sendable, Codable {
         switch self {
         case .claude: return .claude
         case .codex: return .codex
+        case .antigravity: return .antigravity
         }
     }
 
@@ -203,9 +205,43 @@ struct UsageRangeSummary: Equatable, Sendable {
     var isLowerBound: Bool { total.unpricedTokens > 0 }
 }
 
+/// Local rolling usage telemetry for providers that do not persist server quota
+/// percentages to disk (such as Antigravity).
+struct ProviderActivity: Equatable, Sendable {
+    /// Tokens used in the last 5 hours (matching Antigravity's 5h cadence).
+    var fiveHourTokens = 0
+    /// Highest rolling 5-hour token total observed in the last 30 days.
+    var peakFiveHourTokens = 0
+    /// When the oldest tokens in the current 5-hour window roll off.
+    var fiveHourResetsAt: Date?
+    /// Tokens used in the last 7 days.
+    var weekTokens = 0
+    /// Tokens used in the last 30 days.
+    var monthTokens = 0
+    /// Distinct conversations active in the last 7 days.
+    var sessionsWeek = 0
+    /// Prompt cache share in the active window (7d, or 30d fallback).
+    var cacheShare: Double?
+
+    var fiveHourFraction: Double {
+        guard fiveHourTokens > 0 else { return 0 }
+        let ceiling = max(peakFiveHourTokens, fiveHourTokens)
+        return min(max(Double(fiveHourTokens) / Double(ceiling), 0), 1)
+    }
+
+    /// Share of 30-day usage spent in the last 7 days; 7/30 (~0.233) is steady pace.
+    var weekOfMonthFraction: Double {
+        guard weekTokens > 0, monthTokens > 0 else { return 0 }
+        return min(max(Double(weekTokens) / Double(monthTokens), 0), 1)
+    }
+}
+
 struct ProviderStatus: Equatable, Sendable {
     var limits: ProviderLimits?
-    /// The plan's marketing name, when a source states it ("Plus", "Pro").
+    /// Local rolling telemetry, used by providers without server quota files.
+    var activity: ProviderActivity?
+    /// The plan's marketing name or billing badge, when a local file states it
+    /// ("Plus", "Pro", "Credits", "Cloud").
     var plan: String?
     /// The model of the newest request, as a raw ID.
     var model: String?
@@ -276,6 +312,12 @@ enum AgentModelName {
             guard let version = parts.first, version.first?.isNumber == true else { return raw }
             let rest = parts.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }
             return (["GPT-\(version)"] + rest).joined(separator: " ")
+        }
+        if id.hasPrefix("gemini-") {
+            let parts = id.dropFirst("gemini-".count).split(separator: "-").map(String.init)
+            guard !parts.isEmpty else { return raw }
+            let formatted = parts.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            return (["Gemini"] + formatted).joined(separator: " ")
         }
         return raw
     }

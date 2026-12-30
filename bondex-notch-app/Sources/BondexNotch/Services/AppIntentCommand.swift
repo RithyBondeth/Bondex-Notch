@@ -9,5 +9,6 @@ enum AppIntentCommand {
         case showWidget
         case startFocus
         case logWater
+        case toggleKeepAwake
     }
 }

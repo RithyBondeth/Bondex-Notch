@@ -38,6 +38,48 @@ final class FileActivityService: ObservableObject {
 
     @Published private(set) var activities: [FileActivity] = []
     @Published private(set) var accessDenied = false
+    @Published private(set) var watchedDirectoryURL: URL?
+
+    nonisolated static var defaultDirectory: URL {
+        FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads", isDirectory: true)
+    }
+
+    var watchedFolderName: String {
+        (watchedDirectoryURL ?? Self.defaultDirectory).lastPathComponent
+    }
+
+    /// Creates a bookmark for a user-selected watched folder so it survives
+    /// restarts and folder renames.
+    nonisolated static func bookmark(for url: URL) -> Data? {
+        try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    /// Resolves a stored folder bookmark back to an existing directory,
+    /// falling back to `~/Downloads` when unset or no longer available.
+    nonisolated static func resolveDirectory(
+        from bookmark: Data?,
+        fallback: URL = FileActivityService.defaultDirectory
+    ) -> (url: URL, refreshedBookmark: Data?, isCustom: Bool) {
+        guard let bookmark else { return (fallback, nil, false) }
+        var isStale = false
+        guard let resolved = try? URL(
+            resolvingBookmarkData: bookmark,
+            options: [.withoutUI, .withoutMounting],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        ) else {
+            return (fallback, nil, false)
+        }
+        let values = try? resolved.resourceValues(forKeys: [.isDirectoryKey])
+        let inTrash = resolved.standardizedFileURL.pathComponents
+            .contains { $0 == ".Trash" || $0 == ".Trashes" }
+        guard values?.isDirectory == true, !inTrash else {
+            return (fallback, nil, false)
+        }
+        let refreshed = isStale ? Self.bookmark(for: resolved) : nil
+        return (resolved, refreshed, true)
+    }
 
     private let events: EventCenter
     private var source: DispatchSourceFileSystemObject?
@@ -77,13 +119,12 @@ final class FileActivityService: ObservableObject {
     /// filed everything already reported under "was here before", emptying the
     /// Files tab.
     func start(directory: URL? = nil) {
-        let target = directory
-            ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-        guard let target else { return }
+        let target = (directory ?? Self.defaultDirectory).standardizedFileURL
         if watchedURL == target, source != nil || isStarting { return }
 
         stop()
         watchedURL = target
+        watchedDirectoryURL = target
         isStarting = true
         let token = startToken
 

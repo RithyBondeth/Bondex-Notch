@@ -29,7 +29,8 @@ final class AppIntentTests: XCTestCase {
                 "createCapture",
                 "showWidget",
                 "startFocus",
-                "logWater"
+                "logWater",
+                "toggleKeepAwake"
             ]
         )
     }
@@ -86,11 +87,24 @@ final class AppIntentTests: XCTestCase {
         environment.settings.preferences.focusTimerEnabled = false
         XCTAssertFalse(environment.performAppIntentCommand(.startFocus, minutes: 25))
         XCTAssertFalse(environment.focusTimer.snapshot.isActive)
+
+        XCTAssertTrue(environment.performAppIntentCommand(.toggleKeepAwake))
+        XCTAssertTrue(environment.keepAwake.isActive)
+        XCTAssertTrue(environment.performAppIntentCommand(.toggleKeepAwake))
+        XCTAssertFalse(environment.keepAwake.isActive)
     }
 }
 
 private extension AppIntentCommand.Action {
     static var allCasesForTesting: [Self] {
-        [.automaticProfiles, .activateProfile, .createCapture, .showWidget, .startFocus, .logWater]
+        [
+            .automaticProfiles,
+            .activateProfile,
+            .createCapture,
+            .showWidget,
+            .startFocus,
+            .logWater,
+            .toggleKeepAwake
+        ]
     }
 }

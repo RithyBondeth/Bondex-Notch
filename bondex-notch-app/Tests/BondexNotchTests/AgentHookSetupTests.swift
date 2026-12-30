@@ -424,42 +424,131 @@ final class AgentHookSetupTests: XCTestCase {
         XCTAssertNil(AgentHookSetup.Target.standard(for: .opencode, home: home, environment: [:]))
     }
 
-    // MARK: Gemini
+    // MARK: Antigravity
 
-    /// The setup Bondex documented before Gemini was mapped: four events,
-    /// no timeout.
-    func testAnOlderGeminiSetupIsMissingToolEndsAndApprovals() throws {
-        let gemini = try setup(.gemini)
-        let hook = { (event: String) in
-            "\"\(event)\": [{\"hooks\": [{\"type\": \"command\", \"command\": \(Self.quoted(self.command(self.binary, "--agent-hook gemini")))}]}]"
+    /// Antigravity uses top-level named hook groups in `~/.gemini/config/hooks.json`,
+    /// with flat arrays for lifecycle events and `matcher: "*"` groups for tool events.
+    func testAntigravityFreshInstallUsesNamedGroupWithFlatAndGroupedEvents() throws {
+        let agy = try setup(.antigravity)
+        XCTAssertEqual(agy.target.file, home.appendingPathComponent(".gemini/config/hooks.json"))
+        XCTAssertEqual(agy.state(), .notSetUp)
+
+        let change = try agy.install()
+        XCTAssertEqual(change, .updated(added: agy.target.events, repointed: 0, removed: 0, backup: nil))
+        XCTAssertEqual(agy.state(), .ready)
+
+        let root = try read(agy)
+        XCTAssertNil(root["hooks"], "Antigravity hooks must be top-level named groups, not under \"hooks\"")
+        let group = try XCTUnwrap(root["bondex-notch"])
+
+        for flatEvent in ["PreInvocation", "PostInvocation", "Stop"] {
+            let entry = group[flatEvent]?.arrayValue?.first
+            XCTAssertEqual(entry?["type"], .string("command"), flatEvent)
+            XCTAssertEqual(entry?["command"], .string(agy.command), flatEvent)
+            XCTAssertEqual(entry?["timeout"], .number("2"), flatEvent)
+            XCTAssertNil(entry?["matcher"], flatEvent)
         }
-        let events = ["BeforeAgent", "BeforeTool", "AfterAgent", "SessionEnd"].map(hook).joined(separator: ", ")
-        try write("{\"security\": {\"auth\": {\"selectedType\": \"oauth-personal\"}}, \"hooks\": {\(events)}}", to: gemini)
-
-        XCTAssertEqual(gemini.state(), .incomplete(missing: ["AfterTool", "Notification"]))
-        try gemini.install()
-        XCTAssertEqual(gemini.state(), .ready)
-        XCTAssertEqual(try read(gemini)["security"]?["auth"]?["selectedType"], .string("oauth-personal"))
+        for groupedEvent in ["PreToolUse", "PostToolUse"] {
+            let entry = group[groupedEvent]?.arrayValue?.first
+            XCTAssertEqual(entry?["matcher"], .string("*"), groupedEvent)
+            let hook = entry?["hooks"]?.arrayValue?.first
+            XCTAssertEqual(hook?["type"], .string("command"), groupedEvent)
+            XCTAssertEqual(hook?["command"], .string(agy.command), groupedEvent)
+            XCTAssertEqual(hook?["timeout"], .number("2"), groupedEvent)
+        }
     }
 
-    /// Gemini's timeout is in milliseconds; the 2 used for the other agents
-    /// would kill the hook after 2 ms.
-    func testGeminiHooksGetAMillisecondTimeout() throws {
-        let gemini = try setup(.gemini)
-        try gemini.install()
-        let hook = try read(gemini)["hooks"]?["AfterTool"]?.arrayValue?.first?["hooks"]?.arrayValue?.first
-        XCTAssertEqual(hook?["timeout"], .number("2000"))
-        XCTAssertEqual(hook?["command"], .string(gemini.command))
-        XCTAssertEqual(gemini.target.file, home.appendingPathComponent(".gemini/settings.json"))
-    }
+    /// Updating and removing Antigravity hooks preserves sibling named groups.
+    func testAntigravityPreservesSiblingGroupsAndRemovesOnlyBondex() throws {
+        let agy = try setup(.antigravity)
+        let oldCmd = Self.quoted(command(oldBinary, "--agent-hook antigravity"))
+        let existing = """
+        {
+          "my-security": {
+            "PreToolUse": [
+              {
+                "matcher": "run_command",
+                "hooks": [
+                  {
+                    "type": "command",
+                    "command": "~/bin/check-cmd"
+                  }
+                ]
+              }
+            ]
+          },
+          "bondex-notch": {
+            "PreInvocation": [
+              {
+                "type": "command",
+                "command": \(oldCmd),
+                "timeout": 2
+              }
+            ],
+            "PreToolUse": [
+              {
+                "matcher": "*",
+                "hooks": [
+                  {
+                    "type": "command",
+                    "command": \(oldCmd),
+                    "timeout": 2
+                  }
+                ]
+              }
+            ],
+            "Stop": [
+              {
+                "type": "command",
+                "command": \(oldCmd),
+                "timeout": 2
+              }
+            ]
+          }
+        }
+        """
+        try write(existing, to: agy)
 
-    func testGeminisHomeSettingIsHonoured() {
-        let custom = home.appendingPathComponent("gemini-home", isDirectory: true)
-        let target = AgentHookSetup.Target.standard(
-            for: .gemini,
-            home: home,
-            environment: ["GEMINI_CLI_HOME": custom.path]
+        XCTAssertEqual(agy.state(), .incomplete(missing: ["PostToolUse", "PostInvocation"]))
+        let change = try agy.install()
+        guard case .updated(let added, let repointed, _, let backup) = change else {
+            return XCTFail("expected update, got \(change)")
+        }
+        XCTAssertEqual(added, ["PostToolUse", "PostInvocation"])
+        XCTAssertEqual(repointed, 3)
+        XCTAssertNotNil(backup)
+        XCTAssertEqual(agy.state(), .ready)
+
+        let afterInstall = try read(agy)
+        XCTAssertEqual(
+            afterInstall["my-security"]?["PreToolUse"]?.arrayValue?.first?["hooks"]?.arrayValue?.first?["command"],
+            .string("~/bin/check-cmd")
         )
-        XCTAssertEqual(target?.file, custom.appendingPathComponent(".gemini/settings.json"))
+        XCTAssertEqual(
+            afterInstall["bondex-notch"]?["PreInvocation"]?.arrayValue?.first?["command"],
+            .string(agy.command)
+        )
+
+        let removed = try agy.remove()
+        guard case .updated(_, _, let count, _) = removed else { return XCTFail("\(removed)") }
+        XCTAssertEqual(count, 5)
+        XCTAssertEqual(agy.state(), .notSetUp)
+
+        let afterRemove = try read(agy)
+        XCTAssertNil(afterRemove["bondex-notch"])
+        XCTAssertEqual(
+            afterRemove["my-security"]?["PreToolUse"]?.arrayValue?.first?["hooks"]?.arrayValue?.first?["command"],
+            .string("~/bin/check-cmd")
+        )
+    }
+
+    func testAntigravityConfigDirSettingIsHonoured() {
+        let custom = home.appendingPathComponent("agy-config", isDirectory: true)
+        let target = AgentHookSetup.Target.standard(
+            for: .antigravity,
+            home: home,
+            environment: ["ANTIGRAVITY_CONFIG_DIR": custom.path]
+        )
+        XCTAssertEqual(target?.file, custom.appendingPathComponent("hooks.json"))
     }
 }

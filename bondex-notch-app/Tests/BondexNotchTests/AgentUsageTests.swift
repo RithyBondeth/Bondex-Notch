@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import XCTest
 @testable import BondexNotch
 
@@ -428,6 +429,8 @@ final class AgentUsageLedgerTests: XCTestCase {
         AgentUsageRoots(
             claude: [root.appendingPathComponent("claude")],
             codex: [root.appendingPathComponent("codex")],
+            antigravity: [root.appendingPathComponent("antigravity/brain")],
+            antigravitySummariesDB: root.appendingPathComponent("antigravity/conversation_summaries.db"),
             claudeAppHistory: root.appendingPathComponent("none.json")
         )
     }
@@ -659,5 +662,129 @@ final class AgentUsageLedgerTests: XCTestCase {
         XCTAssertEqual(seen.count, 1)
         // The trailing fragment has no newline yet and is left for next time.
         XCTAssertEqual(consumed, data.count - #"{"type":"assistant","partial"#.utf8.count)
+    }
+
+    private func writeAntigravitySummariesDB(_ rows: [(id: String, workspaces: [String])]) throws {
+        let dbURL = root.appendingPathComponent("antigravity/conversation_summaries.db")
+        try FileManager.default.createDirectory(at: dbURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(
+            sqlite3_exec(db, "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT);", nil, nil, nil),
+            SQLITE_OK
+        )
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for row in rows {
+            let json = String(data: try JSONSerialization.data(withJSONObject: row.workspaces), encoding: .utf8)!
+            var stmt: OpaquePointer?
+            XCTAssertEqual(
+                sqlite3_prepare_v2(db, "INSERT INTO conversation_summaries (conversation_id, workspace_uris) VALUES (?, ?);", -1, &stmt, nil),
+                SQLITE_OK
+            )
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, row.id, -1, transient)
+            sqlite3_bind_text(stmt, 2, json, -1, transient)
+            XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+        }
+    }
+
+    func testAntigravityTranscriptsFlowIntoSnapshotWithSQLiteProjectsAndDeduplicate() throws {
+        try writeAntigravitySummariesDB([
+            ("conv-1", ["file:///Users/me/code/Bondex-Notch"]),
+            ("conv-2", ["file:///Users/me/code/web-app"])
+        ])
+
+        try write([
+            #"{"step_index":1,"type":"USER_INPUT","created_at":"2026-10-02T03:09:00Z","content":"hi"}"#,
+            #"{"step_index":2,"type":"PLANNER_RESPONSE","created_at":"2026-10-02T03:10:00Z","model":"gemini-2.5-pro","input_tokens":4500,"cache_read_tokens":6000,"output_tokens":500}"#,
+            // Same step_index repeated must not double-count.
+            #"{"step_index":2,"type":"PLANNER_RESPONSE","created_at":"2026-10-02T03:10:00Z","model":"gemini-2.5-pro","input_tokens":4500,"cache_read_tokens":6000,"output_tokens":500}"#
+        ], to: "antigravity/brain/conv-1/.system_generated/logs/transcript.jsonl")
+
+        try write([
+            #"{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-10-02T03:21:00Z","model":"gemini-4-neon-xhigh","input_tokens":2000,"cache_read_tokens":1000,"output_tokens":300}"#
+        ], to: "antigravity/brain/conv-2/.system_generated/logs/transcript.jsonl")
+
+        let ledger = AgentUsageLedger()
+        ledger.scan(roots, now: now)
+        let snapshot = ledger.snapshot(now: now, claudeLimits: nil, antigravityBadge: "Credits", calendar: utc)
+
+        let agyStatus = snapshot.status(for: .antigravity)
+        XCTAssertTrue(agyStatus.hasLogs)
+        XCTAssertEqual(agyStatus.plan, "Credits")
+        XCTAssertEqual(snapshot.visibleProviders, [.antigravity])
+
+        let activity = try XCTUnwrap(agyStatus.activity)
+        XCTAssertEqual(activity.fiveHourTokens, 14_300)
+        XCTAssertEqual(activity.peakFiveHourTokens, 14_300)
+        XCTAssertEqual(activity.weekTokens, 14_300)
+        XCTAssertEqual(activity.monthTokens, 14_300)
+        XCTAssertEqual(activity.sessionsWeek, 2)
+        XCTAssertEqual(try XCTUnwrap(activity.cacheShare), 7_000.0 / 13_500.0, accuracy: 0.0001)
+        XCTAssertNotNil(activity.fiveHourResetsAt)
+
+        let today = snapshot.summary(for: .today)
+        let tally = try XCTUnwrap(today.byProvider[.antigravity])
+        XCTAssertEqual(tally.tokens.input, 6_500)
+        XCTAssertEqual(tally.tokens.cacheRead, 7_000)
+        XCTAssertEqual(tally.tokens.output, 800)
+        XCTAssertGreaterThan(tally.cost, 0)
+        XCTAssertFalse(today.isLowerBound, "gemini-2.5-pro and gemini-4-neon-xhigh are both priced")
+        XCTAssertEqual(Set(today.byProject.map(\.name)), ["Bondex-Notch", "web-app"])
+        XCTAssertEqual(Set(today.byModel.map(\.name)), ["Gemini 2.5 Pro", "Gemini 4 Neon"])
+
+        // Archive restore preserves Antigravity deduplication across restarts.
+        let restored = try XCTUnwrap(AgentUsageLedger(
+            archive: ledger.archive(appVersion: "1", roots: roots),
+            appVersion: "1", roots: roots, now: now
+        ))
+        restored.scan(roots, now: now)
+        XCTAssertEqual(
+            restored.snapshot(now: now, claudeLimits: nil, calendar: utc).summary(for: .today).byProvider[.antigravity]?.tokens,
+            tally.tokens
+        )
+    }
+
+    func testAntigravityModelFormattingPricingAndConfigBadge() {
+        XCTAssertEqual(AgentModelName.display("gemini-2.5-pro"), "Gemini 2.5 Pro")
+        XCTAssertEqual(AgentModelName.display("gemini-3.1-pro-preview"), "Gemini 3.1 Pro Preview")
+        XCTAssertEqual(AgentModelName.display("gemini-4-neon-xhigh"), "Gemini 4 Neon")
+        XCTAssertEqual(AgentModelName.display("gemini-4-hydrogen-tiered-high"), "Gemini 4 Hydrogen")
+        XCTAssertEqual(AgentModelName.display("gemini-helium-high"), "Gemini Helium")
+        XCTAssertEqual(AgentPricing.normalized("models/gemini-2.5-pro-preview-05-06"), "gemini-2.5-pro-preview")
+        XCTAssertEqual(AgentPricing.normalized("gemini-4-neon-xhigh"), "gemini-4-neon")
+        XCTAssertEqual(AgentPricing.normalized("gemini-4-hydrogen-tiered-high"), "gemini-4-hydrogen")
+        XCTAssertEqual(AgentPricing.normalized("gemini-helium-high"), "gemini-helium")
+        XCTAssertNotNil(AgentPricing.rates(for: "models/gemini-2.5-pro-preview-05-06"))
+        XCTAssertNotNil(AgentPricing.rates(for: "gemini-3.1-pro-preview"))
+        XCTAssertEqual(AgentPricing.rates(for: "gemini-4-neon-xhigh"), .google(3, 15, cacheRead: 0.15))
+        XCTAssertEqual(AgentPricing.rates(for: "gemini-4-carbon-high"), .google(4, 20, cacheRead: 0.2))
+        XCTAssertEqual(AgentPricing.rates(for: "gemini-4-hydrogen-tiered-high"), .google(1.5, 7.5, cacheRead: 0.075))
+        XCTAssertEqual(AgentPricing.rates(for: "gemini-helium-high"), .google(1.5, 7.5, cacheRead: 0.075))
+        XCTAssertEqual(
+            AntigravityLogParser.projectName(fromWorkspaceURIs: #"["file:///Users/me/Projects/Bondex-Notch"]"#),
+            "Bondex-Notch"
+        )
+        XCTAssertEqual(
+            AntigravityConfigReader.badge(
+                configData: Data(#"{"userSettings":{"useAiCredits":true}}"#.utf8),
+                appStorageData: Data(#"{"agy.onboarding.lastLoginIsGcpTos":"false"}"#.utf8)
+            ),
+            "Credits"
+        )
+        XCTAssertEqual(
+            AntigravityConfigReader.badge(
+                configData: Data(#"{"userSettings":{"useAiCredits":true}}"#.utf8),
+                appStorageData: Data(#"{"agy.onboarding.lastLoginIsGcpTos":"true"}"#.utf8)
+            ),
+            "Cloud"
+        )
+        XCTAssertNil(
+            AntigravityConfigReader.badge(
+                configData: Data(#"{"userSettings":{"useAiCredits":false}}"#.utf8),
+                appStorageData: nil
+            )
+        )
     }
 }

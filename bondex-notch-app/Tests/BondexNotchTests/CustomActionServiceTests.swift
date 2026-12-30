@@ -80,6 +80,73 @@ final class CustomActionServiceTests: XCTestCase {
         )
     }
 
+    func testOpenURLValidationAndExecution() {
+        var openedURL: URL?
+        let service = CustomActionService(
+            openApplication: { _, _ in false },
+            runShortcut: { _ in false },
+            openURL: { url in
+                openedURL = url
+                return true
+            }
+        )
+
+        XCTAssertEqual(
+            CustomActionService.validatedWebURL(from: "github.com/RithyBondeth")?.absoluteString,
+            "https://github.com/RithyBondeth"
+        )
+        XCTAssertEqual(CustomActionService.displayHost(for: "https://www.github.com/foo"), "github.com")
+        XCTAssertNil(CustomActionService.validatedWebURL(from: "file:///etc/passwd"))
+        XCTAssertNil(CustomActionService.validatedWebURL(from: "javascript:alert(1)"))
+        XCTAssertNil(CustomActionService.validatedWebURL(from: "not a url"))
+
+        service.perform(
+            CustomAction(title: "GitHub", target: .openURL("github.com"))
+        ) { _ in nil }
+
+        XCTAssertEqual(openedURL?.absoluteString, "https://github.com")
+        XCTAssertEqual(
+            service.feedback,
+            CustomActionFeedback(message: "Opened GitHub", isError: false)
+        )
+    }
+
+    func testKeepAwakeActionTogglesAndReportsState() {
+        let service = CustomActionService(
+            openApplication: { _, _ in false },
+            runShortcut: { _ in false }
+        )
+        var awake = false
+
+        service.perform(
+            CustomAction(title: "Keep Awake", target: .keepAwake),
+            toggleWidget: { _ in nil },
+            toggleKeepAwake: {
+                awake.toggle()
+                return awake
+            }
+        )
+        XCTAssertTrue(awake)
+        XCTAssertEqual(
+            service.feedback,
+            CustomActionFeedback(message: "Keep Awake on", isError: false)
+        )
+
+        service.perform(
+            CustomAction(title: "Keep Awake", target: .keepAwake),
+            toggleWidget: { _ in nil },
+            toggleKeepAwake: {
+                awake.toggle()
+                return awake
+            }
+        )
+        XCTAssertFalse(awake)
+        XCTAssertEqual(
+            service.feedback,
+            CustomActionFeedback(message: "Keep Awake off", isError: false)
+        )
+    }
+
     func testAllTargetKindsRoundTripThroughPreferences() throws {
         let actions = [
             CustomAction(
@@ -90,7 +157,9 @@ final class CustomActionServiceTests: XCTestCase {
                 )
             ),
             CustomAction(title: "Log water", target: .appleShortcut(name: "Log water")),
-            CustomAction(title: "Music", target: .toggleWidget(.music))
+            CustomAction(title: "Music", target: .toggleWidget(.music)),
+            CustomAction(title: "GitHub", target: .openURL("https://github.com")),
+            CustomAction(title: "Keep Awake", target: .keepAwake)
         ]
         var preferences = Preferences()
         preferences.customActions = actions

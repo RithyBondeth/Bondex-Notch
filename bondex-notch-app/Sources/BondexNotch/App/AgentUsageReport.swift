@@ -41,6 +41,23 @@ enum AgentUsageReport {
             }
             if let observed = status.limits?.observedAt {
                 lines.append("  limits read \(observed.shortRelativeString(from: now))")
+            } else if let activity = status.activity, activity.monthTokens > 0 {
+                var fiveH = "  5h: \(activity.fiveHourTokens.compactTokenString)"
+                if let resetsAt = activity.fiveHourResetsAt, resetsAt > now {
+                    fiveH += " · rolls off in \(resetsAt.timeIntervalSince(now).countdownString)"
+                }
+                if activity.peakFiveHourTokens > 0 {
+                    fiveH += " (30d peak \(activity.peakFiveHourTokens.compactTokenString))"
+                }
+                lines.append(fiveH)
+                var week = "  Week: \(activity.weekTokens.compactTokenString)"
+                if activity.sessionsWeek > 0 {
+                    week += " · \(activity.sessionsWeek) \(activity.sessionsWeek == 1 ? "chat" : "chats")"
+                }
+                if let share = activity.cacheShare {
+                    week += String(format: " · %.0f%% cached", share * 100)
+                }
+                lines.append(week)
             }
         }
 

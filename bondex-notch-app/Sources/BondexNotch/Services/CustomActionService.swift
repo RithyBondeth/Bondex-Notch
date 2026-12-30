@@ -15,24 +15,29 @@ final class CustomActionService: ObservableObject {
         _ bundleIdentifier: String?, _ path: String
     ) -> Bool
     typealias ShortcutRunner = @MainActor (_ name: String) -> Bool
+    typealias URLOpener = @MainActor (_ url: URL) -> Bool
 
     @Published private(set) var feedback: CustomActionFeedback?
 
     private let openApplication: ApplicationOpener
     private let runShortcut: ShortcutRunner
+    private let openURL: URLOpener
     private var clearWorkItem: DispatchWorkItem?
 
     init(
         openApplication: @escaping ApplicationOpener = CustomActionService.openApplication,
-        runShortcut: @escaping ShortcutRunner = CustomActionService.runShortcut
+        runShortcut: @escaping ShortcutRunner = CustomActionService.runShortcut,
+        openURL: @escaping URLOpener = { NSWorkspace.shared.open($0) }
     ) {
         self.openApplication = openApplication
         self.runShortcut = runShortcut
+        self.openURL = openURL
     }
 
     func perform(
         _ action: CustomAction,
-        toggleWidget: (NotchTab) -> Bool?
+        toggleWidget: (NotchTab) -> Bool?,
+        toggleKeepAwake: (() -> Bool)? = nil
     ) {
         let result: CustomActionFeedback
         switch action.target {
@@ -55,8 +60,46 @@ final class CustomActionService: ObservableObject {
             } else {
                 result = .init(message: "\(tab.title) can’t be toggled", isError: true)
             }
+
+        case let .openURL(raw):
+            if let url = Self.validatedWebURL(from: raw), openURL(url) {
+                result = .init(message: "Opened \(action.title)", isError: false)
+            } else {
+                result = .init(message: "Couldn’t open \(action.title)", isError: true)
+            }
+
+        case .keepAwake:
+            if let toggleKeepAwake {
+                let active = toggleKeepAwake()
+                result = .init(
+                    message: active ? "Keep Awake on" : "Keep Awake off",
+                    isError: false
+                )
+            } else {
+                result = .init(message: "Keep Awake unavailable", isError: true)
+            }
         }
         show(result)
+    }
+
+    /// Validates a user-entered website address, permitting only `http` and
+    /// `https` URLs with a non-empty host. Adds `https://` when omitted.
+    nonisolated static func validatedWebURL(from raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace) else { return nil }
+        let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+        guard let components = URLComponents(string: candidate),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = components.host, !host.isEmpty,
+              host.contains(".") || host == "localhost"
+        else { return nil }
+        return components.url
+    }
+
+    nonisolated static func displayHost(for raw: String) -> String? {
+        guard let host = validatedWebURL(from: raw)?.host else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     func seedFeedbackForPreview(_ feedback: CustomActionFeedback?) {
