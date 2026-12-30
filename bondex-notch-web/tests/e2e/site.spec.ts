@@ -119,3 +119,73 @@ test('legal pages do not overflow a phone viewport', async ({ page }) => {
   expect(dimensions.content).toBeLessThanOrEqual(dimensions.viewport);
   await expect(page.locator('.legal-sidebar nav')).toBeVisible();
 });
+
+test('landing page notch simulator supports full native app interactions with zero console errors', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+
+  const heroNotch = page.getByRole('region', { name: 'Interactive demo of the Bondex Notch panel' });
+  await expect(heroNotch).toBeVisible();
+  await expect(heroNotch).toHaveAttribute('data-state', 'peek');
+  await expect(heroNotch).toHaveAttribute('data-style', 'glass');
+
+  // Overlapping multi-agent stack + active count in compact peek
+  await expect(heroNotch.locator('.ap-logo-stack__item')).toHaveCount(2);
+  await expect(heroNotch.getByText('2 active')).toBeVisible();
+
+  // Trigger a Dynamic-Island Hardware HUD peek (Volume)
+  const sim = page.getByRole('toolbar', { name: 'Simulate macOS notch actions and hardware HUDs' });
+  await sim.getByRole('button', { name: 'Volume' }).click();
+  await expect(heroNotch).toHaveAttribute('data-hud', 'true');
+  await expect(heroNotch.getByText('Volume')).toBeVisible();
+
+  // Toggle Floating Island mode
+  await sim.getByRole('button', { name: 'Hardware Notch' }).click();
+  await expect(heroNotch).toHaveAttribute('data-silhouette', 'floating');
+
+  // Open Camera Mirror directly inside the notch
+  await sim.getByRole('button', { name: 'Camera Mirror' }).click();
+  await expect(heroNotch).toHaveAttribute('data-state', 'expanded');
+  await expect(heroNotch.getByRole('region', { name: 'Pre-meeting camera mirror' })).toBeVisible();
+
+  // Close Camera Mirror and verify Recessed Tab Tray + Inline Live Notch Switcher
+  await heroNotch.getByRole('region', { name: 'Pre-meeting camera mirror' }).getByRole('button', { name: 'Close camera mirror' }).click();
+  await expect(heroNotch.getByRole('tablist', { name: 'Widgets' })).toBeVisible();
+  await expect(heroNotch.getByRole('group', { name: 'Choose active compact notch' })).toBeVisible();
+
+  // Switch to System tab and open Bluetooth drawer
+  await heroNotch.getByRole('tab', { name: 'System' }).click();
+  await expect(heroNotch.getByRole('slider', { name: 'Display brightness' })).toBeVisible();
+  await expect(heroNotch.getByRole('slider', { name: 'Microphone input level' })).toBeVisible();
+  await heroNotch.getByRole('button', { name: /Bluetooth/ }).click();
+  await expect(heroNotch.getByText('Bluetooth devices')).toBeVisible();
+
+  // Switch to Agents tab and verify 3 providers (Claude, Codex, Antigravity)
+  await heroNotch.getByRole('tab', { name: 'Agents' }).click();
+  await expect(heroNotch.getByText('Antigravity').first()).toBeVisible();
+  await expect(heroNotch.getByText('Ultra')).toBeVisible();
+
+  // Open Command Palette
+  await heroNotch.getByRole('button', { name: /Command Palette/ }).click();
+  await expect(heroNotch.getByRole('dialog', { name: 'Command Palette' })).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test('landing page does not overflow on mobile viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+
+  const dimensions = await page.evaluate(() => ({
+    viewport: document.documentElement.clientWidth,
+    content: document.documentElement.scrollWidth,
+  }));
+
+  expect(dimensions.content).toBeLessThanOrEqual(dimensions.viewport);
+});

@@ -1,6 +1,5 @@
-/* Every claim the page makes, in one place.
-   The copy is deliberately conservative about what a Mac app can actually do —
-   see the FAQ. Change it here, not in the components. */
+/* Every claim the page makes, in one place — kept strictly accurate to what
+   the native macOS Swift 6 app actually implements today. */
 
 export type FeatureIcon =
   | 'music'
@@ -30,153 +29,154 @@ export interface Feature {
 export const features: Feature[] = [
   {
     icon: 'music',
-    title: 'Music',
+    title: 'Music & audio routing',
     body:
-      "Track, artist, album art and a scrubbing progress bar for Music and " +
-      "Spotify — with transport controls that don't steal focus from what " +
-      "you're typing.",
+      'Blurred album-art cards with dominant-color glow, interactive timeline ' +
+      'scrubbing, remaining-time toggle, inline system volume slider, and ' +
+      'one-click audio output switching for Music and Spotify — without stealing focus.',
   },
   {
     icon: 'browser',
-    title: 'Browser audio',
+    title: 'Zero-setup browser media',
     body:
-      'See what is playing in Safari and Chromium tabs, including YouTube, ' +
-      'YouTube Music, SoundCloud and Twitch — with controls when the site exposes them.',
+      'Automatically detects playing tabs across Dia, Chrome, Arc, Brave, Edge, ' +
+      'Safari and Firefox via CoreAudio, plus an optional Companion Browser Extension ' +
+      'for permanent artwork, scrubbing and transport controls without launch flags.',
   },
   {
     icon: 'agent',
-    title: 'Agent activity',
+    title: '7 AI coding agents',
     body:
-      'Know when Codex, Claude Code, Antigravity, Ollama or another coding agent is ' +
-      'working, how long it has been running, and which project and model it is on. ' +
-      'The notch turns amber when one stops for your approval, and Claude Code, ' +
-      'Codex and Antigravity are set up with one click.',
+      'Official logos and auto-sync hooks for Claude Code, Codex, Antigravity, ' +
+      'Cursor, Gemini, opencode and Ollama. Multiple agents collapse into a crisp ' +
+      'overlapping logo stack beside the notch, turn amber when one needs approval, ' +
+      'and click straight back to their terminal or IDE.',
   },
   {
     icon: 'agent',
-    title: 'Agent usage',
+    title: 'Agent usage & limits',
     body:
-      'An Agents tab for Claude Code, Codex and Antigravity: plan limits with reset ' +
-      'countdowns, API-equivalent spend over 1, 7 or 30 days, recent sessions and a ' +
-      'trend by project or model — read from local logs, with no sign-in.',
+      'Track Claude Code, Codex and Antigravity plan limits, tier badges (Pro, Ultra, ' +
+      'Team), reset countdowns, API-equivalent spend over 1, 7 or 30 days, and ' +
+      'hover-scrubbing trend charts — read strictly from local logs with zero sign-in.',
   },
   {
-    icon: 'capture',
-    title: 'Quick Capture',
+    icon: 'privacy',
+    title: 'Hardware HUDs & controls',
     body:
-      'Save a thought or link without leaving your current app. Search, pin and ' +
-      'copy captures later, with optional user-triggered on-device Apple Intelligence ' +
-      'enhancement on supported macOS 26 Macs.',
-  },
-  {
-    icon: 'clipboard',
-    title: 'Clipboard history',
-    body:
-      'Keep text, links and images from this session close at hand. Pause capture, ' +
-      'search or pin an item; concealed and transient clipboard content is ignored, ' +
-      'history is never written to disk, and nothing is read until you allow it.',
-  },
-  {
-    icon: 'shortcuts',
-    title: 'Actions and shortcuts',
-    body:
-      'Build a personal action grid for opening apps, running Apple Shortcuts and ' +
-      'showing the widget you need. Global shortcuts, any combination you record, ' +
-      'open the panel, Capture or the command palette.',
+      'Dynamic-Island HUD peeks with color-matched rim glow for Volume, Display ' +
+      'Brightness, Keyboard Backlight, Charging, Bluetooth, Do Not Disturb, Caps Lock, ' +
+      'Keep Awake and Mic Mute — plus inline sliders, mic gain, and Bluetooth drawers.',
   },
   {
     icon: 'focus',
-    title: 'Focus and meetings',
+    title: 'Meetings & Camera Mirror',
     body:
-      'Run a restart-safe focus timer from 1 to 180 minutes, and optionally see the ' +
-      'next calendar event with a countdown and one-click Zoom, Meet, Teams or Webex link.',
+      'Run a restart-safe focus timer, expand today’s calendar agenda with one-click ' +
+      'Zoom, Meet, Teams or Webex join links, and open a live pre-meeting Camera Mirror ' +
+      'right inside the notch to check framing, lighting and microphone mute status.',
+  },
+  {
+    icon: 'capture',
+    title: 'Quick Capture + AI tags',
+    body:
+      'Save a note or link from above any app. Search, pin and click to copy with ' +
+      'instant feedback, plus optional on-device Apple Intelligence enhancement that ' +
+      'extracts clean titles, #tags and expandable action checklists.',
+  },
+  {
+    icon: 'clipboard',
+    title: 'Smart clipboard history',
+    body:
+      'Session-only history for text, links and images with ⌘1–⌘9 quick-copy, pinned ' +
+      'filtering, and one-click UTM tracking-parameter removal. Concealed content is ' +
+      'ignored, history is never written to disk, and nothing is read until allowed.',
+  },
+  {
+    icon: 'tray',
+    title: 'Drop shelf + AirDrop',
+    body:
+      'Drag files, links or text onto the notch to park them above every app, preview ' +
+      'with Quick Look, send straight via AirDrop or macOS Share Sheet, or drag them ' +
+      'back out anywhere — referencing your real files without duplicating them.',
+  },
+  {
+    icon: 'tune',
+    title: 'Liquid Glass & Floating Island',
+    body:
+      'Choose Liquid Glass behind-window vibrancy, Soft Gradient, Accent Tint or Pure ' +
+      'Black inside a recessed dark-glass tab tray. Detach into a Floating Island ' +
+      'capsule on external monitors and fine-tune camera-fit calibration, width and corners.',
+  },
+  {
+    icon: 'live',
+    title: 'Live switcher & activities',
+    body:
+      'Send live build or script progress straight from a terminal or Shortcut. When ' +
+      'multiple activities run together, an inline Notch Switcher bar lets you pin ' +
+      'Agents, Playing, Focus, Meeting or Buddy to the compact notch on the fly.',
   },
   {
     icon: 'buddy',
     title: 'Wellness buddy',
     body:
-      'A little plant that wilts the longer you work without a break and perks up ' +
-      'when you step away or drink water. Daily water and break goals, streak badges, ' +
-      'and a quiet nudge beside the notch instead of an alert — read only from how ' +
-      'long since your last keystroke, with no permission.',
+      'An interactive Canvas potted plant that tracks your pointer, wilts the longer ' +
+      'you work without a break, and celebrates water and stretch goals with streaks ' +
+      'and six milestone badges — driven solely by idle time with zero permissions.',
+  },
+  {
+    icon: 'system',
+    title: 'System metrics & sparklines',
+    body:
+      'Real-time CPU, memory pressure, battery charging state and network throughput ' +
+      'with rolling sparklines — alongside connected AirPods, keyboard, mouse and ' +
+      'trackpad battery bars.',
+  },
+  {
+    icon: 'shortcuts',
+    title: 'Actions & command palette',
+    body:
+      'Build a personal action grid for apps, websites, Apple Shortcuts, Keep Awake ' +
+      'and widget toggles. Press your global shortcut to search every command, capture, ' +
+      'clipboard item, hardware toggle and profile from one keyboard-first palette.',
   },
   {
     icon: 'profiles',
     title: 'Smart profiles',
     body:
-      'Switch the notch for Work, Meeting, Media or Gaming — manually or with rules ' +
-      'for the active app, time, power source, connected displays and meetings. The ' +
-      'command palette puts every action in one search.',
-  },
-  {
-    icon: 'live',
-    title: 'Custom live activities',
-    body:
-      'Send progress from a script, Shortcut, build tool or terminal. Active ' +
-      'jobs stay in the peek and finish directly into your activity feed.',
+      'Automatically switch widgets, accents, panel material and width for Work, ' +
+      'Meeting, Media or Gaming based on your active app, schedule, power source, ' +
+      'connected displays or ongoing calendar meetings.',
   },
   {
     icon: 'files',
     title: 'File activity',
     body:
-      'Watches your Downloads folder and reports transfers as they land, with ' +
-      'live throughput. Click through to reveal anything in Finder.',
-  },
-  {
-    icon: 'system',
-    title: 'System',
-    body:
-      'CPU load, memory pressure, battery and real network throughput — plus connected ' +
-      'headphone, keyboard, mouse and trackpad batteries when macOS exposes them.',
-  },
-  {
-    icon: 'privacy',
-    title: 'Hardware HUD + privacy',
-    body:
-      'See volume, display brightness, keyboard brightness and battery changes beside ' +
-      'the notch. Camera and microphone activity indicators work without recording or ' +
-      'asking for camera or microphone access.',
+      'Watches Downloads and custom folders as transfers land with live byte counts ' +
+      'and throughput, posts completion banners beside the notch, and reveals files ' +
+      'in Finder with one click.',
   },
   {
     icon: 'bell',
-    title: 'Activity feed',
+    title: 'Privacy marks & activity feed',
     body:
-      'A running log of what changed: tracks, finished downloads, power ' +
-      'events, shelf drops. Transient events also flash as a banner beside ' +
-      'the notch.',
-  },
-  {
-    icon: 'tray',
-    title: 'Drop shelf',
-    body:
-      'Drag files onto the notch to park them, then drag them back out ' +
-      'anywhere. Nothing is copied: the shelf holds your real files, follows ' +
-      'them when they move, and is still there after a restart.',
-  },
-  {
-    icon: 'tune',
-    title: 'Make it yours',
-    body:
-      'Tune width, opacity, corners, top flares, rim, shadow and animation speed. ' +
-      'Choose a preset or custom accent and reorder every tab.',
+      'Event-driven green camera and orange microphone indicators work without asking ' +
+      'for camera or mic access, while the Activity feed logs tracks, downloads, power ' +
+      'transitions and finished agent runs.',
   },
   {
     icon: 'bolt',
-    title: 'Native automation',
+    title: 'Native Swift 6 & Shortcuts',
     body:
-      'Use App Intents in Apple Shortcuts to switch profiles, capture a thought, start ' +
-      'a focus timer, show a widget or change automatic profile mode — all in a native ' +
-      'Swift and SwiftUI app with no Electron or web view.',
+      'Full Apple Shortcuts App Intents, Sparkle EdDSA-signed automatic updates, ' +
+      'zero Electron or web views, fullscreen & Mission Control awareness, and a ' +
+      'universal binary built natively for Apple Silicon and Intel Macs.',
   },
 ];
 
 /* ── Panel states ─────────────────────────────────────────
-   NotchGeometry's real sizes in points, drawn at 0.4×: the 185 × 32pt notch
-   of a 14-inch MacBook Pro, the 305pt peek that carries playback or one
-   working agent, and the 520pt default panel at the height of a typical Home
-   (one agent, playback, the focus chip). Corner radii are Theme's 10, 15 and
-   20pt; the fillets are its 11pt flare. The diagram is the notch, not an
-   illustration of it. */
+   Real ScreenGeometry dimensions in points, drawn at 0.4×:
+   185×32pt hardware notch, tightened 257pt/305pt peek, 540pt expanded panel. */
 
 export const STATE_SCALE = 0.4;
 
@@ -184,7 +184,6 @@ export interface PanelState {
   id: 'collapsed' | 'peek' | 'expanded';
   title: string;
   body: string;
-  /** Points, before scaling. */
   width: number;
   height: number;
   radius: number;
@@ -195,8 +194,8 @@ export const panelStates: PanelState[] = [
     id: 'collapsed',
     title: 'Collapsed',
     body:
-      'Exactly the size of your hardware notch, and completely invisible ' +
-      'against it. Bondex is doing nothing to your screen.',
+      'Exactly the size of your hardware notch and invisible against it — or a ' +
+      'minimal floating capsule on external displays. Zero distraction.',
     width: 185,
     height: 32,
     radius: 10,
@@ -205,10 +204,9 @@ export const panelStates: PanelState[] = [
     id: 'peek',
     title: 'Peek',
     body:
-      'When something needs context — a track, agent, focus timer, meeting, break ' +
-      'reminder, hardware change or privacy signal — a thin strip grows beside the ' +
-      'notch. Never over it.',
-    width: 305,
+      'Tight wings hug the camera cutout for music, overlapping agent logos, ' +
+      'focus countdowns, hardware HUDs, privacy dots or break nudges.',
+    width: 285,
     height: 32,
     radius: 15,
   },
@@ -216,11 +214,11 @@ export const panelStates: PanelState[] = [
     id: 'expanded',
     title: 'Expanded',
     body:
-      "Move the pointer to the notch and the full panel springs down. Move " +
-      "away and it's gone. Click to pin it open while you work.",
-    width: 520,
-    height: 245,
-    radius: 20,
+      'Move your pointer to the notch and Liquid Glass springs open to the ' +
+      'recessed tab tray and active widget. Pin it open or click outside to dismiss.',
+    width: 540,
+    height: 256,
+    radius: 22,
   },
 ];
 
@@ -235,7 +233,6 @@ export interface Plan {
   items: string[];
   featured?: boolean;
   badge?: string;
-  /** A plan with no call to action is not for sale yet. */
   cta?: { label: string; href: string; style: 'solid' | 'ghost' };
   unavailable?: string;
 }
@@ -245,34 +242,26 @@ export const plans: Plan[] = [
     name: 'Bondex Notch',
     price: 'Free',
     cadence: 'MIT licensed',
-    note: 'The complete app, free for everyone. No trial, account, or licence key.',
+    note: 'The complete native macOS app, free for everyone. No trial, account, or telemetry.',
     featured: true,
     badge: 'Open source',
     items: [
-      'Music and supported browser playback',
-      'Agent activity for Codex, Claude, Antigravity, Ollama and custom agents',
-      'Claude Code, Codex and Antigravity usage: plan limits, spend and sessions',
-      'Custom live activities from scripts and Shortcuts',
-      'Quick Capture and session-only clipboard history',
-      'Focus timer and optional upcoming meetings',
-      'Wellness buddy with water and break goals',
-      'Custom actions, command palette and Apple Shortcuts actions',
-      'Smart profiles with automatic rules',
-      'System metrics, connected-device batteries and hardware HUD',
-      'Privacy indicators and activity feed',
-      'Hover, peek and expand behaviour',
-      'File activity and live downloads',
-      'Drag-and-drop file shelf',
-      'Every theme and appearance control',
-      'Full source code on GitHub',
+      'Liquid Glass, Soft Gradient, Accent Tint & Pure Black materials',
+      'Hardware Notch & detached Floating Island modes for every display',
+      '7 AI coding agents with official logos, logo stack & click-to-focus',
+      'Claude Code, Codex & Antigravity local usage, limits & spend charts',
+      'Dynamic-Island HUDs & inline sliders for Volume, Brightness, Mic & Bluetooth',
+      'Pre-meeting Camera Mirror with framing check & one-click mic mute',
+      'Music, Spotify & zero-setup browser audio bridge + Companion Extension',
+      'Inline Live Notch Switcher, Smart Profiles & Command Palette',
+      'Quick Capture with Apple Intelligence tags & Smart Clipboard (⌘1–⌘9)',
+      'Drag-and-drop Shelf with Quick Look, AirDrop & macOS Share Sheet',
+      'Focus timer, expandable Calendar agenda & Wellness Buddy mascot',
+      'Homebrew Cask, EdDSA-signed Sparkle updates & full Swift 6 source',
     ],
     cta: { label: 'Download for Mac', href: '/download/', style: 'solid' },
   },
 ];
-
-/* ── FAQ ──────────────────────────────────────────────────
-   `body` is JSX in the component so `code` and emphasis survive. Keeping the
-   questions here means the order and the open-by-default one live together. */
 
 export const faqIds = [
   'music-apps',

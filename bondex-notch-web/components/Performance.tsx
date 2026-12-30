@@ -1,23 +1,23 @@
 const efficiencyFacts = [
   {
-    value: '2 sec',
-    label: 'System refresh',
-    detail: 'CPU, memory, power and network sampling runs as a background utility task.',
+    value: '0%',
+    label: 'Idle GPU churn',
+    detail: 'Equalizer bars and agent orbs run on detached Core Animation layers — zero SwiftUI frame redraws.',
   },
   {
     value: '0',
     label: 'Web runtimes',
-    detail: 'No Electron process and no embedded web view sitting behind the panel.',
+    detail: 'Pure Swift 6, SwiftUI and AppKit — no Electron helper, no hidden Chromium tab sitting behind the notch.',
   },
   {
     value: 'Off',
     label: 'Means stopped',
-    detail: 'Disable a widget and its service stops sampling instead of merely hiding it.',
+    detail: 'Disable any widget and its service shuts down completely instead of merely hiding its tab.',
   },
   {
     value: 'Local',
     label: 'By default',
-    detail: 'Core widgets read your Mac directly without uploading their activity.',
+    detail: 'Agent usage, clipboard history, captures and Camera Mirror stay 100% on your Mac with zero telemetry.',
   },
 ];
 
@@ -30,16 +30,15 @@ export default function Performance() {
             <p className="label">Small footprint</p>
             <h2 className="title">Useful at a glance. Quiet the rest of the time.</h2>
             <p className="lede">
-              Bondex is designed for low CPU overhead from the beginning—not
-              wrapped in a browser engine after the fact. Native services do one
-              focused job, update at a deliberate cadence, and stop when you turn
-              their widget off.
+              Bondex is engineered for 120Hz ProMotion smoothness and minimal CPU from
+              day one. Mask-only silhouette animations avoid per-frame layout passes,
+              services update on deliberate cadences, and disabled widgets stop completely.
             </p>
             <div className="efficiency__status">
               <span aria-hidden="true"><i /></span>
               <div>
-                <b>Low-overhead architecture</b>
-                <small>Swift + SwiftUI · background utility sampling</small>
+                <b>Low-overhead native architecture</b>
+                <small>Swift 6 + SwiftUI + detached Core Animation layers</small>
               </div>
             </div>
           </div>

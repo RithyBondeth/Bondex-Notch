@@ -41,6 +41,12 @@ const star = (cx: number, cy: number, r: number) => {
   return `M${cx} ${cy - r}C${cx + k} ${cy - k} ${cx + k} ${cy - k} ${cx + r} ${cy}C${cx + k} ${cy + k} ${cx + k} ${cy + k} ${cx} ${cy + r}C${cx - k} ${cy + k} ${cx - k} ${cy + k} ${cx - r} ${cy}C${cx - k} ${cy - k} ${cx - k} ${cy - k} ${cx} ${cy - r}Z`;
 };
 
+const sunRays = (r1: number, r2: number) =>
+  Array.from({ length: 8 }, (_, index) => {
+    const deg = index * 45;
+    return `M${polar(r1, deg)} L${polar(r2, deg)}`;
+  }).join(' ');
+
 const glyphs: Record<string, Glyph> = {
   /* The wellness buddy's glyphs: the tab, its goals, and its badges. */
   'leaf.fill': {
@@ -117,6 +123,9 @@ const glyphs: Record<string, Glyph> = {
     body: <path d="M7.4 5.2h9.2c.8 0 1.5.5 1.8 1.2l2.7 6.8v4.6a2.6 2.6 0 0 1-2.6 2.6H5.5a2.6 2.6 0 0 1-2.6-2.6v-4.6l2.7-6.8c.3-.7 1-1.2 1.8-1.2ZM5.3 13.4h3.6l.9 1.9h4.4l.9-1.9h3.6l-2.2-5.9H7.5ZM8.3 8.6h7.4v1.3H8.3ZM7.8 10.9h8.4v1.3H7.8Z" />,
     evenOdd: true,
   },
+  'tray.and.arrow.down.fill': {
+    body: <path d="M11 3h2v6.6l2.2-2.2 1.4 1.4-4.6 4.6-4.6-4.6 1.4-1.4L11 9.6ZM3.4 13.6h4.8l1.1 2.1h5.4l1.1-2.1h4.8v4.6a2.4 2.4 0 0 1-2.4 2.4H5.8a2.4 2.4 0 0 1-2.4-2.4Z" />,
+  },
   tray: { body: <path d="M3.4 13.6 6 6.9c.3-.7 1-1.2 1.8-1.2h8.4c.8 0 1.5.5 1.8 1.2l2.6 6.7v3.6a2.4 2.4 0 0 1-2.4 2.4H5.8a2.4 2.4 0 0 1-2.4-2.4ZM3.6 13.6h4.8l1.1 2.1h5l1.1-2.1h4.8" />, stroke: 1.8 },
   timer: { body: <><circle cx="12" cy="13" r="8.1" /><path d="M12 13 15.3 9.7M12 2.6v2.3" /></>, stroke: 2.2 },
   'calendar.badge.clock': {
@@ -135,6 +144,7 @@ const glyphs: Record<string, Glyph> = {
   sparkle: { body: <path d={star(12, 12, 9.6)} /> },
   'arrow.up': { body: <path d="M12 19.6V5.2M6.4 10.8 12 5.2l5.6 5.6" />, stroke: 2.5 },
   'arrow.down': { body: <path d="M12 4.4v14.4M6.4 13.2 12 18.8l5.6-5.6" />, stroke: 2.5 },
+  'arrow.up.forward': { body: <path d="M6.5 17.5 17.5 6.5M9.5 6.5h8v8" />, stroke: 2.4 },
   pin: { body: <><path d="M9.2 3.4h5.6l-.6 5.4 3.2 3.8H6.6l3.2-3.8z" /><path d="M12 12.6v8" /></>, stroke: 1.9 },
   'pin.fill': { body: <><path d="M9 3h6l-.6 5.6 3.4 4H6.2l3.4-4z" /><rect x="11.1" y="12.2" width="1.8" height="8.6" rx=".9" /></> },
   link: {
@@ -143,6 +153,7 @@ const glyphs: Record<string, Glyph> = {
   },
   'note.text': { body: <><rect x="4" y="4" width="16" height="16" rx="3.2" /><path d="M8 9h8M8 12.4h8M8 15.8h5" /></>, stroke: 1.9 },
   'text.alignleft': { body: <path d="M4 6h16M4 10.3h11M4 14.6h16M4 18.9h9" />, stroke: 2.2 },
+  'text.quote': { body: <path d="M5 7h5v5c0 2.5-1.5 4.2-4 5l-.8-1.6c1.5-.6 2.3-1.6 2.4-3.1H5ZM14 7h5v5c0 2.5-1.5 4.2-4 5l-.8-1.6c1.5-.6 2.3-1.6 2.4-3.1H14Z" /> },
   photo: { body: <><rect x="3" y="5" width="18" height="14" rx="2.6" /><path d="m3.6 17 5-5 4 4 2.4-2.4 5.4 5.2" /><circle cx="16" cy="9.6" r="1.4" /></>, stroke: 1.9 },
   trash: {
     body: <><path d="M4.5 6.6h15M9.5 6.6V4.9c0-.7.6-1.3 1.3-1.3h2.4c.7 0 1.3.6 1.3 1.3v1.7" /><path d="m6.5 6.6.9 12.3c.1 1 .9 1.6 1.8 1.6h5.6c.9 0 1.7-.6 1.8-1.6l.9-12.3M10.2 10.4v6M13.8 10.4v6" /></>,
@@ -155,15 +166,24 @@ const glyphs: Record<string, Glyph> = {
   'bolt.fill': { body: <path d="M13.7 2.4 5 13.7h6.1L9.8 21.6l9.2-11.7h-6.2z" /> },
   'powerplug.fill': { body: <path d="M7.6 2.6h1.8v4.2h5.2V2.6h1.8v4.2H18v3.8a6 6 0 0 1-4.7 5.9v4.9h-2.6v-4.9A6 6 0 0 1 6 10.6V6.8h1.6Z" /> },
   laptopcomputer: { body: <><rect x="4.4" y="5" width="15.2" height="10.6" rx="1.6" /><path d="M2 18.6h20" /></>, stroke: 1.9 },
+  display: { body: <><rect x="3" y="4.2" width="18" height="12.2" rx="2" /><path d="M9.5 19.8h5M12 16.4v3.4" /></>, stroke: 1.9 },
   keyboard: {
     body: <path d="M4.6 6h14.8a2.6 2.6 0 0 1 2.6 2.6v6.8a2.6 2.6 0 0 1-2.6 2.6H4.6A2.6 2.6 0 0 1 2 15.4V8.6A2.6 2.6 0 0 1 4.6 6Zm0 1.6c-.6 0-1 .4-1 1v6.8c0 .6.4 1 1 1h14.8c.6 0 1-.4 1-1V8.6c0-.6-.4-1-1-1ZM5.4 9.2h1.8V11H5.4Zm3 0h1.8V11H8.4Zm3 0h1.8V11h-1.8Zm3 0h1.8V11h-1.8Zm3 0h1.8V11h-1.8ZM8 13h8v1.6H8Z" />,
+    evenOdd: true,
+  },
+  'keyboard.fill': {
+    body: <path d="M4.6 6h14.8a2.6 2.6 0 0 1 2.6 2.6v6.8a2.6 2.6 0 0 1-2.6 2.6H4.6A2.6 2.6 0 0 1 2 15.4V8.6A2.6 2.6 0 0 1 4.6 6Zm.8 3.2V11h1.8V9.2Zm3 0V11h1.8V9.2Zm3 0V11h1.8V9.2Zm3 0V11h1.8V9.2Zm3 0V11h1.8V9.2ZM8 13v1.6h8V13Z" />,
     evenOdd: true,
   },
   computermouse: { body: <><rect x="6.8" y="2.8" width="10.4" height="18.4" rx="5.2" /><path d="M12 6.4v3" /></>, stroke: 1.9 },
   headphones: {
     body: <><path d="M4.2 15.4v-3.2a7.8 7.8 0 0 1 15.6 0v3.2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /><rect x="3" y="13.4" width="4.8" height="7.4" rx="1.9" /><rect x="16.2" y="13.4" width="4.8" height="7.4" rx="1.9" /></>,
   },
+  airpodspro: {
+    body: <><path d="M6.8 6.5a3.5 3.5 0 0 1 3.5 3.5v2.2a2.6 2.6 0 0 1-2.6 2.6H6.2v4.7a1.1 1.1 0 0 1-2.2 0v-9A4 4 0 0 1 6.8 6.5Z" /><path d="M17.2 6.5a3.5 3.5 0 0 0-3.5 3.5v2.2a2.6 2.6 0 0 0 2.6 2.6h1.5v4.7a1.1 1.1 0 0 0 2.2 0v-9a4 4 0 0 0-2.8-4Z" /></>,
+  },
   'checkmark.circle.fill': { body: <path d={`${disc(12, 12, 10)}M10.6 16.2 6.5 12.1l1.6-1.6 2.5 2.5 5.3-5.3 1.6 1.6z`} />, evenOdd: true },
+  checkmark: { body: <path d="M5 12.6 9.8 17.4 19.2 7.2" />, stroke: 2.8 },
   'exclamationmark.triangle.fill': { body: <path d="M10.3 3.4c.8-1.3 2.6-1.3 3.4 0l8.4 14.6c.7 1.3-.2 2.9-1.7 2.9H3.6c-1.5 0-2.4-1.6-1.7-2.9ZM11 8.4h2l-.3 6.2h-1.4Zm1 7.7a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4Z" />, evenOdd: true },
   'xmark.circle.fill': { body: <path d={`${disc(12, 12, 10)}${cross(12, 12, 4.6, 1.15)}`} />, evenOdd: true },
   cpu: {
@@ -189,8 +209,76 @@ const glyphs: Record<string, Glyph> = {
   'arrow.clockwise': { body: <><path d="M19.4 12.4a7.4 7.4 0 1 1-2.4-6" /><path d="M19.6 3.6v4.6H15" /></>, stroke: 2.4 },
   'doc.fill': { body: <path d="M6.6 2.6h6.8l5.2 5.2v11.6a2 2 0 0 1-2 2H6.6a2 2 0 0 1-2-2V4.6c0-1.1.9-2 2-2Z" /> },
   'video.fill': { body: <><rect x="2.4" y="6" width="13.4" height="12" rx="2.8" /><path d="M16.8 10.4 21.6 7.4v9.2l-4.8-3Z" /></> },
+  video: {
+    body: <><rect x="2.8" y="6.4" width="12.6" height="11.2" rx="2.4" /><path d="M16.4 10.4 21.2 7.6v8.8l-4.8-2.8Z" /></>,
+    stroke: 1.9,
+  },
   'mic.fill': {
     body: <><rect x="8.8" y="2.6" width="6.4" height="11.6" rx="3.2" /><path d="M5.6 11a6.4 6.4 0 0 0 12.8 0M12 17.6v3.6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></>,
+  },
+  'mic.slash.fill': {
+    body: <><path d="M9.4 5.4a2.8 2.8 0 0 1 5.4 1.1v5.1L9.4 6.2ZM8.8 10.6v.6a3.2 3.2 0 0 0 4.6 2.9l-4.6-4.6ZM6 11.2a6 6 0 0 0 8.8 5.3" /><path d="M3.4 3.4 20.6 20.6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></>,
+  },
+  'cup.and.saucer': {
+    body: <><path d="M4.2 7.4h11v6.2a4 4 0 0 1-4 4H8.2a4 4 0 0 1-4-4V7.4Z" /><path d="M15.2 8.8h2.2a2.4 2.4 0 0 1 0 4.8h-2.2M3.4 20.4h13.6" /></>,
+    stroke: 1.9,
+  },
+  'cup.and.saucer.fill': {
+    body: <><path d="M4 7.2h11.4v6.2a4.2 4.2 0 0 1-4.2 4.2H8.2A4.2 4.2 0 0 1 4 13.4V7.2Z" /><path d="M15.4 8.8h2a2.4 2.4 0 0 1 0 4.8h-2M3.4 20.4h13.6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></>,
+  },
+  moon: {
+    body: <path d="M19.4 14.8A7.6 7.6 0 0 1 9.2 4.6a7.8 7.8 0 1 0 10.2 10.2Z" />,
+    stroke: 2,
+  },
+  'moon.fill': {
+    body: <path d="M20 14.7A7.9 7.9 0 0 1 9.3 4a8.2 8.2 0 1 0 10.7 10.7Z" />,
+  },
+  'sun.max.fill': {
+    body: <><circle cx="12" cy="12" r="4.6" /><path d={sunRays(7.4, 10.2)} stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" /></>,
+  },
+  'sun.min.fill': {
+    body: <><circle cx="12" cy="12" r="4.2" /><path d={sunRays(7.2, 8.9)} stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></>,
+  },
+  'speaker.slash.fill': {
+    body: <><path d="M4 9.2h3.6l4.8-4v13.6l-4.8-4H4a1.2 1.2 0 0 1-1.2-1.2v-3.2A1.2 1.2 0 0 1 4 9.2Z" /><path d="M15.4 9.2 20.6 14.4M20.6 9.2 15.4 14.4" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></>,
+  },
+  'speaker.wave.1.fill': {
+    body: <><path d="M4.2 9.2h3.6l4.8-4v13.6l-4.8-4H4.2A1.2 1.2 0 0 1 3 13.6v-3.2a1.2 1.2 0 0 1 1.2-1.2Z" /><path d="M15.6 9.2a4 4 0 0 1 0 5.6" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" /></>,
+  },
+  'speaker.wave.2.fill': {
+    body: <><path d="M3.6 9.2h3.4l4.6-4v13.6l-4.6-4H3.6a1.2 1.2 0 0 1-1.2-1.2v-3.2a1.2 1.2 0 0 1 1.2-1.2Z" /><path d="M14.8 9.2a4 4 0 0 1 0 5.6M17.6 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></>,
+  },
+  'speaker.wave.3.fill': {
+    body: <><path d="M3 9.2h3.2l4.4-4v13.6l-4.4-4H3a1.2 1.2 0 0 1-1.2-1.2v-3.2A1.2 1.2 0 0 1 3 9.2Z" /><path d="M13.6 9.4a3.8 3.8 0 0 1 0 5.2M16.4 7.1a7 7 0 0 1 0 9.8M19.2 4.8a10.2 10.2 0 0 1 0 14.4" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" /></>,
+  },
+  'dot.radiowaves.left.and.right': {
+    body: <><circle cx="12" cy="12" r="2.2" /><path d="M8.6 8.6a4.8 4.8 0 0 0 0 6.8M5.8 5.8a8.8 8.8 0 0 0 0 12.4M15.4 8.6a4.8 4.8 0 0 1 0 6.8M18.2 5.8a8.8 8.8 0 0 1 0 12.4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></>,
+  },
+  'chevron.down': { body: <path d="m6 9 6 6 6-6" />, stroke: 2.5 },
+  'chevron.up': { body: <path d="m6 15 6-6 6 6" />, stroke: 2.5 },
+  'eye.fill': {
+    body: <path d="M2.2 12c2.1-4.1 5.6-6.2 9.8-6.2S19.7 7.9 21.8 12c-2.1 4.1-5.6 6.2-9.8 6.2S4.3 16.1 2.2 12ZM12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z" />,
+    evenOdd: true,
+  },
+  'safari.fill': {
+    body: <path d={`${disc(12, 12, 9.8)}M15.8 8.2 13.5 13.5 8.2 15.8 10.5 10.5Z`} />,
+    evenOdd: true,
+  },
+  checklist: {
+    body: <path d="M4.2 7.2 5.8 8.8 8.8 5.6M11.4 7.2h8.4M4.2 12.4 5.8 14 8.8 10.8M11.4 12.4h8.4M4.2 17.6 5.8 19.2 8.8 16M11.4 17.6h8.4" />,
+    stroke: 2,
+  },
+  circle: { body: <circle cx="12" cy="12" r="8" />, stroke: 2.1 },
+  'capslock.fill': {
+    body: <><path d="M12 3.8 4.4 12h4.2v4.2h6.8V12h4.2Z" /><rect x="8.6" y="18" width="6.8" height="2.4" rx=".8" /></>,
+  },
+  'arrow.triangle.2.circlepath.camera': {
+    body: <><path d="M5.6 9.6A7 7 0 0 1 17.6 7.4M18.4 14.4A7 7 0 0 1 6.4 16.6" /><path d="M17.8 4.4v3.4h-3.4M6.2 19.6v-3.4h3.4" /></>,
+    stroke: 2,
+  },
+  'person.crop.circle.fill': {
+    body: <path d={`${disc(12, 12, 10)}M12 6.8a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6ZM6.6 17.8c1-2.2 3-3.4 5.4-3.4s4.4 1.2 5.4 3.4a7.8 7.8 0 0 1-10.8 0Z`} />,
+    evenOdd: true,
   },
   'briefcase.fill': {
     body: <path d="M9 4.4h6c.9 0 1.6.7 1.6 1.6v1.2H19a2.6 2.6 0 0 1 2.6 2.6v8.2A2.6 2.6 0 0 1 19 20.6H5A2.6 2.6 0 0 1 2.4 18V9.8A2.6 2.6 0 0 1 5 7.2h2.4V6c0-.9.7-1.6 1.6-1.6Zm.2 1.8v1h5.6v-1Z" />,

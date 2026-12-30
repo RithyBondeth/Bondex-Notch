@@ -1,103 +1,97 @@
 import type { ReactNode } from 'react';
 
-/* The answers carry markup, so they live here rather than in the content
-   module. The first is open by default — it is the question the product is
-   most often wrong about elsewhere. */
-
 const answers: Array<{ q: string; a: ReactNode; plainText: string; open?: boolean }> = [
   {
-    q: 'Which music apps are supported?',
+    q: 'Which music apps and browsers are supported?',
     open: true,
     plainText:
-      'Apple Music, Spotify, Safari, and supported Chromium browsers. Bondex uses each app’s supported scripting interface. Browser tabs can show players such as YouTube, YouTube Music, SoundCloud and Twitch after JavaScript from Apple Events is enabled once.',
+      'Apple Music, Spotify, Dia, Chrome, Arc, Brave, Edge, Safari and Firefox. Bondex uses native scripting interfaces for desktop players and automatic CoreAudio tab detection for browsers, plus an optional one-time Companion Browser Extension for permanent artwork, scrubbing and playback controls without browser launch flags.',
     a: (
       <>
-        Apple Music, Spotify, Safari, and supported Chromium browsers. macOS has no public system-wide &quot;now
-        playing&quot; API — <code>MPNowPlayingInfoCenter</code> only reports the
-        calling process, and the private framework that used to work was locked
-        down in macOS 15.4. Bondex uses each app&apos;s scripting interface
-        instead, which is the supported route. Browser tabs can show players such
-        as YouTube, YouTube Music, SoundCloud and Twitch after JavaScript from
-        Apple Events is enabled once. You&apos;ll be asked for Automation permission
-        the first time.
+        Apple Music, Spotify, Dia, Chrome, Arc, Brave, Edge, Safari and Firefox. macOS has
+        no public system-wide &quot;now playing&quot; API — <code>MPNowPlayingInfoCenter</code>{' '}
+        only reports the calling process, and the private framework was locked down in
+        macOS 15.4. For browsers, Bondex automatically detects playing tabs with zero setup
+        via CoreAudio, and includes an optional one-time <b>Companion Browser Extension</b>{' '}
+        in <b>Settings › Widgets › Media</b> for permanent artwork, scrubbing and transport
+        controls without launch flags.
       </>
     ),
   },
   {
-    q: 'How does agent activity work?',
+    q: 'How do the 7 AI coding agents and usage tracking work?',
     plainText:
-      'A small hook tells Bondex when an agent starts a tool, what it is doing, when it stops to wait for you, and when the turn ends. Claude Code, Codex and Antigravity are set up with one click in Settings; Ollama and other CLI agents can use the same local busy and idle signal. When an agent stops for a permission prompt, a question or a plan to approve, the notch turns amber and says Needs you. The Agents tab reads Claude Code, Codex and Antigravity usage — plan limits, API-equivalent spend and sessions — from the log files those agents already write on your Mac. Bondex never signs in, reads no credentials and sends nothing.',
+      'Lightweight lifecycle hooks tell Bondex when Claude Code, Codex, Antigravity, Cursor, Gemini, opencode or Ollama starts working, what it is doing, when it stops for approval, and when a turn finishes. Hooks sync automatically on launch. The Agents tab reads Claude Code, Codex and Antigravity plan limits, tier badges, spend and trend charts strictly from local log files on your Mac.',
     a: (
       <>
-        A small hook tells Bondex when an agent starts a tool, what it is doing,
-        when it stops to wait for you, and when the turn ends. Claude Code, Codex
-        and Antigravity are set up with one click in Settings, which also spots a
-        setup that has gone stale; Ollama and any other CLI agent can use the same
-        open busy/idle signal. When an agent stops for a permission prompt, a
-        question or a plan to approve, the notch turns amber and says{' '}
-        <b>Needs you</b>. Everything stays on your Mac and is watched without
-        background polling.
+        Lightweight lifecycle hooks tell Bondex when <b>Claude Code</b>, <b>Codex</b>,{' '}
+        <b>Antigravity</b>, <b>Cursor</b>, <b>Gemini</b>, <b>opencode</b> or <b>Ollama</b>{' '}
+        starts a tool, what it is doing, when it stops for your approval, and when the
+        turn ends. Hooks sync automatically on launch, and multiple concurrent agents
+        stack into clean overlapping logos beside the notch (turning amber with{' '}
+        <b>Needs you</b> whenever one blocks on input).
         <br />
         <br />
-        The Agents tab reads Claude Code, Codex and Antigravity usage — plan limits,
-        API-equivalent spend and recent sessions — from the log files those agents
-        already write on your Mac. Bondex never signs in, reads no credentials and
-        sends nothing.
+        The <b>Agents</b> tab reads Claude Code, Codex and Antigravity usage — plan
+        limits, Antigravity tier badges, API-equivalent spend and hoverable trend charts —
+        directly from the local log files on your Mac. Bondex never signs in, reads no
+        credentials and sends nothing.
       </>
     ),
   },
   {
-    q: 'What are custom live activities?',
+    q: 'How do hardware controls, Bluetooth and Camera Mirror work?',
     plainText:
-      'Progress updates sent from a script, Shortcut, build tool or terminal with no SDK required. A live activity can include a title, status and progress value, stays visible in the peek, and becomes an activity-feed event when it finishes.',
+      'Volume, audio output/input routing, global microphone mute, display brightness, Bluetooth accessory connect/disconnect, Do Not Disturb and Keep Awake all run natively inside the System tab and fire Dynamic-Island HUD peeks beside the notch. Camera Mirror is local-only and only requests Camera access if you open it.',
     a: (
       <>
-        Progress updates that you send from a script, Shortcut, build tool or
-        terminal — no SDK needed. A live activity can have a title, status and
-        progress value; it stays visible in the peek and becomes an activity-feed
-        event when it finishes.
+        Volume, audio output &amp; microphone routing, global mic mute, display brightness,
+        paired Bluetooth device toggling, Do Not Disturb and Keep Awake are built natively
+        into the <b>System</b> tab and mirror every hardware key press with a color-matched
+        Dynamic-Island HUD peek. The pre-meeting <b>Camera Mirror</b> stays completely
+        local, never records a frame, and only asks for Camera access if you choose to
+        open it.
       </>
     ),
   },
   {
     q: 'How private are Quick Capture and clipboard history?',
     plainText:
-      'Captures stay on your Mac. Clipboard history is session-only, is never written to disk, ignores concealed or transient content, and can be paused. On macOS 15.4 and later it reads nothing until you allow Bondex Notch under Privacy & Security › Paste from Other Apps. Optional capture enhancement is user-triggered and runs on-device on supported Macs.',
+      'Captures stay on your Mac. Clipboard history is memory-only, is never written to disk, ignores concealed or transient content, supports ⌘1–⌘9 quick-copy and UTM tracking removal, and can be paused. Optional Apple Intelligence enhancement is user-triggered and runs on-device.',
     a: (
       <>
-        Captures stay on your Mac. Clipboard history is session-only, is never
-        written to disk, and ignores content marked concealed or transient by the
-        source app. You can pause it whenever you like. On macOS 15.4 and later it
-        reads nothing until you allow Bondex Notch under Privacy &amp; Security ›
-        Paste from Other Apps. Capture enhancement is a
-        separate, user-triggered action that uses on-device Apple Intelligence on
-        supported macOS 26 Macs; ordinary capture never requires it.
+        Captures stay on your Mac. Clipboard history is session-only, never written to
+        disk, ignores concealed or transient password-manager entries, and includes{' '}
+        <code>⌘1</code>–<code>⌘9</code> quick-copy plus one-click tracking URL cleaning.
+        On macOS 15.4+, it reads nothing until allowed under{' '}
+        <b>Privacy &amp; Security › Paste from Other Apps</b>. Apple Intelligence capture
+        enhancement is user-triggered and runs on-device.
       </>
     ),
   },
   {
-    q: 'Can I automate Bondex?',
+    q: 'Can I automate Bondex with Apple Shortcuts or scripts?',
     plainText:
-      'Yes. Bondex exposes App Intents to Apple Shortcuts for switching profiles, changing automatic profile mode, creating a quick capture, starting a focus timer and showing a widget. Global keyboard shortcuts can also open the panel, Quick Capture and command palette.',
+      'Yes. Bondex exposes native App Intents to Apple Shortcuts for switching profiles, creating quick captures, starting focus timers, toggling Keep Awake and showing widgets, plus a zero-SDK CLI signal for custom live activities from builds and scripts.',
     a: (
       <>
-        Yes. Bondex exposes App Intents to Apple Shortcuts for switching profiles,
-        changing automatic profile mode, creating a quick capture, starting a focus
-        timer and showing a widget. You can also assign global keyboard shortcuts to
-        the panel, Quick Capture and command palette.
+        Yes. Bondex exposes native App Intents to Apple Shortcuts for switching profiles,
+        creating captures, starting focus timers, toggling Keep Awake and showing widgets.
+        Scripts and CI builds can also stream custom live activities straight to the peek
+        with zero SDK required.
       </>
     ),
   },
   {
     q: "Does it show my other apps' notifications?",
     plainText:
-      'No. macOS does not provide an API for reading other apps’ Notification Center items. Bondex instead shows an activity feed for events it observes directly, including track changes, completed downloads, power events and shelf drops.',
+      'No. macOS does not provide an API for reading other apps’ Notification Center items. Bondex instead shows an activity feed for events it observes directly, including track changes, completed downloads, finished agents, power events and shelf drops.',
     a: (
       <>
-        No, and no Mac app can. Notification Center&apos;s database is protected
-        by System Integrity Protection and there&apos;s no API to read it. Rather
-        than pretend otherwise, Bondex shows an <em>activity feed</em>: what it
-        observes directly — track changes, completed downloads, power events,
+        No, and no Mac app can. Notification Center&apos;s database is protected by System
+        Integrity Protection and there&apos;s no public API to read it. Rather than pretend
+        otherwise, Bondex provides an honest <em>activity feed</em> of events it observes
+        directly — track changes, completed downloads, finished agents, power events and
         shelf drops.
       </>
     ),
@@ -105,59 +99,41 @@ const answers: Array<{ q: string; a: ReactNode; plainText: string; open?: boolea
   {
     q: 'How light is it on CPU and memory?',
     plainText:
-      'Bondex is a native Swift app with no Electron runtime, web view or background helper process. System metrics are sampled every two seconds on a background utility task, and disabled widgets stop their services entirely.',
+      'Bondex is a native Swift 6 and SwiftUI app with no Electron runtime or web views. Animated bars and agent orbs run on detached Core Animation layers, system metrics sample every two seconds on a background utility task, and disabled widgets stop their services completely.',
     a: (
       <>
-        It&apos;s a native Swift app with no Electron runtime, web view, or
-        background helper process. System metrics are sampled every two seconds
-        on a background utility task, and widgets you disable stop their service
-        entirely. Exact usage varies by Mac and enabled widgets, so Activity
-        Monitor is the honest place to verify it on your setup.
+        It&apos;s a native Swift 6 and SwiftUI app with zero Electron runtime or embedded
+        web views. Equalizer bars and agent orbs are handed off to detached Core Animation
+        layers so continuous motion costs virtually zero CPU; system metrics sample every
+        two seconds on a utility task; and turning off a widget stops its service completely.
       </>
     ),
   },
   {
     q: 'What permissions does it ask for?',
     plainText:
-      'Up to five optional permissions requested only for the relevant feature: Automation for Music and Spotify, Files and Folders for Downloads, Notifications for Bondex alerts, Calendar for upcoming meetings, and Paste from Other Apps for clipboard history on macOS 15.4 and later. A first-launch welcome explains each one before macOS asks, and macOS remembers your choices across updates. Privacy indicators do not require camera or microphone permission.',
+      'Every permission is optional and requested only for the feature that uses it: Automation for Music/Spotify, Files and Folders for Downloads, Calendar for upcoming meetings, Paste from Other Apps for clipboard history, and Camera only if you open the Camera Mirror. Privacy indicators require no camera or microphone permission.',
     a: (
       <>
-        Up to five, all optional and requested only for the relevant feature:
-        <b> Automation</b> for Music and Spotify, <b>Files and Folders</b> to
-        watch Downloads, <b>Notifications</b> for Bondex alerts,
-        <b> Calendar</b> for upcoming meetings, and <b>Paste from Other Apps</b>{' '}
-        for clipboard history on macOS 15.4 and later. A first-launch welcome
-        explains each one before macOS asks, and macOS remembers your choices
-        across updates. Privacy indicators do not need camera or microphone
-        permission and never record either source. Nothing leaves your Mac
-        except the update check, and only if you turn it on.
+        Every permission is optional and only requested when you turn on its feature:
+        <b> Automation</b> for Music and Spotify, <b>Files and Folders</b> to watch
+        Downloads, <b>Calendar</b> for upcoming meetings, <b>Paste from Other Apps</b> for
+        clipboard history, and <b>Camera</b> only if you open the pre-meeting Camera Mirror.
+        Passive camera &amp; mic privacy indicators require zero camera or microphone
+        access.
       </>
     ),
   },
   {
-    q: 'How does it stay up to date?',
+    q: 'Will it work on external monitors or non-notched Macs?',
     plainText:
-      'From version 1.1.1, Bondex updates itself. On its second launch it asks whether to check automatically, and Settings › General can change that or check now. A check is one request to GitHub for the latest release with nothing about your Mac attached, and every update is verified against a key built into the app before it installs. Coming from 1.0 or 1.1.0, download the latest release once by hand.',
+      'Yes. Bondex supports macOS 14 Sonoma or later on Apple Silicon and Intel. On external monitors and pre-2021 Macs, it draws an attached bezel pill or detached Floating Island capsule and follows your pointer across displays.',
     a: (
       <>
-        From version 1.1.1, Bondex updates itself. On its second launch it asks
-        whether to check automatically, and <b>Settings › General</b> can change
-        that or check now. A check is one request to GitHub for the latest
-        release, with nothing about your Mac attached, and every update is
-        verified against a key built into the app before it installs. An update
-        waits in the menu bar menu rather than interrupting you. Coming from 1.0
-        or 1.1.0, download the latest release once by hand.
-      </>
-    ),
-  },
-  {
-    q: 'Will it work on my display?',
-    plainText:
-      'Bondex supports macOS 14 Sonoma or later on Apple silicon and Intel. On displays without a hardware notch, it draws a matching pill in the same position.',
-    a: (
-      <>
-        macOS 14 Sonoma or later, Apple silicon or Intel. Notch or no notch — on
-        displays without one, Bondex draws a matching pill in the same position.
+        Yes — macOS 14 Sonoma or later on Apple Silicon and Intel. On external displays
+        and pre-2021 Macs, choose either an attached bezel pill or detached{' '}
+        <b>Floating Island</b> mode with full Liquid Glass vibrancy, fullscreen awareness,
+        and sub-point Camera-Fit calibration on notched displays.
       </>
     ),
   },

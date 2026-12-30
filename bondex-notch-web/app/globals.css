@@ -410,9 +410,8 @@ code {
 }
 
 /* ── The notch bar ─────────────────────────────────────────
-   Fixed to the top edge of the viewport and centred, with the same concave
-   fillets the app draws. It narrows as the page scrolls, the way the panel
-   collapses when you move the pointer away. */
+   Fixed to the top edge of the viewport and centred, drawn with the exact
+   continuous G2 cubic Bézier NotchShape silhouette — zero corner seams. */
 
 .notchbar {
   position: fixed;
@@ -426,9 +425,10 @@ code {
   content: "";
   position: absolute;
   left: 50%;
-  bottom: -1px;
-  /* Scaled, not resized: scroll progress changes it every frame. */
-  width: calc(100% - 38px);
+  bottom: 0;
+  z-index: 3;
+  /* Stays strictly along the flat bottom edge between the bottom squircle corners. */
+  width: calc(100% - 76px);
   height: 1px;
   transform: translateX(-50%) scaleX(var(--page-progress));
   background: linear-gradient(90deg, transparent, var(--azure) 24%, var(--mauve) 76%, transparent);
@@ -436,42 +436,42 @@ code {
   pointer-events: none;
 }
 
+.notchbar__shell {
+  position: relative;
+  width: fit-content;
+  filter: drop-shadow(0 18px 34px rgba(1, 5, 24, .78));
+}
+
+.notchbar__glass {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 0 0 20px 20px;
+  background: linear-gradient(180deg, rgba(16, 18, 29, .96), rgba(5, 6, 13, .98));
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+}
+
 .notchbar__body {
   --pad: 22px;
-  --fillet: 20px;
   position: relative;
+  width: max-content;
+  margin-inline: auto;
   display: flex;
   align-items: center;
   gap: 22px;
   height: 56px;
   padding: 0 var(--pad);
-  background: var(--panel);
-  border-radius: 0 0 20px 20px;
   transition: height .38s var(--spring), gap .38s var(--spring),
               padding .38s var(--spring);
 }
 
-/* Concave fillets either side, matching the app's NotchShape. */
-.notchbar__body::before,
-.notchbar__body::after {
-  content: "";
+.notchbar__rim {
   position: absolute;
-  top: 0;
-  width: calc(var(--fillet) + 1px);
-  height: var(--fillet);
+  inset: 0;
+  z-index: 2;
+  display: block;
   pointer-events: none;
-}
-.notchbar__body::before {
-  right: 100%;
-  margin-right: -1px;   /* bridges any sub-pixel seam against the bar */
-  background: radial-gradient(circle at 0 100%,
-    transparent var(--fillet), var(--panel) calc(var(--fillet) + .6px));
-}
-.notchbar__body::after {
-  left: 100%;
-  margin-left: -1px;
-  background: radial-gradient(circle at 100% 100%,
-    transparent var(--fillet), var(--panel) calc(var(--fillet) + .6px));
 }
 
 .notchbar.is-stuck .notchbar__body { --pad: 16px; height: 46px; gap: 16px; }
@@ -506,9 +506,9 @@ code {
   background: radial-gradient(circle at 35% 35%, #2b3550, #05060b 70%);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .10);
   flex: none;
-  transition: opacity .3s var(--ease), width .38s var(--spring);
+  transition: opacity .26s var(--ease), transform .32s var(--spring), width .38s var(--spring), height .38s var(--spring);
 }
-.notchbar.is-stuck .notchbar__lens { opacity: 0; width: 0; }
+.notchbar.is-stuck .notchbar__lens { opacity: 0; transform: scale(0); width: 0; height: 0; }
 
 .brand {
   display: inline-flex;
@@ -1306,14 +1306,26 @@ html[data-motion-ready="true"] .hero__title-b {
 }
 .real-controls button:hover { color:#fff; border-color:color-mix(in srgb,var(--demo-accent) 38%,transparent); }
 .real-controls button.is-active { color:#061019; background:var(--demo-accent); border-color:transparent; }
-.real-swatches { display:flex; }
-.real-swatches button { border-radius:50%; background:var(--swatch); border-color:rgba(255,255,255,.18); }
-.real-swatches button:hover { background:var(--swatch); }
-.real-swatches button.is-active { outline:1.5px solid #fff; outline-offset:2px; background:var(--swatch); }
-.real-agent-toggles button { min-width:0; overflow:hidden; text-overflow:ellipsis; }
-.real-control-block--accent { justify-items:end; }
-.real-swatches { min-height:30px; align-items:center; gap:7px; }
-.real-swatches button { width:20px; height:20px; min-height:20px; padding:0; }
+.real-agent-toggles button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.real-control-block--accent { justify-items: end; }
+.real-swatches { display: flex; min-height: 30px; align-items: center; gap: 8px; }
+.real-controls .real-swatches button,
+.real-swatches button {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  aspect-ratio: 1;
+  flex: none;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--swatch);
+  border-color: rgba(255,255,255,.22);
+}
+.real-controls .real-swatches button:hover,
+.real-swatches button:hover { background: var(--swatch); transform: scale(1.08); }
+.real-controls .real-swatches button.is-active,
+.real-swatches button.is-active { outline: 1.5px solid #fff; outline-offset: 2px; background: var(--swatch); }
 .real-demo-note {
   position: relative;
   z-index: 2;
@@ -1635,7 +1647,7 @@ html[data-motion-ready="true"] .hero__title-b {
 }
 .state p { color: var(--ink-2); font-size: 14.6px; line-height: 1.58; }
 
-/* The mini notch hangs off the top of its own card. */
+/* The mini notch hangs off the top of its own card as one seamless SVG NotchShape. */
 .state__art {
   height: 108px;
   margin: 0 -26px 22px;
@@ -1644,36 +1656,18 @@ html[data-motion-ready="true"] .hero__title-b {
   justify-content: center;
 }
 
-.mini {
-  --w: 74px;
-  --h: 14px;
-  --r: 6px;
-  --fillet: 6px;
-  width: var(--w);
-  height: var(--h);
-  background: #000;
-  border-radius: 0 0 var(--r) var(--r);
+.mini-wrap {
   position: relative;
+  z-index: 1;
+  translate: 0 0;
+  transition: translate .36s var(--spring);
 }
-.mini::before,
-.mini::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  width: calc(var(--fillet) + 1px);
-  height: var(--fillet);
+.mini-wrap.is-floating {
+  translate: 0 10px;
 }
-.mini::before {
-  right: 100%;
-  margin-right: -1px;
-  background: radial-gradient(circle at 0 100%,
-    transparent var(--fillet), #000 calc(var(--fillet) + .6px));
-}
-.mini::after {
-  left: 100%;
-  margin-left: -1px;
-  background: radial-gradient(circle at 100% 100%,
-    transparent var(--fillet), #000 calc(var(--fillet) + .6px));
+.mini-svg {
+  display: block;
+  filter: drop-shadow(0 12px 24px rgba(0, 0, 0, .65));
 }
 
 .callout {
@@ -2149,18 +2143,6 @@ body {
 .hero__title,
 .story__copy h3 { text-wrap:balance; }
 
-.notchbar__body {
-  border:1px solid rgba(255,255,255,.11);
-  border-top:0;
-  background:
-    linear-gradient(180deg,rgba(18,20,31,.98),rgba(5,6,13,.985));
-  box-shadow:
-    0 20px 48px -22px rgba(1,5,24,.95),
-    inset 0 -1px 0 rgba(60,193,246,.11),
-    inset 0 1px 0 rgba(255,255,255,.08);
-  backdrop-filter:blur(22px) saturate(150%);
-  -webkit-backdrop-filter:blur(22px) saturate(150%);
-}
 .notchbar__links a {
   position:relative;
   padding-block:5px;
@@ -2379,7 +2361,6 @@ body {
   background:radial-gradient(ellipse 48% 50% at 50% 0,rgba(60,193,246,.10),transparent 72%);
   border-bottom:1px solid rgba(255,255,255,.055);
 }
-.mini { box-shadow:0 12px 28px rgba(0,0,0,.62),inset 0 -1px 0 rgba(255,255,255,.08); }
 .callout {
   position:relative;
   overflow:hidden;
@@ -2574,11 +2555,11 @@ html[data-motion-ready="true"] .actions .btn:active { --button-lift: 0px; }
 
 html[data-motion-ready="true"] .trust-item.is-visible b,
 html[data-motion-ready="true"] .feature.is-visible .feature__icon,
-html[data-motion-ready="true"] .state.is-visible .mini {
+html[data-motion-ready="true"] .state.is-visible .mini-wrap {
   animation: detailPop .62s var(--spring) calc(var(--reveal-delay, 0ms) + 220ms) both;
 }
 
-html[data-motion-ready="true"] .state.is-visible .mini {
+html[data-motion-ready="true"] .state.is-visible .mini-wrap {
   transform-origin: top center;
   animation-name: notchDrop;
 }
@@ -2873,3 +2854,479 @@ html[data-motion-ready="true"] .state.is-visible .mini {
   .about-principles { grid-template-columns: minmax(0, 1fr); }
   .about-contacts { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── Reworked Interactive Landing Page Additions ────────── */
+
+/* Homebrew one-click install pill */
+.hero__brew {
+  margin-top: 16px;
+  display: flex;
+  justify-content: center;
+}
+.plan__brew {
+  margin-top: 10px;
+}
+.plan__brew .brew-pill {
+  width: 100%;
+  justify-content: space-between;
+}
+.brew-pill {
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  background: rgba(5, 9, 24, .56);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color .2s var(--ease), background .2s var(--ease), transform .2s var(--ease), box-shadow .2s var(--ease);
+}
+.brew-pill.is-compact {
+  padding: 7px 13px;
+  font-size: 11.5px;
+}
+.brew-pill:hover {
+  border-color: rgba(60, 193, 246, .45);
+  background: rgba(7, 13, 32, .72);
+  transform: translateY(-1px);
+  box-shadow: 0 12px 30px -16px rgba(60, 193, 246, .45);
+}
+.brew-pill.is-copied {
+  border-color: rgba(111, 227, 176, .52);
+  background: rgba(14, 34, 28, .72);
+}
+.brew-pill__prompt {
+  color: var(--azure);
+  font-weight: 700;
+  flex: none;
+}
+.brew-pill code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  font-size: inherit;
+}
+.brew-pill__action {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .10);
+  color: #fff;
+  font-family: var(--body);
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: background .18s var(--ease), color .18s var(--ease);
+}
+.brew-pill.is-copied .brew-pill__action {
+  background: rgba(111, 227, 176, .24);
+  color: var(--ok);
+}
+
+/* Mock desktop interactive elements + live brightness layer */
+.stage__desktop {
+  position: absolute;
+  inset: 0;
+  transition: filter .22s var(--ease);
+}
+.menubar__btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+.menubar__pill {
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+.menubar__pill.is-violet { background: rgba(148, 115, 250, .28); color: #cbbaff; }
+.menubar__pill.is-amber { background: rgba(255, 184, 56, .26); color: #ffd480; }
+.menubar__pill.is-danger { background: rgba(250, 92, 92, .28); color: #ff9f9f; }
+
+.dock button.dock__app {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.dock button.dock__app:focus-visible {
+  outline: 2px solid var(--azure);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* Hero Hardware HUD & Surface Simulator Bar beneath MacBook stage */
+.stage-sim {
+  max-width: 940px;
+  margin: 14px auto 0;
+  padding: 10px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  background: rgba(5, 8, 20, .68);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  box-shadow: 0 24px 60px -36px rgba(0, 0, 0, .92), inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+.stage-sim__group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+}
+.stage-sim__label {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: rgba(242, 246, 255, .56);
+}
+.stage-sim__keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+.stage-sim__keys button {
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(255, 255, 255, .065);
+  color: rgba(242, 246, 255, .86);
+  font-family: var(--body);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .16s var(--ease), border-color .16s var(--ease), color .16s var(--ease), transform .16s var(--ease);
+}
+.stage-sim__keys button:hover {
+  background: rgba(255, 255, 255, .15);
+  border-color: rgba(126, 215, 255, .42);
+  color: #fff;
+  transform: translateY(-1px);
+}
+.stage-sim__keys button:active { transform: translateY(0); }
+.stage-sim__keys button.is-active {
+  background: rgba(60, 193, 246, .22);
+  border-color: rgba(60, 193, 246, .58);
+  color: #fff;
+}
+.stage-sim__keys button.is-amber {
+  background: rgba(255, 184, 56, .22);
+  border-color: rgba(255, 184, 56, .58);
+  color: #ffd98a;
+}
+.stage-sim__keys button.is-danger {
+  background: rgba(250, 92, 92, .22);
+  border-color: rgba(250, 92, 92, .58);
+  color: #ffb0b0;
+}
+.stage-sim__sep {
+  display: none;
+}
+
+/* Reworked Live Product Tour Showcases */
+.stories .story {
+  grid-template-columns: minmax(0, .78fr) minmax(0, 1.22fr);
+}
+.stories .story:nth-child(even) {
+  grid-template-columns: minmax(0, 1.22fr) minmax(0, .78fr);
+}
+
+.real-demo-top__btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.real-demo-top button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .06);
+  color: rgba(255, 255, 255, .74);
+  font: 600 9.5px var(--body);
+  cursor: pointer;
+  transition: color .15s var(--ease), border-color .15s var(--ease), background .15s var(--ease);
+}
+.real-demo-top button:hover {
+  color: #fff;
+  border-color: color-mix(in srgb, var(--demo-accent) 46%, transparent);
+  background: rgba(255, 255, 255, .12);
+}
+.real-demo-top button.is-active {
+  color: #061019;
+  background: var(--demo-accent);
+  border-color: transparent;
+}
+.real-demo-top__status b { font-size: 11px; }
+.real-demo-top__status small { font-size: 9px; color: rgba(255, 255, 255, .52); }
+
+.real-product--system {
+  background:
+    radial-gradient(circle at 82% 8%, rgba(60, 193, 246, .22), transparent 40%),
+    radial-gradient(circle at 12% 94%, rgba(76, 214, 138, .15), transparent 42%),
+    linear-gradient(145deg, rgba(16, 32, 62, .97), rgba(7, 12, 24, .98));
+}
+.real-product--media {
+  background:
+    radial-gradient(circle at 84% 6%, color-mix(in srgb, var(--demo-accent) 28%, transparent), transparent 40%),
+    radial-gradient(circle at 14% 92%, rgba(92, 134, 255, .16), transparent 42%),
+    linear-gradient(145deg, rgba(26, 24, 48, .97), rgba(9, 11, 22, .98));
+}
+.real-product--workflow {
+  background:
+    radial-gradient(circle at 14% 88%, rgba(173, 120, 250, .24), transparent 42%),
+    radial-gradient(circle at 88% 8%, rgba(60, 193, 246, .16), transparent 38%),
+    linear-gradient(145deg, rgba(28, 22, 50, .97), rgba(10, 11, 22, .98));
+}
+.real-product--buddy {
+  background:
+    radial-gradient(circle at 14% 12%, rgba(92, 209, 128, .22), transparent 40%),
+    radial-gradient(circle at 88% 90%, rgba(92, 184, 255, .16), transparent 40%),
+    linear-gradient(145deg, rgba(17, 42, 32, .97), rgba(9, 18, 15, .98));
+}
+.real-product--personalize {
+  background:
+    radial-gradient(circle at 86% 6%, color-mix(in srgb, var(--demo-accent) 26%, transparent), transparent 40%),
+    radial-gradient(circle at 16% 88%, rgba(195, 207, 234, .18), transparent 44%),
+    linear-gradient(145deg, #1d4ed8, #1e429f 48%, #0f172a 100%);
+}
+
+.real-stage {
+  padding-bottom: 14px;
+}
+.real-stage--appearance {
+  min-height: 290px;
+  background:
+    radial-gradient(circle at 22% 20%, rgba(126, 215, 255, .28), transparent 46%),
+    radial-gradient(circle at 80% 78%, rgba(173, 120, 250, .22), transparent 46%),
+    linear-gradient(160deg, rgba(30, 82, 180, .55), rgba(12, 28, 72, .52));
+}
+
+.real-agent-toggles--seven {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.real-agent-toggles--seven button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 9.5px;
+  padding: 0 7px;
+}
+.real-agent-toggles--seven button img {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+
+.real-controls--single {
+  grid-template-columns: 1fr;
+}
+.real-controls--appearance {
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+.real-hud-triggers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.real-controls button:not(.real-swatches button) {
+  font-size: 9.5px;
+  min-height: 30px;
+  padding: 0 10px;
+  color: rgba(242, 246, 255, .78);
+}
+.real-controls button.is-active:not(.real-swatches button) {
+  color: #030b16;
+  font-weight: 600;
+}
+.real-controls .real-swatches button {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  aspect-ratio: 1;
+  flex: none;
+  padding: 0;
+  border-radius: 50%;
+}
+.real-controls button.is-danger {
+  color: #fff;
+  background: rgba(250, 92, 92, .72);
+  border-color: transparent;
+}
+.real-control-label {
+  font-size: 8px;
+  color: rgba(255, 255, 255, .48);
+}
+.real-demo-note {
+  font-size: 8.5px;
+  color: rgba(255, 255, 255, .52);
+}
+
+.real-control-block--sliders {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-items: center;
+}
+.real-range-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.real-range-field label,
+.real-range-field > span:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: rgba(255, 255, 255, .58);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.real-range-field b {
+  color: #fff;
+  font-weight: 600;
+}
+.real-range-field input[type="range"] {
+  width: 100%;
+  accent-color: var(--demo-accent);
+  cursor: pointer;
+}
+.real-range-field--swatches {
+  align-items: flex-end;
+}
+
+/* Interactive Floating Island toggle inside States section */
+.states-toggle {
+  margin: 26px auto 0;
+  padding: 4px;
+  width: fit-content;
+  display: inline-flex;
+  gap: 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  background: rgba(5, 8, 20, .54);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+.states-toggle button {
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--body);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .2s var(--ease), color .2s var(--ease);
+}
+.states-toggle button.is-active {
+  background: #fff;
+  color: #06070e;
+}
+.state__art {
+  background:
+    radial-gradient(ellipse 75% 85% at 50% 0%, rgba(60, 193, 246, .26), rgba(29, 98, 215, .14) 55%, rgba(6, 10, 22, .12) 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, .09);
+}
+.state__menubar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 13px;
+  background: rgba(255, 255, 255, .11);
+  border-bottom: 1px solid rgba(255, 255, 255, .10);
+}
+.mini__peek-dots {
+  position: absolute;
+  inset: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.mini__peek-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4a9efa;
+  box-shadow: 0 0 6px rgba(74, 158, 250, .8);
+}
+.mini__peek-dots em {
+  width: 14px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .75);
+}
+.mini__expanded-glow {
+  position: absolute;
+  inset: 14px 12px 12px;
+  border-radius: 5px;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(74, 158, 250, .28), transparent 65%),
+    rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .09);
+}
+
+@media (max-width: 900px) {
+  .stories .story,
+  .stories .story:nth-child(even) {
+    grid-template-columns: 1fr;
+  }
+  .stage-sim {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .stage-sim__sep {
+    width: 100%;
+    height: 1px;
+  }
+  .real-control-block--sliders {
+    grid-template-columns: 1fr 1fr;
+  }
+  .real-range-field--swatches {
+    grid-column: 1 / -1;
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 560px) {
+  .brew-pill {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .real-agent-toggles--seven {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .real-control-block--sliders {
+    grid-template-columns: 1fr;
+  }
+}
+

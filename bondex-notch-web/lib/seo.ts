@@ -4,8 +4,9 @@ export { SITE_URL };
 export const SITE_NAME = 'Bondex Notch';
 export const SITE_TITLE = "Bondex Notch — Your Mac's notch, finally useful";
 export const SITE_DESCRIPTION =
-  'Bondex Notch is a native macOS utility for music, focus, meetings, captures, ' +
-  'coding agents, files and system status—all inside your Mac’s notch.';
+  'Bondex Notch is a free, open-source native macOS utility with Liquid Glass, ' +
+  'Floating Island, 7 AI coding agents, hardware HUDs, audio & mic controls, ' +
+  'Camera Mirror, music scrubbing, captures, clipboard and drop shelf.';
 
 export const websiteJsonLd = {
   '@context': 'https://schema.org',
@@ -38,14 +39,14 @@ export const softwareApplicationJsonLd = {
     url: `${SITE_URL}/#pricing`,
   },
   featureList: [
-    'Music and browser playback controls',
-    'Coding agent activity',
-    'Claude Code and Codex usage, limits and spend',
-    'Quick Capture and clipboard history',
-    'Focus timer and upcoming meetings',
-    'Wellness buddy with break and water reminders',
-    'Smart profiles and custom live activities',
-    'System metrics, file activity and drop shelf',
+    'Liquid Glass and Floating Island macOS notch UI',
+    '7 AI coding agents with official logos, overlapping logo stack and click-to-focus',
+    'Claude Code, Codex and Antigravity local usage, limits and spend charts',
+    'Dynamic-Island hardware HUDs for Volume, Brightness, Bluetooth, DND, Mic Mute and Keep Awake',
+    'Pre-meeting Camera Mirror with framing and microphone mute controls',
+    'Music, Spotify and zero-setup browser audio controls with timeline scrubbing',
+    'Quick Capture with on-device Apple Intelligence tags and Smart Clipboard history',
+    'Drop shelf with Quick Look, AirDrop and macOS Share Sheet',
   ],
 };
 

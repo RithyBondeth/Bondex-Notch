@@ -1,56 +1,99 @@
 'use client';
 
 import Image from 'next/image';
-import { type CSSProperties, type HTMLAttributes, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type HTMLAttributes, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import AppPanel, { AudioBars, EventIcon, NOTCH_WIDTH } from './AppPanel';
 import BuddyMascot from './BuddyMascot';
-import { AgentOrb } from './marks';
-import { agentTint, buddyDuration, clockString } from './model';
+import { PrivacyMarks } from './HardwareControls';
+import { AgentLogoStack, AgentOrb } from './marks';
+import {
+  type PrivacyActivityState, type SystemHUDPresentation,
+  agentTint, buddyDuration, clockString, privacyLabel, systemHUDShowsRail, systemHUDTint,
+} from './model';
+import { buildNotchPath } from './notchPath';
 import Sym from './Symbol';
 import { type Demo, type NotchEvent, type WorkingAgent, EVENT_KINDS } from './useDemo';
 
-/* The panel's silhouette in its three sizes, as NotchRootView draws it: flush
-   with the top edge, concave fillets where it meets the menu bar, and a peek
-   that is a strip either side of the camera housing — never over it. */
+/* The panel silhouette drawn as ONE continuous G2 cubic Bézier NotchShape
+   (matching NotchShape.swift) — Liquid Glass, gradients, glows, and rim light
+   all follow the exact same path with zero pseudo-element seams. */
 
 export type SurfaceState = 'collapsed' | 'peek' | 'expanded';
 
 export type Peek =
+  | { kind: 'systemHUD'; hud: SystemHUDPresentation }
+  | { kind: 'privacy'; privacy: PrivacyActivityState }
   | { kind: 'banner'; event: NotchEvent }
-  | { kind: 'agent'; agents: WorkingAgent[] }
+  | { kind: 'agent'; agents: WorkingAgent[]; needsAttention: boolean }
   | { kind: 'focus' }
   | { kind: 'meeting' }
   | { kind: 'buddy' }
   | { kind: 'live' }
   | { kind: 'media' };
 
-/** `NotchViewModel.peekContent`, in its order of precedence. */
 export function peekFor(demo: Demo): Peek | null {
+  if (demo.systemHUD) return { kind: 'systemHUD', hud: demo.systemHUD };
+  if (demo.privacy.cameraActive || demo.privacy.microphoneActive) {
+    return { kind: 'privacy', privacy: demo.privacy };
+  }
   if (demo.banner) return { kind: 'banner', event: demo.banner };
-  if (demo.agents.some((agent) => agent.attention)) return { kind: 'agent', agents: demo.agents };
-  if (demo.focus) return { kind: 'focus' };
-  if (demo.meeting && demo.meetingIn > 0) return { kind: 'meeting' };
-  if (demo.buddyNeedsBreak && demo.isEnabled('buddy')) return { kind: 'buddy' };
-  if (demo.build && demo.isEnabled('live')) return { kind: 'live' };
-  if (demo.agents.length > 0) return { kind: 'agent', agents: demo.agents };
-  if (demo.music.playing && demo.isEnabled('music')) return { kind: 'media' };
-  return null;
+  if (demo.hasAttention) return { kind: 'agent', agents: demo.agents, needsAttention: true };
+
+  switch (demo.resolvedLivePeekSource) {
+    case 'focus': return { kind: 'focus' };
+    case 'meeting': return { kind: 'meeting' };
+    case 'buddy': return { kind: 'buddy' };
+    case 'live': return { kind: 'live' };
+    case 'agent': return { kind: 'agent', agents: demo.agents, needsAttention: false };
+    case 'media': return { kind: 'media' };
+    default: return null;
+  }
 }
 
-/** `NotchGeometry`: every peek is the notch plus two wings. */
-function peekWidth(peek: Peek) {
+function peekWidth(peek: Peek, isFloating: boolean) {
+  const base = isFloating ? 190 : NOTCH_WIDTH;
   switch (peek.kind) {
-    case 'banner': return Math.max(NOTCH_WIDTH + 300, 440);
+    case 'systemHUD':
+    case 'privacy': return Math.max(base + 240, 380);
+    case 'banner': return Math.max(base + 300, 440);
     case 'live':
-    case 'meeting': return Math.max(NOTCH_WIDTH + 260, 400);
-    case 'focus': return Math.max(NOTCH_WIDTH + 165, 310);
-    case 'buddy': return Math.max(NOTCH_WIDTH + 220, 360);
-    case 'agent': return Math.max(NOTCH_WIDTH + 120 + (peek.agents.length - 1) * 50, 240);
-    case 'media': return Math.max(NOTCH_WIDTH + 120, 240);
+    case 'meeting': return Math.max(base + 260, 400);
+    case 'focus': return Math.max(base + 96, 260);
+    case 'buddy': return Math.max(base + 152, 320);
+    case 'agent': {
+      const count = Math.max(peek.agents.length, 1);
+      const wing = peek.needsAttention ? 68 : count === 1 ? 42 : 64;
+      return Math.max(base + wing * 2, 236);
+    }
+    case 'media':
+      return isFloating ? Math.max(base + 116, 306) : Math.max(base + 72, 236);
+  }
+}
+
+function peekGlowColor(demo: Demo, peek: Peek | null): string {
+  if (!peek) return demo.ambientAccentHex;
+  switch (peek.kind) {
+    case 'systemHUD': return systemHUDTint(peek.hud);
+    case 'banner': return EVENT_KINDS[peek.event.kind].tint;
+    case 'agent': return peek.needsAttention ? '#ffb838' : (peek.agents[0] ? agentTint(peek.agents[0].id) : demo.accentHex);
+    case 'meeting': return '#4a9efa';
+    case 'buddy': return '#57cc8f';
+    case 'privacy': return peek.privacy.cameraActive ? '#40d17a' : '#ff9429';
+    case 'media': return demo.track.ambientHex;
+    default: return demo.accentHex;
   }
 }
 
 const NOTCH_HEIGHT = 32;
+const FLARE_RADIUS = 11;
+
+interface ShapeValues {
+  w: number;
+  h: number;
+  flare: number;
+  r: number;
+  topR: number;
+}
 
 export default function NotchSurface({
   demo,
@@ -64,15 +107,23 @@ export default function NotchSurface({
   onClose: () => void;
   onDropFiles?: (names: string[]) => void;
 } & HTMLAttributes<HTMLDivElement>) {
+  const rimGradId = useId();
+  const clipId = useId();
   const panel = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const clipRef = useRef<HTMLDivElement>(null);
+  const rimSvgRef = useRef<SVGSVGElement>(null);
+  const clipPathRef = useRef<SVGPathElement>(null);
+  const rimPathRef = useRef<SVGPathElement>(null);
+
   const [panelHeight, setPanelHeight] = useState<number | null>(null);
   const [dropTargeted, setDropTargeted] = useState(false);
+
   const peek = peekFor(demo);
   const shownState: SurfaceState = state === 'peek' && !peek ? 'collapsed' : state;
+  const isFloating = demo.silhouette === 'floating';
+  const isGlass = demo.panelStyle === 'glass';
 
-  /* The expanded panel is as tall as its content, measured. The panel keeps
-     its full width inside the clip throughout, so the silhouette growing
-     around it only reveals it and never reflows it. */
   useEffect(() => {
     const element = panel.current;
     if (!element) return;
@@ -83,11 +134,138 @@ export default function NotchSurface({
     return () => observer.disconnect();
   }, []);
 
-  const size = shownState === 'expanded'
-    ? { width: demo.panelWidth, height: panelHeight ?? 260, radius: 20 }
+  const currentPeekWidth = peek ? peekWidth(peek, isFloating) : NOTCH_WIDTH;
+  const bottomR = shownState === 'expanded'
+    ? demo.cornerRadius
     : shownState === 'peek' && peek
-      ? { width: peekWidth(peek), height: NOTCH_HEIGHT, radius: 15 }
-      : { width: NOTCH_WIDTH, height: NOTCH_HEIGHT, radius: 10 };
+      ? (isFloating ? NOTCH_HEIGHT / 2 : 14)
+      : (isFloating ? NOTCH_HEIGHT / 2 : 10);
+  const target: ShapeValues = shownState === 'expanded'
+    ? { w: demo.panelWidth, h: panelHeight ?? 260, flare: isFloating ? 0 : FLARE_RADIUS, r: bottomR, topR: isFloating ? bottomR : 0 }
+    : shownState === 'peek' && peek
+      ? { w: currentPeekWidth, h: NOTCH_HEIGHT, flare: isFloating ? 0 : FLARE_RADIUS, r: bottomR, topR: isFloating ? bottomR : 0 }
+      : { w: isFloating ? 190 : NOTCH_WIDTH, h: NOTCH_HEIGHT, flare: isFloating ? 0 : FLARE_RADIUS, r: bottomR, topR: isFloating ? bottomR : 0 };
+
+  // Frozen initial geometry so React re-renders (e.g., 1s clock ticks) never
+  // overwrite imperative rAF spring attributes mid-transition.
+  const [mountSnapshot] = useState(() => {
+    const geom = buildNotchPath(target.w, target.h, target.flare, target.r, isFloating, target.topR);
+    return {
+      geom,
+      bodyStyle: { width: geom.totalWidth, height: geom.height } as CSSProperties,
+      clipStyle: { clipPath: `path("${geom.fillPath}")` } as CSSProperties,
+    };
+  });
+
+  // Spring-driven silhouette morphing (direct DOM mutation, zero React re-renders per frame).
+  const currentRef = useRef<ShapeValues>(target);
+  const velocityRef = useRef<ShapeValues>({ w: 0, h: 0, flare: 0, r: 0, topR: 0 });
+  const targetRef = useRef<ShapeValues>(target);
+  const isFloatingRef = useRef(isFloating);
+  const frameRef = useRef(0);
+  const mountedRef = useRef(false);
+
+  const applyGeometry = (vals: ShapeValues, floating: boolean) => {
+    const geom = buildNotchPath(vals.w, vals.h, vals.flare, vals.r, floating, vals.topR);
+    const body = bodyRef.current;
+    const clip = clipRef.current;
+    const svg = rimSvgRef.current;
+    const clipPath = clipPathRef.current;
+    const rim = rimPathRef.current;
+    if (body) {
+      body.style.width = `${geom.totalWidth}px`;
+      body.style.height = `${geom.height}px`;
+    }
+    if (clip) {
+      clip.style.clipPath = `path("${geom.fillPath}")`;
+    }
+    if (svg) {
+      svg.setAttribute('width', String(geom.totalWidth));
+      svg.setAttribute('height', String(geom.height));
+      svg.setAttribute('viewBox', `0 0 ${geom.totalWidth} ${geom.height}`);
+    }
+    if (clipPath) {
+      clipPath.setAttribute('d', geom.fillPath);
+    }
+    if (rim) {
+      rim.setAttribute('d', geom.rimPath);
+    }
+  };
+
+  useLayoutEffect(() => {
+    targetRef.current = target;
+    isFloatingRef.current = isFloating;
+
+    const reducedMotion = typeof window !== 'undefined'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (!mountedRef.current || reducedMotion) {
+      mountedRef.current = true;
+      currentRef.current = { ...target };
+      velocityRef.current = { w: 0, h: 0, flare: 0, r: 0, topR: 0 };
+      applyGeometry(target, isFloating);
+      return;
+    }
+
+    // Framerate-independent fixed sub-step spring tuned to macOS SwiftUI Motion.panel.
+    const stiffness = 420;
+    const damping = 32;
+    const SUB_DT = 0.004;
+    let lastTime = performance.now();
+
+    const step = (now: number) => {
+      const frameDt = Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.064);
+      lastTime = now;
+
+      const cur = currentRef.current;
+      const vel = velocityRef.current;
+      const tgt = targetRef.current;
+      const steps = Math.max(1, Math.ceil(frameDt / SUB_DT));
+      const dt = frameDt / steps;
+
+      for (let i = 0; i < steps; i++) {
+        (['w', 'h', 'flare', 'r', 'topR'] as const).forEach((key) => {
+          const force = (tgt[key] - cur[key]) * stiffness - vel[key] * damping;
+          vel[key] += force * dt;
+          cur[key] += vel[key] * dt;
+        });
+      }
+
+      let settled = true;
+      (['w', 'h', 'flare', 'r', 'topR'] as const).forEach((key) => {
+        if (Math.abs(tgt[key] - cur[key]) > 0.12 || Math.abs(vel[key]) > 0.3) {
+          settled = false;
+        } else {
+          cur[key] = tgt[key];
+          vel[key] = 0;
+        }
+      });
+
+      applyGeometry(cur, isFloatingRef.current);
+
+      if (!settled) {
+        frameRef.current = requestAnimationFrame(step);
+      } else {
+        frameRef.current = 0;
+      }
+    };
+
+    if (!frameRef.current) {
+      frameRef.current = requestAnimationFrame(step);
+    }
+  }, [target.w, target.h, target.flare, target.r, target.topR, isFloating]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => {
+    if (frameRef.current) {
+      cancelAnimationFrame(frameRef.current);
+      frameRef.current = 0;
+    }
+  }, []);
+
+  const { geom: mountGeom, bodyStyle: mountBodyStyle, clipStyle: mountClipStyle } = mountSnapshot;
+  const rimTint = shownState === 'peek' && peek ? peekGlowColor(demo, peek) : demo.ambientAccentHex;
+  const isHud = shownState === 'peek' && peek?.kind === 'systemHUD';
+  const rimStrokeWidth = dropTargeted ? 1.8 : (isHud || demo.hasAttention ? 1.25 : 1.05);
 
   return (
     <div
@@ -95,44 +273,207 @@ export default function NotchSurface({
       className={`ap-surface${rest.className ? ` ${rest.className}` : ''}`}
       data-state={shownState}
       data-style={demo.panelStyle}
+      data-silhouette={demo.silhouette}
+      data-attention={demo.hasAttention || undefined}
+      data-hud={isHud ? 'true' : undefined}
       data-drop={dropTargeted || undefined}
-      style={{ '--accent': demo.accentHex, ...rest.style } as CSSProperties}
+      style={{
+        '--accent': demo.accentHex,
+        '--ambient': demo.ambientAccentHex,
+        '--rim-tint': rimTint,
+        ...rest.style,
+      } as CSSProperties}
       onDragOver={onDropFiles ? (event) => { event.preventDefault(); setDropTargeted(true); } : undefined}
       onDragLeave={onDropFiles ? () => setDropTargeted(false) : undefined}
       onDrop={onDropFiles ? (event) => {
         event.preventDefault();
         setDropTargeted(false);
-        onDropFiles(Array.from(event.dataTransfer.files).map((file) => file.name));
+        const files = Array.from(event.dataTransfer.files).map((file) => file.name);
+        if (files.length > 0) onDropFiles(files);
+        else {
+          const text = event.dataTransfer.getData('text/plain').trim();
+          if (text) onDropFiles([text.slice(0, 32)]);
+        }
       } : undefined}
     >
       <div
+        ref={bodyRef}
         className="ap-surface__body"
-        style={{ width: size.width, height: size.height, borderRadius: `0 0 ${size.radius}px ${size.radius}px` }}
+        style={mountBodyStyle}
       >
-        <span className="ap-surface__rim" aria-hidden="true" />
-        <div className="ap-surface__clip">
+        <div
+          ref={clipRef}
+          className="ap-surface__clip"
+          style={mountClipStyle}
+        >
           <div className="ap-surface__peek" aria-hidden={shownState !== 'peek'}>
-            {peek && <PeekContent demo={demo} peek={peek} width={peekWidth(peek)} />}
+            {peek && <PeekContent demo={demo} peek={peek} width={currentPeekWidth} isFloating={isFloating} />}
           </div>
           <div className="ap-surface__panel" ref={panel} aria-hidden={shownState !== 'expanded'} inert={shownState !== 'expanded'}>
             <AppPanel demo={demo} onClose={onClose} />
           </div>
         </div>
+
+        {/* Exact clipped inner-stroke rim hugging the G2 concave fillets & squircle bottom corners */}
+        <svg
+          ref={rimSvgRef}
+          className="ap-surface__rim-svg"
+          width={mountGeom.totalWidth}
+          height={mountGeom.height}
+          viewBox={`0 0 ${mountGeom.totalWidth} ${mountGeom.height}`}
+          fill="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <clipPath id={clipId}>
+              <path ref={clipPathRef} d={mountGeom.fillPath} />
+            </clipPath>
+            <linearGradient id={rimGradId} x1="0" y1="0" x2="0" y2="1">
+              {dropTargeted ? (
+                <>
+                  <stop offset="0%" stopColor={demo.accentHex} stopOpacity="0.95" />
+                  <stop offset="100%" stopColor={demo.accentHex} stopOpacity="0.95" />
+                </>
+              ) : isHud || demo.hasAttention ? (
+                <>
+                  <stop offset="0%" stopColor="#ffffff" stopOpacity={isFloating ? '0.28' : '0.04'} />
+                  <stop offset="38%" stopColor={rimTint} stopOpacity="0.45" />
+                  <stop offset="100%" stopColor={rimTint} stopOpacity="0.72" />
+                </>
+              ) : (
+                <>
+                  <stop offset="0%" stopColor="#ffffff" stopOpacity={isFloating ? '0.32' : (isGlass ? '0.06' : '0.04')} />
+                  <stop offset="46%" stopColor={rimTint} stopOpacity={isGlass || isFloating ? '0.22' : '0.14'} />
+                  <stop offset="86%" stopColor="#ffffff" stopOpacity={isGlass || isFloating ? '0.24' : '0.18'} />
+                  <stop offset="100%" stopColor={rimTint} stopOpacity={isGlass || isFloating ? '0.42' : '0.30'} />
+                </>
+              )}
+            </linearGradient>
+          </defs>
+          <path
+            ref={rimPathRef}
+            d={mountGeom.rimPath}
+            clipPath={`url(#${clipId})`}
+            stroke={`url(#${rimGradId})`}
+            strokeWidth={rimStrokeWidth * 2}
+            strokeLinecap="butt"
+            strokeLinejoin="round"
+          />
+        </svg>
       </div>
-      <span className="ap-surface__camera" aria-hidden="true" />
+      {!isFloating && <span className="ap-surface__camera" aria-hidden="true" />}
     </div>
   );
 }
 
 /* ── PeekView ────────────────────────────────────────────── */
 
-function PeekContent({ demo, peek, width }: { demo: Demo; peek: Peek; width: number }) {
-  const wing = (width - NOTCH_WIDTH) / 2;
+function systemHUDSymbol(hud: SystemHUDPresentation): string {
+  if (hud.symbolName) return hud.symbolName;
+  switch (hud.kind) {
+    case 'volume':
+      if (hud.isMuted || hud.level <= 0.001) return 'speaker.slash.fill';
+      if (hud.level < 0.34) return 'speaker.wave.1.fill';
+      if (hud.level < 0.67) return 'speaker.wave.2.fill';
+      return 'speaker.wave.3.fill';
+    case 'brightness':
+      return hud.level < 0.35 ? 'sun.min.fill' : 'sun.max.fill';
+    case 'keyboardBrightness': return 'keyboard.fill';
+    case 'battery': return hud.isActive ? 'bolt.fill' : 'battery.100percent';
+    case 'bluetooth': return 'dot.radiowaves.left.and.right';
+    case 'focusMode': return hud.isActive ? 'moon.fill' : 'moon';
+    case 'capsLock': return 'capslock.fill';
+    case 'keepAwake': return hud.isActive ? 'cup.and.saucer.fill' : 'cup.and.saucer';
+    case 'microphone': return hud.isMuted ? 'mic.slash.fill' : 'mic.fill';
+  }
+}
+
+function systemHUDTitle(hud: SystemHUDPresentation): string {
+  switch (hud.kind) {
+    case 'volume': return hud.isMuted ? 'Muted' : 'Volume';
+    case 'brightness': return 'Brightness';
+    case 'keyboardBrightness': return 'Keys';
+    case 'battery': return hud.detail ?? (hud.isActive ? 'Charging' : 'Battery');
+    case 'bluetooth': return 'Bluetooth';
+    case 'focusMode': return 'Focus';
+    case 'capsLock': return 'Caps Lock';
+    case 'keepAwake': return 'Keep Awake';
+    case 'microphone': return hud.detail ?? 'Microphone';
+  }
+}
+
+function PeekContent({ demo, peek, width, isFloating }: { demo: Demo; peek: Peek; width: number; isFloating: boolean }) {
+  const centerWidth = isFloating ? 190 : NOTCH_WIDTH;
+  const wing = Math.max((width - centerWidth) / 2, 0);
   const accent = demo.accentHex;
+  const centersLeading = peek.kind === 'media' || peek.kind === 'focus' || peek.kind === 'agent';
+  const centersTrailing = peek.kind === 'media';
+
   let leading: React.ReactNode = null;
+  let center: React.ReactNode = null;
   let trailing: React.ReactNode = null;
 
   switch (peek.kind) {
+    case 'systemHUD': {
+      const { hud } = peek;
+      const tint = systemHUDTint(hud);
+      const pct = Math.round(Math.min(Math.max(hud.level, 0), 1) * 100);
+      leading = (
+        <span className="ap-hud-lead" style={{ '--tint': tint } as CSSProperties}>
+          <span className="ap-hud-lead__orb">
+            <Sym name={systemHUDSymbol(hud)} size={10.5} />
+          </span>
+          <small>{systemHUDTitle(hud)}</small>
+        </span>
+      );
+      if (systemHUDShowsRail(hud.kind)) {
+        const railValue = hud.isMuted ? 0 : Math.min(Math.max(hud.level, 0), 1);
+        trailing = (
+          <span className="ap-hud-meter" style={{ '--tint': tint } as CSSProperties}>
+            <span className="ap-hud-rail">
+              <i style={{ width: `${railValue * 100}%` }} />
+              {railValue > 0.01 && <u style={{ left: `calc(${railValue * 100}% - 2.5px)` }} />}
+            </span>
+            {hud.isMuted ? (
+              <b className="is-muted">MUTED</b>
+            ) : (
+              <b style={hud.kind === 'battery' && hud.isActive ? { color: tint } : undefined}>
+                {pct}<small>%</small>
+              </b>
+            )}
+          </span>
+        );
+      } else if (hud.kind === 'capsLock' || hud.kind === 'keepAwake' || hud.kind === 'microphone') {
+        const badgeText = hud.kind === 'capsLock'
+          ? (hud.isActive ? 'ON' : 'OFF')
+          : hud.kind === 'microphone'
+            ? (hud.isMuted ? 'MUTED' : 'LIVE')
+            : (hud.isActive ? (hud.detail ?? 'ON') : 'OFF');
+        const active = hud.kind === 'microphone' ? true : Boolean(hud.isActive);
+        trailing = (
+          <span className={`ap-hud-badge${active ? ' is-active' : ''}`} style={{ '--tint': tint } as CSSProperties}>
+            {badgeText}
+          </span>
+        );
+      } else {
+        const sub = hud.kind === 'bluetooth'
+          ? (hud.isActive ? 'Connected' : 'Disconnected')
+          : (hud.isActive ? 'On' : 'Off');
+        trailing = (
+          <span className="ap-peek__lines">
+            <b className="is-footnote">{hud.detail ?? systemHUDTitle(hud)}</b>
+            <small style={{ color: hud.isActive ? tint : 'var(--ap-tertiary)' }}>{sub}</small>
+          </span>
+        );
+      }
+      break;
+    }
+
+    case 'privacy':
+      leading = <PrivacyMarks state={peek.privacy} />;
+      trailing = <b className="ap-peek__privacy-label">{privacyLabel(peek.privacy)}</b>;
+      break;
+
     case 'banner': {
       const kind = EVENT_KINDS[peek.event.kind];
       leading = (
@@ -148,30 +489,33 @@ function PeekContent({ demo, peek, width }: { demo: Demo; peek: Peek; width: num
       );
       break;
     }
+
     case 'agent': {
-      const several = peek.agents.length > 1;
-      const columns: WorkingAgent[][] = [];
-      for (let index = 0; index < peek.agents.length; index += 2) columns.push(peek.agents.slice(index, index + 2));
-      leading = (
-        <span className="ap-peek__marks">
-          {peek.agents.map((agent) => <AgentOrb key={agent.id} id={agent.id} size={21} attention={agent.attention} />)}
-        </span>
-      );
-      trailing = (
-        <span className="ap-peek__clocks">
-          {columns.map((column, index) => (
-            <span key={index}>
-              {column.map((agent) => (
-                <b key={agent.id} className={several ? 'is-compact' : undefined} style={{ color: agent.attention ? 'var(--ap-attention)' : agentTint(agent.id) }}>
-                  {agent.attention ? 'Needs you' : clockString(demo.tick - agent.since)}
-                </b>
-              ))}
-            </span>
-          ))}
-        </span>
-      );
+      const agents = peek.agents;
+      leading = agents.length <= 1 && agents[0]
+        ? <AgentOrb id={agents[0].id} size={21} attention={agents[0].attention} />
+        : <AgentLogoStack agents={agents} />;
+
+      if (peek.needsAttention) {
+        trailing = <b className="ap-peek__attention">Needs you</b>;
+      } else if (agents.length === 1 && agents[0]) {
+        trailing = (
+          <b className="ap-peek__timer" style={{ color: agentTint(agents[0].id) }}>
+            {clockString(demo.tick - agents[0].since)}
+          </b>
+        );
+      } else {
+        const leadTint = agents[0] ? agentTint(agents[0].id) : accent;
+        trailing = (
+          <span className="ap-peek__active-count">
+            <i style={{ background: leadTint, boxShadow: `0 0 6px ${leadTint}` }} />
+            <b>{agents.length} active</b>
+          </span>
+        );
+      }
       break;
     }
+
     case 'focus':
       leading = (
         <span className="ap-peek__ring" style={{ color: accent }}>
@@ -181,9 +525,9 @@ function PeekContent({ demo, peek, width }: { demo: Demo; peek: Peek; width: num
       );
       trailing = <b className="ap-peek__value">{clockString(demo.focus?.remaining ?? 0)}</b>;
       break;
+
     case 'meeting':
       leading = <span className="ap-peek__icon" style={{ color: '#4a9efa' }}><Sym name="calendar.badge.clock" size={11} /></span>;
-      // Titles stay private in the peek by default: it may be on a shared screen.
       trailing = (
         <span className="ap-peek__lines">
           <b className="is-footnote">Upcoming meeting</b>
@@ -191,6 +535,7 @@ function PeekContent({ demo, peek, width }: { demo: Demo; peek: Peek; width: num
         </span>
       );
       break;
+
     case 'buddy':
       leading = (
         <span className="ap-peek__buddy">
@@ -204,6 +549,7 @@ function PeekContent({ demo, peek, width }: { demo: Demo; peek: Peek; width: num
         </span>
       );
       break;
+
     case 'live':
       leading = (
         <span className="ap-peek__ring ap-peek__ring--filled" style={{ color: accent }}>
@@ -217,21 +563,28 @@ function PeekContent({ demo, peek, width }: { demo: Demo; peek: Peek; width: num
         </span>
       );
       break;
+
     case 'media':
       leading = (
-        <span className="ap-peek__art">
+        <span
+          className={`ap-peek__art${demo.music.playing ? ' is-playing' : ''}`}
+          style={{ '--media-tint': demo.track.ambientHex } as CSSProperties}
+        >
           <Image src={demo.track.artwork} alt="" width={42} height={42} />
         </span>
       );
-      trailing = <AudioBars playing={demo.music.playing} tint={accent} />;
+      if (isFloating) {
+        center = <span className="ap-peek__floating-title">{demo.track.title}</span>;
+      }
+      trailing = <AudioBars playing={demo.music.playing} tint={demo.track.ambientHex} />;
       break;
   }
 
   return (
-    <div className="ap-peek" style={{ width, gridTemplateColumns: `${wing}px ${NOTCH_WIDTH}px ${wing}px` }}>
-      <span className="ap-peek__wing">{leading}</span>
-      <span aria-hidden="true" />
-      <span className="ap-peek__wing ap-peek__wing--trailing">{trailing}</span>
+    <div className="ap-peek" style={{ width, gridTemplateColumns: `${wing}px ${centerWidth}px ${wing}px` }}>
+      <span className={`ap-peek__wing${centersLeading ? ' is-centered' : ''}`}>{leading}</span>
+      <span className="ap-peek__center" aria-hidden={!center}>{center}</span>
+      <span className={`ap-peek__wing ap-peek__wing--trailing${centersTrailing ? ' is-centered' : ''}`}>{trailing}</span>
     </div>
   );
 }
