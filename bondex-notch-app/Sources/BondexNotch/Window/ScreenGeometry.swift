@@ -76,10 +76,39 @@ struct NotchGeometry: Equatable {
     /// collapsed state needs to draw (on real notches, nothing).
     let hasHardwareNotch: Bool
     let screenFrame: CGRect
+    /// Distance below the top of the screen when drawn as a floating capsule
+    /// on a non-notched display; always 0 when attached to the bezel.
+    let topInset: CGFloat
+
+    /// Clearance from the display's top edge in floating-island mode.
+    static let floatingTopInset: CGFloat = 7
+    /// Supported range for user camera-fit width calibration (points).
+    static let cameraFitWidthRange: ClosedRange<CGFloat> = -16...16
+    /// Supported range for user camera-fit height calibration (points).
+    static let cameraFitHeightRange: ClosedRange<CGFloat> = -4...4
+
+    var isFloatingCapsule: Bool { !hasHardwareNotch && topInset > 0 }
+
+    init(
+        notchSize: CGSize,
+        hasHardwareNotch: Bool,
+        screenFrame: CGRect,
+        topInset: CGFloat = 0
+    ) {
+        self.notchSize = notchSize
+        self.hasHardwareNotch = hasHardwareNotch
+        self.screenFrame = screenFrame
+        self.topInset = hasHardwareNotch ? 0 : max(topInset, 0)
+    }
 
     // MARK: Derivation
 
-    static func measure(screen: NSScreen) -> NotchGeometry {
+    static func measure(
+        screen: NSScreen,
+        silhouette: NotchSilhouette = .attached,
+        widthOffset: CGFloat = 0,
+        heightOffset: CGFloat = 0
+    ) -> NotchGeometry {
         let frame = screen.frame
 
         // `auxiliaryTopLeftArea` / `auxiliaryTopRightArea` are the usable menu
@@ -90,10 +119,16 @@ struct NotchGeometry: Equatable {
            let right = screen.auxiliaryTopRightArea {
             let width = frame.width - left.width - right.width
             if width > 1 {
+                let calibrated = calibrateCameraFit(
+                    baseSize: CGSize(width: width, height: screen.safeAreaInsets.top),
+                    widthOffset: widthOffset,
+                    heightOffset: heightOffset
+                )
                 return NotchGeometry(
-                    notchSize: CGSize(width: width, height: screen.safeAreaInsets.top),
+                    notchSize: calibrated,
                     hasHardwareNotch: true,
-                    screenFrame: frame
+                    screenFrame: frame,
+                    topInset: 0
                 )
             }
         }
@@ -106,7 +141,23 @@ struct NotchGeometry: Equatable {
                 height: syntheticNotchHeight(frame: frame, visibleFrame: screen.visibleFrame)
             ),
             hasHardwareNotch: false,
-            screenFrame: frame
+            screenFrame: frame,
+            topInset: silhouette == .floatingIsland ? Self.floatingTopInset : 0
+        )
+    }
+
+    /// Applies bounded camera-cutout calibration offsets so users on scaled
+    /// resolutions can align the panel to the physical notch with sub-point accuracy.
+    static func calibrateCameraFit(
+        baseSize: CGSize,
+        widthOffset: CGFloat,
+        heightOffset: CGFloat
+    ) -> CGSize {
+        let clampedW = min(max(widthOffset, cameraFitWidthRange.lowerBound), cameraFitWidthRange.upperBound)
+        let clampedH = min(max(heightOffset, cameraFitHeightRange.lowerBound), cameraFitHeightRange.upperBound)
+        return CGSize(
+            width: max(baseSize.width + clampedW, 120),
+            height: max(baseSize.height + clampedH, 24)
         )
     }
 
@@ -162,10 +213,10 @@ struct NotchGeometry: Equatable {
     }
 
     /// While media is playing: artwork on one side of the notch, the equaliser on
-    /// the other, and nothing else. Only as wide as those two need, so the strips
-    /// sit close to the notch rather than stranded at the far edges.
+    /// the other, and nothing else. Sized tightly so both hug the real notch
+    /// without leaving dead space between them and the camera cutout.
     var mediaPeekSize: CGSize {
-        CGSize(width: max(notchSize.width + 120, 240), height: peekHeight)
+        CGSize(width: max(notchSize.width + 72, 236), height: peekHeight)
     }
 
     // Every peek is a strip either side of the notch, and `PeekView` gives each
@@ -201,13 +252,13 @@ struct NotchGeometry: Equatable {
     var privacyPeekSize: CGSize { systemHUDPeekSize }
 
     var focusPeekSize: CGSize {
-        CGSize(width: max(notchSize.width + 165, 310), height: peekHeight)
+        CGSize(width: max(notchSize.width + 96, 260), height: peekHeight)
     }
 
     /// The buddy on the left and "Break time" with how long you have been at
     /// it on the right.
     var buddyPeekSize: CGSize {
-        CGSize(width: max(notchSize.width + 220, 360), height: peekHeight)
+        CGSize(width: max(notchSize.width + 152, 320), height: peekHeight)
     }
 
     /// Same wings as live progress: a title line and "In 7 min".
@@ -220,24 +271,24 @@ struct NotchGeometry: Equatable {
         max((width - notchSize.width) / 2, 0)
     }
 
-    /// While agents are working: a mark for each one on the left, and their
-    /// clocks on the right.
+    /// While agents are working: one orb + elapsed clock for a single agent, or
+    /// a tidy overlapping logo stack (capped at 3) + a single-line readout
+    /// ("2 active" / "3 active" / "Needs you") when multiple agents run at once.
     ///
-    /// Sized from the count rather than fixed at the worst case. One agent needs
-    /// about as much room as playback does; three would be stranded at the far
-    /// edges of a strip wide enough for three if it never shrank back. The width
-    /// changing as a second agent starts is not a glitch — it is the panel
-    /// growing to hold something that genuinely arrived, and the spring animates
-    /// it like any other state change.
-    ///
-    /// Each extra agent adds 25pt a side: one more 21pt mark and its gap on the
-    /// left, which is also more than half a column of small clocks needs on the
-    /// right, since those stack two to a column.
-    static let agentPeekGrowth: CGFloat = 50
-
-    func agentPeekSize(agents: Int) -> CGSize {
-        let extra = CGFloat(max(agents - 1, 0)) * Self.agentPeekGrowth
-        return CGSize(width: max(notchSize.width + 120 + extra, 240), height: peekHeight)
+    /// Keeping multi-agent peeks to a fixed, bounded wing prevents the notch
+    /// from stretching wide or stacking messy multi-colored clocks; full per-agent
+    /// details and timers live one hover away in the expanded overlay.
+    func agentPeekSize(agents: Int, needsAttention: Bool = false) -> CGSize {
+        let count = max(agents, 1)
+        let wing: CGFloat
+        if needsAttention {
+            wing = 68
+        } else if count == 1 {
+            wing = 42
+        } else {
+            wing = 64
+        }
+        return CGSize(width: max(notchSize.width + wing * 2, 236), height: peekHeight)
     }
 
     /// - Parameter peek: what the peek is carrying, which is the only thing that
@@ -254,7 +305,8 @@ struct NotchGeometry: Equatable {
             case .buddy: return buddyPeekSize
             case .media: return mediaPeekSize
             case .live: return livePeekSize
-            case .agent(let agents): return agentPeekSize(agents: agents)
+            case .agent(let agents, let needsAttention):
+                return agentPeekSize(agents: agents, needsAttention: needsAttention)
             case .banner: return bannerPeekSize
             }
         case .expanded: return Self.expandedContentSize
@@ -312,7 +364,7 @@ struct NotchGeometry: Equatable {
         let window = windowSize
         return CGRect(
             x: (window.width - content.width) / 2,
-            y: window.height - content.height,
+            y: window.height - topInset - content.height,
             width: content.width,
             height: content.height
         )
@@ -341,11 +393,13 @@ struct NotchGeometry: Equatable {
         let rect = screenRect(ofSize: content)
         let padX: CGFloat = isExpanded ? 12 : 18
         let padY: CGFloat = isExpanded ? 12 : 4
+        // Include any floating top gap so throwing the cursor to the top row
+        // of the screen still triggers the floating island seamlessly.
         return CGRect(
             x: rect.minX - padX,
             y: rect.minY - padY,
             width: rect.width + padX * 2,
-            height: rect.height + padY
+            height: rect.height + padY + topInset
         )
     }
 }

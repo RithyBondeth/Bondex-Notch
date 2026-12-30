@@ -81,6 +81,7 @@ enum AgentSignalCommand: Equatable {
     }
 
     func run() -> Int32 {
+        let hostBundleID = AgentActivityService.hostAppBundleIdentifier()
         do {
             switch self {
             case .busy(let kind, let status):
@@ -95,21 +96,37 @@ enum AgentSignalCommand: Equatable {
                 switch enriched.action {
                 case .attention(let message):
                     try AgentActivityService.markNeedsAttention(
-                        kind, message: message, project: enriched.project
+                        kind,
+                        message: message,
+                        project: enriched.project,
+                        cwd: enriched.cwd,
+                        hostBundleIdentifier: hostBundleID
                     )
                 case .busy(let resolved):
                     try AgentActivityService.markBusy(
-                        kind, status: resolved, project: enriched.project
+                        kind,
+                        status: resolved,
+                        project: enriched.project,
+                        cwd: enriched.cwd,
+                        hostBundleIdentifier: hostBundleID
                     )
                 case .idle, .ignore:
                     try AgentActivityService.markBusy(
-                        kind, status: status, project: enriched.project
+                        kind,
+                        status: status,
+                        project: enriched.project,
+                        cwd: enriched.cwd,
+                        hostBundleIdentifier: hostBundleID
                     )
                 }
             case .idle(let kind):
                 try AgentActivityService.markIdle(kind)
             case .attention(let kind, let message):
-                try AgentActivityService.markNeedsAttention(kind, message: message)
+                try AgentActivityService.markNeedsAttention(
+                    kind,
+                    message: message,
+                    hostBundleIdentifier: hostBundleID
+                )
             case .hook(let kind):
                 let data = FileHandle.standardInput.readDataToEndOfFile()
                 let payload = AgentHookInput.parse(from: data)
@@ -119,19 +136,28 @@ enum AgentSignalCommand: Equatable {
                         kind,
                         status: status,
                         sessionID: payload.sessionID,
-                        project: payload.project
+                        project: payload.project,
+                        cwd: payload.cwd,
+                        hostBundleIdentifier: hostBundleID
                     )
                 case .attention(let message):
                     try AgentActivityService.markNeedsAttention(
                         kind,
                         message: message,
                         sessionID: payload.sessionID,
-                        project: payload.project
+                        project: payload.project,
+                        cwd: payload.cwd,
+                        hostBundleIdentifier: hostBundleID
                     )
                 case .idle:
                     try AgentActivityService.markIdle(kind, sessionID: payload.sessionID)
                 case .ignore:
                     break
+                }
+                // Antigravity parses hook stdout strictly as protojson; emit an
+                // empty JSON object so every event succeeds without warnings.
+                if kind == .antigravity {
+                    FileHandle.standardOutput.write(Data("{}\n".utf8))
                 }
             }
             return 0
@@ -157,19 +183,22 @@ enum AgentSignalCommand: Equatable {
             return AgentHookPayload(
                 action: .busy(status: status ?? fallback),
                 sessionID: parsed.sessionID,
-                project: parsed.project
+                project: parsed.project,
+                cwd: parsed.cwd
             )
         case .attention(let message):
             return AgentHookPayload(
                 action: .attention(message: message),
                 sessionID: parsed.sessionID,
-                project: parsed.project
+                project: parsed.project,
+                cwd: parsed.cwd
             )
         case .idle, .ignore:
             return AgentHookPayload(
                 action: .busy(status: fallback),
                 sessionID: parsed.sessionID,
-                project: parsed.project
+                project: parsed.project,
+                cwd: parsed.cwd
             )
         }
     }
@@ -191,16 +220,17 @@ struct AgentHookPayload: Equatable {
     var sessionID: String? = nil
     /// Repository/folder name derived from the hook's `cwd`.
     var project: String? = nil
+    /// Raw working directory path supplied by the hook, when valid.
+    var cwd: String? = nil
 }
 
 /// Turns an agent's hook JSON into a short, glanceable activity line.
 ///
-/// Claude Code, Codex and Gemini CLI all send `hook_event_name` on stdin, so
-/// one `--agent-hook` command serves every event. Gemini names the same
-/// moments differently (`BeforeTool` for `PreToolUse`, `AfterAgent` for
-/// `Stop`) and has its own tools; both are mapped here, from the hook and tool
-/// references Gemini CLI 0.55 ships. Parsing in Bondex avoids a jq dependency.
-/// Unknown tools still get a readable fallback.
+/// Claude Code and Codex send snake_case `hook_event_name` / `tool_name` /
+/// `tool_input` on stdin, while Antigravity sends camelCase protojson
+/// (`hookEventName`, `conversationId`, `workspacePaths`, `toolCall.name`,
+/// `toolCall.args`). One `--agent-hook` command serves every event without
+/// needing `jq`. Unknown tools still get a readable fallback.
 enum AgentHookInput {
     static func action(from data: Data) -> AgentHookAction {
         parse(from: data).action
@@ -208,56 +238,67 @@ enum AgentHookInput {
 
     static func parse(from data: Data) -> AgentHookPayload {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let event = object["hook_event_name"] as? String
+              let event = (object["hook_event_name"] as? String)
+                ?? (object["hookEventName"] as? String)
         else { return AgentHookPayload(action: .ignore) }
 
         let rawSessionID = (object["session_id"] as? String)
             ?? (object["sessionId"] as? String)
+            ?? (object["conversation_id"] as? String)
+            ?? (object["conversationId"] as? String)
+            ?? (object["generation_id"] as? String)
             ?? (object["thread_id"] as? String)
         let sessionID = AgentActivityService.sanitizeSessionID(rawSessionID)
-        let project = (object["cwd"] as? String).flatMap(AgentProjectName.name(fromPath:))
+
+        let rawCwd = clean(object["cwd"] as? String)
+            ?? clean((object["workspacePaths"] as? [String])?.first)
+            ?? clean((object["workspace_roots"] as? [String])?.first)
+        let cwd = rawCwd.flatMap { $0.hasPrefix("/") ? $0 : nil }
+        let project = cwd.flatMap(AgentProjectName.name(fromPath:))
+
+        let toolCall = object["toolCall"] as? [String: Any]
+        let toolName = (object["tool_name"] as? String) ?? (toolCall?["name"] as? String)
+        let toolInput = (object["tool_input"] as? [String: Any])
+            ?? (toolCall?["args"] as? [String: Any])
+            ?? [:]
 
         let resolved: AgentHookAction
         switch event {
-        case "PreToolUse", "BeforeTool":
-            if let tool = object["tool_name"] as? String {
-                let input = object["tool_input"] as? [String: Any] ?? [:]
+        case "PreToolUse", "preToolUse":
+            if let tool = toolName {
                 // Tools whose whole purpose is to hand the turn back to the user.
                 if let waiting = waitingMessage(tool: tool) {
                     resolved = .attention(message: waiting)
                 } else {
-                    resolved = .busy(status: status(tool: tool, input: input))
+                    resolved = .busy(status: status(tool: tool, input: toolInput))
                 }
             } else {
                 resolved = .busy(status: nil)
             }
-        case "PostToolUse", "AfterTool":
-            if let tool = object["tool_name"] as? String {
-                let input = object["tool_input"] as? [String: Any] ?? [:]
-                resolved = .busy(status: status(tool: tool, input: input))
+        case "PostToolUse", "postToolUse", "postToolUseFailure":
+            if let tool = toolName {
+                resolved = .busy(status: status(tool: tool, input: toolInput))
             } else {
                 resolved = .busy(status: nil)
             }
-        case "UserPromptSubmit", "BeforeAgent":
+        case "UserPromptSubmit", "PreInvocation", "PostInvocation", "beforeSubmitPrompt", "afterAgentThought":
             resolved = .busy(status: "Thinking")
         case "PermissionRequest":
-            // Claude Code is showing an approval dialog for this tool.
-            if let tool = object["tool_name"] as? String {
-                let input = object["tool_input"] as? [String: Any] ?? [:]
-                resolved = .attention(message: "Approve: \(status(tool: tool, input: input))")
+            // Claude Code or Codex is showing an approval dialog for this tool.
+            if let tool = toolName {
+                resolved = .attention(message: "Approve: \(status(tool: tool, input: toolInput))")
             } else {
                 resolved = .attention(message: "Needs your approval")
             }
         case "Notification":
             resolved = notificationAction(object)
         // StopFailure: the turn ended on an API error, which sends no Stop.
-        // AfterAgent is Gemini's end of a turn.
-        case "Stop", "StopFailure", "AfterAgent", "SessionEnd":
+        case "Stop", "StopFailure", "SessionEnd", "stop", "sessionEnd":
             resolved = .idle
         default:
             resolved = .ignore
         }
-        return AgentHookPayload(action: resolved, sessionID: sessionID, project: project)
+        return AgentHookPayload(action: resolved, sessionID: sessionID, project: project, cwd: cwd)
     }
 
     /// Claude Code's `Notification` hook covers several things, only some of
@@ -270,10 +311,6 @@ enum AgentHookInput {
             switch type {
             case "permission_prompt", "elicitation_dialog":
                 return .attention(message: message ?? "Needs your approval")
-            case "ToolPermission":
-                // Gemini's own message reads "Tool Shell requires execution";
-                // its details say what the tool is about to do.
-                return .attention(message: geminiApproval(object["details"] as? [String: Any]))
             default:
                 return .ignore
             }
@@ -287,30 +324,11 @@ enum AgentHookInput {
         return .attention(message: message)
     }
 
-    /// What a Gemini approval prompt is asking for, in the form Claude Code's
-    /// prompts take ("Approve: Running swift test").
-    private static func geminiApproval(_ details: [String: Any]?) -> String {
-        let details = details ?? [:]
-        let action: String?
-        switch details["type"] as? String {
-        case "exec":
-            action = clean(details["command"] as? String).flatMap { $0.isEmpty ? nil : "Running \($0)" }
-        case "edit":
-            action = clean(details["fileName"] as? String).flatMap { $0.isEmpty ? nil : "Editing \($0)" }
-        case "mcp":
-            let name = clean(details["toolDisplayName"] as? String) ?? clean(details["toolName"] as? String)
-            action = name.flatMap { $0.isEmpty ? nil : "Using \($0)" }
-        default:
-            action = clean(details["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        }
-        return action.map { "Approve: \($0)" } ?? "Needs your approval"
-    }
-
     private static func waitingMessage(tool: String) -> String? {
         switch tool {
-        case "AskUserQuestion", "ask_user":
+        case "AskUserQuestion", "ask_question":
             return "Has a question for you"
-        case "ExitPlanMode", "exit_plan_mode":
+        case "ExitPlanMode":
             return "Plan ready for review"
         case let name where name.hasPrefix("request_user_input"):
             return "Waiting for your input"
@@ -320,41 +338,51 @@ enum AgentHookInput {
     }
 
     private static func status(tool: String, input: [String: Any]) -> String {
-        if let description = clean(input["description"] as? String), !description.isEmpty {
+        if tool == "update_focus",
+           let focus = clean(input["focus"] as? String), !focus.isEmpty {
+            return focus
+        }
+        if let description = clean(input["description"] as? String)
+            ?? clean(input["toolSummary"] as? String),
+           !description.isEmpty {
             return description
         }
 
+        let filePath = (input["file_path"] as? String)
+            ?? (input["Path"] as? String)
+            ?? (input["TargetFile"] as? String)
+            ?? (input["AbsolutePath"] as? String)
+
         switch tool {
-        case "Bash", "run_shell_command":
-            guard let command = clean(input["command"] as? String), !command.isEmpty else {
+        case "Bash", "run_command", "Shell", "run_terminal_cmd":
+            let command = clean(input["command"] as? String)
+                ?? clean(input["CommandLine"] as? String)
+            guard let command, !command.isEmpty else {
                 return "Running a command"
             }
             return "Running \(command)"
         case "apply_patch":
             return patchStatus(input["command"] as? String) ?? "Editing code"
-        // Claude Code's file tools carry the path, which says far more than
-        // the tool's name.
-        case "Edit", "MultiEdit", "replace":
-            return fileStatus("Editing", path: input["file_path"] as? String)
-        case "Write", "write_file":
-            return fileStatus("Writing", path: input["file_path"] as? String)
-        case "Read", "read_file":
-            return fileStatus("Reading", path: input["file_path"] as? String)
-        case "read_many_files":
-            return "Reading files"
-        case "Grep", "Glob", "glob", "grep_search", "search_file_content":
+        // File tools carry the path, which says far more than the tool's name.
+        case "Edit", "MultiEdit", "edit_file", "replace_file_content", "multi_replace_file_content":
+            return fileStatus("Editing", path: filePath)
+        case "Write", "write_file", "write_to_file":
+            return fileStatus("Writing", path: filePath)
+        case "Read", "read_file", "view_file":
+            return fileStatus("Reading", path: filePath)
+        case "Grep", "Glob", "grep_search", "find_by_name":
             return "Searching the code"
-        case "list_directory":
+        case "list_dir":
             return "Looking through files"
-        case "WebSearch", "google_web_search":
+        case "WebSearch", "search_web":
             return "Searching the web"
-        case "WebFetch", "web_fetch":
+        case "WebFetch", "read_url_content":
             return "Reading the web"
         case "view_image":
-            return fileStatus("Inspecting", path: input["path"] as? String)
-        case "Agent", "spawn_agent":
+            return fileStatus("Inspecting", path: (input["path"] as? String) ?? filePath)
+        case "Agent", "spawn_agent", "invoke_subagent", "run_workflow":
             return "Delegating work"
-        case "update_plan", "TodoWrite", "write_todos":
+        case "update_plan", "TodoWrite", "update_steps":
             return "Updating the plan"
         default:
             let component = tool.split(separator: "__").last.map(String.init) ?? tool

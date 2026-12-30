@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The same orange/green language macOS uses for microphone and camera use,
@@ -89,6 +90,7 @@ struct ScrollingStack<Content: View>: View {
         } else {
             ScrollView(axis, showsIndicators: false) { stack }
                 .scrollBounceBehavior(.basedOnSize)
+                .modifier(DynamicScrollEdgeFade(axis: axis == .horizontal ? .horizontal : .vertical))
         }
     }
 
@@ -99,6 +101,70 @@ struct ScrollingStack<Content: View>: View {
         } else {
             VStack(spacing: spacing, content: content)
         }
+    }
+}
+
+/// Smoothly fades only the scroll edges where additional items lie beyond the
+/// visible viewport, so scrolled rows dissolve cleanly instead of ending in a
+/// hard clip line. At rest at the top/leading edge there is no top fade.
+private struct DynamicScrollEdgeFade: ViewModifier {
+    let axis: Axis
+    var length: CGFloat = 14
+
+    @State private var hasLeadingOverflow = false
+    @State private var hasTrailingOverflow = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct EdgeState: Equatable {
+        let leading: Bool
+        let trailing: Bool
+    }
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content
+                .onScrollGeometryChange(for: EdgeState.self) { geometry in
+                    let offset = axis == .vertical ? geometry.contentOffset.y : geometry.contentOffset.x
+                    let visible = axis == .vertical ? geometry.containerSize.height : geometry.containerSize.width
+                    let total = axis == .vertical ? geometry.contentSize.height : geometry.contentSize.width
+                    return EdgeState(
+                        leading: offset > 1.5,
+                        trailing: offset + visible < total - 1.5
+                    )
+                } action: { _, next in
+                    hasLeadingOverflow = next.leading
+                    hasTrailingOverflow = next.trailing
+                }
+                .mask { maskLayer }
+        } else {
+            content
+        }
+    }
+
+    private var maskLayer: some View {
+        let isVertical = axis == .vertical
+        return Rectangle()
+            .fill(.black)
+            .overlay(alignment: isVertical ? .top : .leading) {
+                edgeGradient(start: true)
+                    .opacity(hasLeadingOverflow ? 1 : 0)
+            }
+            .overlay(alignment: isVertical ? .bottom : .trailing) {
+                edgeGradient(start: false)
+                    .opacity(hasTrailingOverflow ? 1 : 0)
+            }
+            .compositingGroup()
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hasLeadingOverflow)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hasTrailingOverflow)
+    }
+
+    private func edgeGradient(start: Bool) -> some View {
+        let isVertical = axis == .vertical
+        let from: UnitPoint = isVertical ? (start ? .top : .bottom) : (start ? .leading : .trailing)
+        let to: UnitPoint = isVertical ? (start ? .bottom : .top) : (start ? .trailing : .leading)
+        return LinearGradient(colors: [.black, .clear], startPoint: from, endPoint: to)
+            .frame(width: isVertical ? nil : length, height: isVertical ? length : nil)
+            .blendMode(.destinationOut)
     }
 }
 
@@ -300,11 +366,20 @@ private enum AudioBarMetrics {
 
     /// Durations that share no common multiple, so the bars drift in and out of
     /// phase instead of visibly repeating in lockstep.
-    static let durations: [Double] = [0.62, 0.43, 0.78, 0.51]
+    static let durations: [Double] = [0.62, 0.43, 0.51, 0.78]
     static func duration(_ index: Int) -> Double { durations[index % durations.count] }
 
-    private static let restingScales: [CGFloat] = [0.24, 0.42, 0.18, 0.33]
+    private static let restingScales: [CGFloat] = [0.22, 0.40, 0.34, 0.20]
     static func resting(_ index: Int) -> CGFloat { restingScales[index % restingScales.count] }
+
+    /// Center-weighted musical peak envelope so inner bars rise higher than
+    /// outer bars, giving a balanced acoustic silhouette.
+    static func peak(_ index: Int, count: Int) -> CGFloat {
+        guard count > 1 else { return 1.0 }
+        let center = Double(count - 1) / 2.0
+        let normalizedDistance = abs(Double(index) - center) / max(center, 1.0)
+        return CGFloat(0.74 + 0.26 * (1.0 - normalizedDistance * normalizedDistance))
+    }
 
     static func width(barCount: Int) -> CGFloat {
         CGFloat(barCount) * barWidth + CGFloat(max(barCount - 1, 0)) * spacing
@@ -333,6 +408,10 @@ private struct AudioBarLayers: NSViewRepresentable {
         view.update(tint: NSColor(tint), isAnimating: isAnimating)
     }
 
+    static func dismantleNSView(_ view: AudioBarView, coordinator: ()) {
+        view.tearDown()
+    }
+
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: AudioBarView, context: Context)
     -> CGSize? {
         CGSize(
@@ -345,18 +424,21 @@ private struct AudioBarLayers: NSViewRepresentable {
 final class AudioBarView: NSView {
 
     private var bars: [CALayer] = []
-    private var isAnimating = false
+    private var wantsAnimating = false
+    private var isRunningLayers = false
     private var tint: NSColor = .white
+    private var occlusionCancellable: AnyCancellable?
 
     init(barCount: Int) {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = false
 
-        for _ in 0..<barCount {
+        for index in 0..<barCount {
             let bar = CALayer()
             bar.cornerRadius = AudioBarMetrics.barWidth / 2
             bar.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            bar.setValue(AudioBarMetrics.resting(index), forKeyPath: "transform.scale.y")
             layer?.addSublayer(bar)
             bars.append(bar)
         }
@@ -367,11 +449,45 @@ final class AudioBarView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
+    func tearDown() {
+        occlusionCancellable?.cancel()
+        occlusionCancellable = nil
+        wantsAnimating = false
+        if isRunningLayers {
+            isRunningLayers = false
+            stop()
+        }
+    }
+
     override var intrinsicContentSize: NSSize {
         NSSize(
             width: AudioBarMetrics.width(barCount: bars.count),
             height: AudioBarMetrics.height
         )
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        occlusionCancellable?.cancel()
+        occlusionCancellable = nil
+        if let window {
+            occlusionCancellable = NotificationCenter.default
+                .publisher(for: NSWindow.didChangeOcclusionStateNotification, object: window)
+                .sink { [weak self] _ in
+                    self?.syncAnimationState()
+                }
+        }
+        syncAnimationState()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        syncAnimationState()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        syncAnimationState()
     }
 
     override func layout() {
@@ -404,18 +520,30 @@ final class AudioBarView: NSView {
             CATransaction.commit()
         }
 
-        guard playing != isAnimating else { return }
-        isAnimating = playing
-        playing ? start() : stop()
+        wantsAnimating = playing
+        syncAnimationState()
+    }
+
+    private var isWindowExposed: Bool {
+        guard !isHiddenOrHasHiddenAncestor, let window else { return false }
+        return window.isVisible && window.occlusionState.contains(.visible)
+    }
+
+    private func syncAnimationState() {
+        let shouldRun = wantsAnimating && isWindowExposed
+        guard shouldRun != isRunningLayers else { return }
+        isRunningLayers = shouldRun
+        shouldRun ? start() : stop()
     }
 
     private func start() {
         for (index, bar) in bars.enumerated() {
             let resting = AudioBarMetrics.resting(index)
+            let peak = AudioBarMetrics.peak(index, count: bars.count)
 
             let pulse = CABasicAnimation(keyPath: "transform.scale.y")
             pulse.fromValue = resting
-            pulse.toValue = 1
+            pulse.toValue = peak
             pulse.duration = AudioBarMetrics.duration(index)
             pulse.autoreverses = true
             pulse.repeatCount = .infinity
@@ -442,39 +570,270 @@ final class AudioBarView: NSView {
 
 // MARK: - Meters
 
-/// Thin capsule meter used by the system widget.
+/// Thin capsule meter with subtle luminous gradient fill.
 struct MeterBar: View {
     var value: Double        // 0...1
     var tint: Color
     var height: CGFloat = 4
 
     var body: some View {
+        let clamped = min(max(value, 0), 1)
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.12))
+                Capsule().fill(Color.white.opacity(0.11))
                 Capsule()
-                    .fill(tint)
-                    .frame(width: max(proxy.size.width * min(max(value, 0), 1), value > 0 ? 3 : 0))
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.72), tint],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(proxy.size.width * clamped, clamped > 0 ? 3 : 0))
+                    .shadow(color: tint.opacity(clamped > 0 ? 0.28 : 0), radius: 3)
             }
         }
         .frame(height: height)
     }
 }
 
-/// Circular gauge for CPU/memory.
+/// Circular gauge for CPU/memory/focus with subtle luminous sweep gradient.
 struct ProgressRing: View {
     var value: Double
     var tint: Color
     var lineWidth: CGFloat = 4
 
     var body: some View {
+        let clamped = min(max(value, 0), 1)
         ZStack {
-            Circle().stroke(Color.white.opacity(0.12), lineWidth: lineWidth)
+            Circle().stroke(Color.white.opacity(0.10), lineWidth: lineWidth)
             Circle()
-                .trim(from: 0, to: min(max(value, 0), 1))
-                .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .trim(from: 0, to: clamped)
+                .stroke(
+                    AngularGradient(
+                        gradient: Gradient(colors: [tint.opacity(0.62), tint]),
+                        center: .center,
+                        startAngle: .degrees(0),
+                        endAngle: .degrees(360 * max(clamped, 0.05))
+                    ),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
                 .rotationEffect(.degrees(-90))
+                .shadow(color: tint.opacity(clamped > 0.01 ? 0.30 : 0), radius: 4)
         }
+    }
+}
+
+/// Smooth compact rolling sparkline with translucent vertical gradient fill
+/// and a luminous current-value endpoint dot.
+struct SparklineView: View {
+    var values: [Double]
+    var tint: Color
+    /// Optional fixed upper bound (e.g. `1.0` for 0–100% metrics). When nil,
+    /// scales dynamically to the sample peak with a minimum floor.
+    var maxValue: Double? = 1.0
+    var dynamicFloor: Double = 1.0
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            let points = normalizedPoints(width: width, height: height)
+
+            ZStack {
+                if points.count >= 2 {
+                    areaPath(points: points, height: height)
+                        .fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: tint.opacity(0.32), location: 0),
+                                    .init(color: tint.opacity(0.06), location: 0.78),
+                                    .init(color: .clear, location: 1)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+
+                    linePath(points: points)
+                        .stroke(
+                            LinearGradient(
+                                colors: [tint.opacity(0.42), tint],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
+                        )
+                        .shadow(color: tint.opacity(0.35), radius: 2.5)
+
+                    if let last = points.last {
+                        Circle()
+                            .fill(tint)
+                            .frame(width: 3.5, height: 3.5)
+                            .shadow(color: tint.opacity(0.75), radius: 3)
+                            .position(last)
+                    }
+                } else {
+                    // Quiet baseline until at least two samples arrive.
+                    Path { path in
+                        let y = height * 0.75
+                        path.move(to: CGPoint(x: 0, y: y))
+                        path.addLine(to: CGPoint(x: width, y: y))
+                    }
+                    .stroke(tint.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [2, 2.5]))
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func normalizedPoints(width: CGFloat, height: CGFloat) -> [CGPoint] {
+        guard values.count >= 2, width > 0, height > 0 else { return [] }
+        let peak = maxValue ?? max(values.max() ?? 0, dynamicFloor)
+        let denom = max(peak, 0.0001)
+        let topPad: CGFloat = 2.5
+        let bottomPad: CGFloat = 1.5
+        let usableHeight = max(height - topPad - bottomPad, 1)
+        let step = width / CGFloat(values.count - 1)
+
+        return values.enumerated().map { index, raw in
+            let clamped = min(max(raw / denom, 0), 1)
+            return CGPoint(
+                x: CGFloat(index) * step,
+                y: topPad + usableHeight * (1 - CGFloat(clamped))
+            )
+        }
+    }
+
+    private func linePath(points: [CGPoint]) -> Path {
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        for index in 1..<points.count {
+            let prev = points[index - 1]
+            let curr = points[index]
+            let midX = (prev.x + curr.x) / 2
+            path.addCurve(
+                to: curr,
+                control1: CGPoint(x: midX, y: prev.y),
+                control2: CGPoint(x: midX, y: curr.y)
+            )
+        }
+        return path
+    }
+
+    private func areaPath(points: [CGPoint], height: CGFloat) -> Path {
+        var path = linePath(points: points)
+        guard let first = points.first, let last = points.last else { return path }
+        path.addLine(to: CGPoint(x: last.x, y: height))
+        path.addLine(to: CGPoint(x: first.x, y: height))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Atmospheric blurred album-art backdrop layered inside media cards beneath
+/// a dark readability scrim, giving Music and Home cards genuine depth while
+/// keeping white typography crisp and accessible.
+struct MediaCardBackdrop: View {
+    var artwork: NSImage?
+    var tint: Color
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        GeometryReader { proxy in
+            ZStack {
+                shape.fill(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Theme.surfaceRaised.opacity(0.82), location: 0),
+                            .init(color: Theme.surfaceElevated.opacity(0.96), location: 0.48),
+                            .init(color: Color(white: 0.06), location: 1)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+
+                if let artwork, !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                    Image(nsImage: artwork)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width * 1.15, height: proxy.size.height * 1.15)
+                        .blur(radius: 30)
+                        .saturation(1.35)
+                        .opacity(0.28)
+                        .clipShape(shape)
+
+                    // Readability scrim: lets warm artwork colour breathe on
+                    // the left while guaranteeing crisp contrast under text and
+                    // transport controls.
+                    shape.fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.black.opacity(0.26), location: 0),
+                                .init(color: Color.black.opacity(0.54), location: 0.52),
+                                .init(color: Color.black.opacity(0.70), location: 1)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                }
+
+                shape.fill(
+                    RadialGradient(
+                        stops: [
+                            .init(color: tint.opacity(0.22), location: 0),
+                            .init(color: tint.opacity(0.06), location: 0.52),
+                            .init(color: .clear, location: 1)
+                        ],
+                        center: UnitPoint(x: 0.12, y: 0.18),
+                        startRadius: 4,
+                        endRadius: 240
+                    )
+                )
+
+                shape.fill(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(0.06), location: 0),
+                            .init(color: .clear, location: 0.28)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipShape(shape)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    /// Media card treatment with a masked, softly blurred album-art backdrop
+    /// and crisp specular rim lighting.
+    func notchMediaCard(padding: CGFloat = 11, artwork: NSImage?, tint: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        return self.padding(padding)
+            .background(MediaCardBackdrop(artwork: artwork, tint: tint))
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: tint.opacity(0.44), location: 0),
+                            .init(color: Color.white.opacity(0.14), location: 0.34),
+                            .init(color: Theme.hairline.opacity(0.48), location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.9
+                )
+            )
+            .shadow(color: .black.opacity(0.30), radius: 12, y: 5)
     }
 }
 
@@ -515,7 +874,14 @@ struct ArtworkView: View {
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.24), Color.white.opacity(0.08)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.9
+                    )
             )
         }
     }
@@ -524,7 +890,7 @@ struct ArtworkView: View {
 // MARK: - Controls
 
 /// Borderless icon button tuned for the panel: no focus ring, no blue tint,
-/// and a hover state that works in a non-key window.
+/// tactile hover lift, smooth SF Symbol transitions, and spring press physics.
 struct NotchButton: View {
     let systemImage: String
     var size: CGFloat = 13
@@ -532,6 +898,7 @@ struct NotchButton: View {
     var tint: Color = .white
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
     @FocusState private var isFocused: Bool
 
@@ -539,24 +906,38 @@ struct NotchButton: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(isProminent ? Color.black : tint)
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(isProminent ? Color.black : (isHovering ? Theme.primaryText : tint))
                 .frame(width: size + 15, height: size + 15)
-                .background(
-                    Circle().fill(
-                        isProminent
-                            ? AnyShapeStyle(tint)
-                            : AnyShapeStyle(Color.white.opacity(isHovering ? 0.15 : 0.055))
-                    )
-                )
+                .background {
+                    if isProminent {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [tint.opacity(0.95), tint],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .brightness(isHovering ? 0.06 : 0)
+                    } else {
+                        Circle().fill(Color.white.opacity(isHovering ? 0.16 : 0.06))
+                    }
+                }
                 .overlay(
                     Circle().stroke(
                         isFocused
                             ? Color.white.opacity(0.9)
-                            : Color.white.opacity(isProminent ? 0.16 : 0.06),
-                        lineWidth: isFocused ? 2 : 0.7
+                            : Color.white.opacity(isProminent ? 0.24 : (isHovering ? 0.18 : 0.07)),
+                        lineWidth: isFocused ? 2 : 0.75
                     )
                 )
-                .shadow(color: isProminent ? tint.opacity(0.16) : .clear, radius: 6)
+                .shadow(
+                    color: isProminent ? tint.opacity(isHovering ? 0.36 : 0.22) : .clear,
+                    radius: isHovering ? 9 : 6,
+                    y: isHovering ? 2 : 1
+                )
+                .scaleEffect(!reduceMotion && isHovering ? 1.05 : 1)
                 .contentShape(Circle())
                 .animation(Motion.hover, value: isHovering)
         }
@@ -569,14 +950,31 @@ struct NotchButton: View {
 /// Press feedback via `ButtonStyle` rather than a simultaneous `DragGesture`,
 /// so buttons inside scroll views or draggable shelf tiles never get stuck
 /// pressed when a gesture cancels or starts scrolling.
-private struct NotchPressButtonStyle: ButtonStyle {
+struct NotchPressButtonStyle: ButtonStyle {
+    var pressedScale: CGFloat = 0.9
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .scaleEffect(configuration.isPressed ? pressedScale : 1)
+            .brightness(configuration.isPressed ? -0.04 : 0)
             .animation(
-                reduceMotion ? .linear(duration: 0.08) : .spring(duration: 0.22, bounce: 0.35),
+                reduceMotion ? .linear(duration: 0.08) : Motion.interactive,
+                value: configuration.isPressed
+            )
+    }
+}
+
+/// Subtle tactile spring press for larger tiles, chips, and clickable rows.
+struct NotchTileButtonStyle: ButtonStyle {
+    var pressedScale: CGFloat = 0.97
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? pressedScale : 1)
+            .animation(
+                reduceMotion ? .linear(duration: 0.08) : Motion.interactive,
                 value: configuration.isPressed
             )
     }

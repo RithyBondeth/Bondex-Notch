@@ -1,3 +1,4 @@
+import BrewInstallPill from './BrewInstallPill';
 import { plans } from '@/content/site';
 import { GITHUB_REPO_URL } from '@/lib/public-config';
 
@@ -10,8 +11,8 @@ export default function Pricing() {
             <p className="label">Open source</p>
             <h2 className="title">Free and open source.</h2>
             <p className="lede">
-              Every feature, free for everyone under the MIT License. Read the
-              code, build it yourself, or download the ready-made app.
+              Every feature — Liquid Glass, 7 AI agents, hardware controls, Camera Mirror,
+              and Smart Profiles — free for everyone under the MIT License.
             </p>
           </header>
 
@@ -43,6 +44,9 @@ export default function Pricing() {
                     {plan.cta.label}
                   </a>
                 )}
+                <div className="plan__brew">
+                  <BrewInstallPill />
+                </div>
                 <div style={{ marginTop: '10px' }}>
                   <a
                     className="btn btn--block btn--ghost"

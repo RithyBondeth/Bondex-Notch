@@ -4,49 +4,88 @@ struct MusicWidget: View {
 
     @ObservedObject var environment: AppEnvironment
     @ObservedObject private var service: NowPlayingService
+    @ObservedObject private var audio: AudioRoutingService
     @ObservedObject private var settings: SettingsStore
     @Environment(\.isRenderingOffscreen) private var isRenderingOffscreen
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrubFraction: Double?
+    @State private var showRemainingTime = false
 
     init(environment: AppEnvironment) {
         self.environment = environment
         self.service = environment.nowPlaying
+        self.audio = environment.audioRouting
         self.settings = environment.settings
     }
 
     private var accent: Color { settings.effectiveAccentColor }
 
     var body: some View {
-        if let track = service.nowPlaying {
-            player(track)
-        } else if service.automationDenied {
-            EmptyStateView(
-                systemImage: "hand.raised.fill",
-                title: "Automation access needed",
-                subtitle: "System Settings › Privacy & Security › Automation,\nthen enable the players you use for Bondex Notch."
-            )
-        } else if let browser = service.blockedBrowser {
-            // The one thing the user has to do by hand for web media to appear.
-            // Saying nothing here is what "YouTube shows nothing" feels like,
-            // and explaining without a way to act on it is barely better.
-            BrowserAccessFixView(nowPlaying: service, browser: browser, accent: accent)
-        } else {
-            EmptyStateView(
-                systemImage: "music.note",
-                title: "Nothing playing",
-                subtitle: "Start something in Music, Spotify, or a browser tab."
-            )
+        VStack(spacing: 8) {
+            if let track = service.nowPlaying {
+                player(track)
+            } else if service.automationDenied {
+                EmptyStateView(
+                    systemImage: "hand.raised.fill",
+                    title: "Automation access needed",
+                    subtitle: "System Settings › Privacy & Security › Automation,\nthen enable the players you use for Bondex Notch."
+                )
+            } else if let browser = service.blockedBrowser {
+                // The one thing the user has to do by hand for web media to appear.
+                // Saying nothing here is what "YouTube shows nothing" feels like,
+                // and explaining without a way to act on it is barely better.
+                BrowserAccessFixView(
+                    nowPlaying: service,
+                    browser: browser,
+                    accent: accent,
+                    onOpenExtensionSetup: {
+                        environment.notch.collapse()
+                        environment.requestSettingsPage?(.widgets)
+                    }
+                )
+            } else {
+                EmptyStateView(
+                    systemImage: "music.note",
+                    title: "Nothing playing",
+                    subtitle: "Start something in Music, Spotify, or a browser tab."
+                )
+            }
+
+            if !audio.devices.isEmpty {
+                AudioOutputStrip(audio: audio, accent: accent)
+                    .notchCard(padding: Theme.compactCardPadding)
+            }
         }
     }
 
     private func player(_ track: NowPlaying) -> some View {
-        VStack(spacing: 8) {
-            HStack(alignment: .center, spacing: 10) {
-                ArtworkView(image: track.artwork, cornerRadius: 9, tint: accent)
-                    .frame(
-                        width: track.source.isBrowser ? 92 : 56,
-                        height: 56
-                    )
+        let mediaTint = ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
+        return VStack(spacing: 9) {
+            HStack(alignment: .center, spacing: 11) {
+                Button {
+                    if service.activateSourceApp() {
+                        environment.notch.collapse()
+                    }
+                } label: {
+                    ArtworkView(image: track.artwork, cornerRadius: 9, tint: mediaTint)
+                        .id(track.trackKey)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                        .frame(
+                            width: track.source.isBrowser ? 94 : 58,
+                            height: 58
+                        )
+                        .shadow(
+                            color: mediaTint.opacity(track.isPlaying ? 0.44 : 0.14),
+                            radius: track.isPlaying ? 14 : 6,
+                            y: track.isPlaying ? 5 : 2
+                        )
+                        .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.91)
+                        .animation(Motion.interactive, value: track.isPlaying)
+                        .animation(Motion.content(settings.motion), value: track.trackKey)
+                }
+                .buttonStyle(NotchTileButtonStyle(pressedScale: 0.95))
+                .help("Open \(track.source.displayName)")
+                .accessibilityLabel("Open \(track.source.displayName)")
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(track.title.isEmpty ? "Unknown Track" : track.title)
@@ -61,16 +100,17 @@ struct MusicWidget: View {
                             .font(.system(size: Theme.TextSize.body))
                             .foregroundStyle(Theme.secondaryText)
                             .lineLimit(1)
-                        sourceBadge(track)
+                        sourceBadge(track, tint: mediaTint)
                     }
                 }
             }
 
-            progress(track)
+            progress(track, tint: mediaTint)
 
-            HStack(spacing: 2) {
+            HStack(spacing: 4) {
                 if track.supportsTransport {
                     NotchButton(systemImage: "backward.fill", size: 11) {
+                        Haptics.tap()
                         service.previous()
                     }
                     .accessibilityLabel("Previous")
@@ -79,30 +119,43 @@ struct MusicWidget: View {
                         systemImage: track.isPlaying ? "pause.fill" : "play.fill",
                         size: 12,
                         isProminent: true,
-                        tint: accent
+                        tint: mediaTint
                     ) {
+                        Haptics.tap()
                         service.playPause()
                     }
                     .accessibilityLabel(track.isPlaying ? "Pause" : "Play")
 
                     NotchButton(systemImage: "forward.fill", size: 11) {
+                        Haptics.tap()
                         service.next()
                     }
                     .accessibilityLabel("Next")
                 } else {
-                    Text("Playing in \(track.source.displayName)")
-                        .font(.system(size: Theme.TextSize.footnote))
-                        .foregroundStyle(Theme.tertiaryText)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text("Playing in \(track.source.displayName)")
+                            .font(.system(size: Theme.TextSize.footnote))
+                            .foregroundStyle(Theme.tertiaryText)
+                            .lineLimit(1)
+                        if service.blockedBrowser == track.source,
+                           track.source.mediaAccessFix != nil || track.source.supportsCompanionExtension {
+                            NotchTextButton("Enable controls", tint: mediaTint) {
+                                environment.notch.collapse()
+                                environment.requestSettingsPage?(.widgets)
+                            }
+                            .help("Enable full playback controls and scrubbing in Settings › Widgets › Media")
+                        }
+                    }
                 }
 
                 Spacer()
 
-                AudioBars(isAnimating: track.isPlaying, tint: accent)
-                    .opacity(0.9)
+                AudioBars(isAnimating: track.isPlaying, tint: mediaTint)
+                    .opacity(0.95)
             }
         }
-        .notchCard(padding: 10)
+        .notchMediaCard(padding: 11, artwork: track.artwork, tint: mediaTint)
+        .animation(Motion.ambient, value: track.trackKey)
     }
 
     private func subtitle(for track: NowPlaying) -> String {
@@ -110,28 +163,41 @@ struct MusicWidget: View {
         return parts.isEmpty ? track.source.displayName : parts.joined(separator: " — ")
     }
 
-    /// Names where the audio is coming from. With browsers in the mix there can
-    /// be several plausible sources, so "Chrome" is genuinely useful information.
+    /// Names where the audio is coming from. Clicking activates the player or
+    /// browser directly so jumping back to a tab or playlist takes one tap.
     @ViewBuilder
-    private func sourceBadge(_ track: NowPlaying) -> some View {
-        Text(track.source.displayName)
-            .font(.system(size: Theme.TextSize.micro, weight: .semibold))
-            .foregroundStyle(Theme.secondaryText)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(
-                Capsule(style: .continuous).fill(Color.white.opacity(0.09))
-            )
-            .fixedSize()
+    private func sourceBadge(_ track: NowPlaying, tint: Color) -> some View {
+        Button {
+            if service.activateSourceApp() {
+                environment.notch.collapse()
+            }
+        } label: {
+            Text(track.source.displayName)
+                .font(.system(size: Theme.TextSize.micro, weight: .semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule(style: .continuous).fill(tint.opacity(0.14))
+                )
+                .overlay(
+                    Capsule(style: .continuous).strokeBorder(tint.opacity(0.24), lineWidth: 0.6)
+                )
+                .fixedSize()
+        }
+        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.94))
+        .help("Switch to \(track.source.displayName)")
+        .accessibilityLabel("Open \(track.source.displayName)")
     }
 
     @ViewBuilder
-    private func progress(_ track: NowPlaying) -> some View {
+    private func progress(_ track: NowPlaying, tint: Color) -> some View {
         if track.isLive {
             HStack(spacing: 5) {
                 Circle()
                     .fill(Color.red)
                     .frame(width: 5, height: 5)
+                    .shadow(color: Color.red.opacity(0.6), radius: 3)
                 Text("Live")
                     .font(.system(size: Theme.TextSize.caption, weight: .semibold))
                     .foregroundStyle(Theme.secondaryText)
@@ -157,7 +223,7 @@ struct MusicWidget: View {
                     if track.supportsTransport && !isRenderingOffscreen {
                         ScrubBar(
                             value: progressValue,
-                            tint: accent,
+                            tint: tint,
                             scrubFraction: $scrubFraction,
                             onCommit: { fraction in
                                 service.seek(to: fraction * track.duration)
@@ -171,17 +237,27 @@ struct MusicWidget: View {
                     } else {
                         MeterBar(
                             value: progressValue,
-                            tint: accent,
+                            tint: tint,
                             height: 3
                         )
                     }
                     HStack {
                         Text(shownPosition.clockString)
+                            .contentTransition(.numericText())
                         Spacer()
-                        Text(track.duration.clockString)
+                        Button {
+                            Haptics.alignment()
+                            showRemainingTime.toggle()
+                        } label: {
+                            let remaining = max(track.duration - shownPosition, 0)
+                            Text(showRemainingTime ? "-\(remaining.clockString)" : track.duration.clockString)
+                                .contentTransition(.numericText())
+                        }
+                        .buttonStyle(.plain)
+                        .help(showRemainingTime ? "Show total duration" : "Show time remaining")
                     }
                     .font(.system(size: Theme.TextSize.caption, weight: .medium).monospacedDigit())
-                    .foregroundStyle(scrubFraction != nil ? Theme.secondaryText : Theme.tertiaryText)
+                    .foregroundStyle(scrubFraction != nil ? Theme.primaryText : Theme.tertiaryText)
                 }
             }
             .onChange(of: track.trackKey) { _, _ in
@@ -217,16 +293,23 @@ private struct ScrubBar: View {
                     .frame(height: railHeight)
 
                 Capsule()
-                    .fill(tint)
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.72), tint],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
                     .frame(width: fillWidth, height: railHeight)
+                    .shadow(color: tint.opacity(isInteractive ? 0.45 : 0.22), radius: isInteractive ? 5 : 2)
 
                 if isInteractive {
                     Circle()
                         .fill(Color.white)
-                        .frame(width: 9, height: 9)
-                        .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
-                        .offset(x: min(max(width * clampedValue - 4.5, 0), width - 9))
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        .frame(width: 10, height: 10)
+                        .shadow(color: tint.opacity(0.45), radius: 4, y: 1)
+                        .offset(x: min(max(width * clampedValue - 5, 0), width - 10))
+                        .transition(.scale(scale: 0.5).combined(with: .opacity))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

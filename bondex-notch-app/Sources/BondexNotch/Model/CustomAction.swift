@@ -5,6 +5,8 @@ struct CustomAction: Codable, Equatable, Identifiable {
         case application(bundleIdentifier: String?, path: String)
         case appleShortcut(name: String)
         case toggleWidget(NotchTab)
+        case openURL(String)
+        case keepAwake
     }
 
     var id = UUID()
@@ -16,6 +18,9 @@ struct CustomAction: Codable, Equatable, Identifiable {
         case .application: return "Open app"
         case .appleShortcut: return "Run Shortcut"
         case .toggleWidget: return "Toggle widget"
+        case let .openURL(raw):
+            return CustomActionService.displayHost(for: raw) ?? "Open website"
+        case .keepAwake: return "Prevent sleep"
         }
     }
 
@@ -24,6 +29,8 @@ struct CustomAction: Codable, Equatable, Identifiable {
         case .application: return "app.fill"
         case .appleShortcut: return "command"
         case let .toggleWidget(tab): return tab.systemImage
+        case .openURL: return "globe"
+        case .keepAwake: return "cup.and.saucer.fill"
         }
     }
 }

@@ -12,6 +12,9 @@ import SwiftUI
 enum PreviewRenderer {
 
     static func run(outputDirectory: String) -> Int32 {
+        Haptics.isSuppressed = true
+        defer { Haptics.isSuppressed = false }
+
         // The notched display when there is one, so the shots use a real
         // notch's size rather than the stand-in pill.
         guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 })
@@ -51,6 +54,13 @@ enum PreviewRenderer {
         environment.metrics.start(interval: 0.6)
         RunLoop.current.run(until: Date().addingTimeInterval(2.0))
         environment.metrics.stop()
+        // Populate realistic rolling history so System sparklines render crisply.
+        environment.metrics.seedHistoryForPreview(
+            cpu: [0.16, 0.22, 0.19, 0.28, 0.36, 0.44, 0.38, 0.31, 0.26, 0.34, 0.41, 0.35, 0.29, 0.31],
+            memory: [0.58, 0.59, 0.60, 0.61, 0.62, 0.63, 0.64, 0.64, 0.65, 0.65, 0.66, 0.66, 0.66, 0.66],
+            download: [24_000, 68_000, 145_000, 320_000, 512_000, 418_000, 290_000, 460_000, 620_000, 540_000, 310_000, 280_000, 355_000, 384_000],
+            upload: [8_000, 12_000, 18_000, 14_000, 22_000, 16_000, 11_000, 15_000, 19_000, 14_000, 12_000, 10_000, 13_000, 12_000]
+        )
 
         let snapshot = environment.metrics.snapshot
         print("""
@@ -113,6 +123,12 @@ enum PreviewRenderer {
 
         for tab in NotchTab.allCases {
             if tab == .live { environment.liveActivities.seedForPreview([liveSample]) }
+            if tab == .system {
+                environment.focusMode.seedForPreview(
+                    active: true,
+                    shortcutName: "Toggle Do Not Disturb"
+                )
+            }
             // New installs start with a short tab list; switch each tab on for
             // its own shot so the strip shows it selected, as it would be in use.
             if !environment.settings.isTabEnabled(tab) { environment.toggleWidget(tab) }
@@ -120,6 +136,9 @@ enum PreviewRenderer {
             environment.notch.expand()
             if !render(environment, named: "expanded-\(tab.rawValue)", into: directory) {
                 failures += 1
+            }
+            if tab == .system {
+                environment.focusMode.seedForPreview(active: false)
             }
         }
         environment.liveActivities.seedForPreview([])
@@ -195,9 +214,47 @@ enum PreviewRenderer {
         if !render(environment, named: "peek-brightness", into: directory) { failures += 1 }
 
         environment.notch.show(systemHUD: .init(
-            kind: .battery, level: 0.76, detail: "Charging"
+            kind: .battery, level: 0.76, isActive: true, detail: "Charging"
         ))
         if !render(environment, named: "peek-battery", into: directory) { failures += 1 }
+
+        environment.notch.show(systemHUD: .init(
+            kind: .bluetooth,
+            level: 0.92,
+            isActive: true,
+            detail: "AirPods Pro\nConnected · 92%",
+            symbolName: "airpodspro"
+        ))
+        if !render(environment, named: "peek-bluetooth", into: directory) { failures += 1 }
+
+        environment.notch.show(systemHUD: .init(
+            kind: .focusMode,
+            isActive: true,
+            detail: "Do Not Disturb"
+        ))
+        if !render(environment, named: "peek-dnd", into: directory) { failures += 1 }
+
+        environment.notch.show(systemHUD: .init(
+            kind: .capsLock,
+            isActive: true,
+            detail: "On"
+        ))
+        if !render(environment, named: "peek-capslock", into: directory) { failures += 1 }
+
+        environment.notch.show(systemHUD: .init(
+            kind: .keepAwake,
+            isActive: true,
+            detail: "1h 0m"
+        ))
+        if !render(environment, named: "peek-keepawake", into: directory) { failures += 1 }
+
+        environment.notch.show(systemHUD: .init(
+            kind: .microphone,
+            isMuted: true,
+            isActive: false,
+            detail: "MacBook Pro Mic"
+        ))
+        if !render(environment, named: "peek-mic-muted", into: directory) { failures += 1 }
 
         // Privacy state is read from hardware in the real app. Seed both devices
         // here so its compact marks, label, and expanded-header treatment remain
@@ -298,15 +355,26 @@ enum PreviewRenderer {
         environment.agents.seedForPreview([
             AgentActivity(kind: .claude, startedAt: Date().addingTimeInterval(-374), status: "Editing PeekView.swift"),
             AgentActivity(kind: .codex, startedAt: Date().addingTimeInterval(-52), status: "Running tests"),
-            AgentActivity(kind: .gemini, startedAt: Date().addingTimeInterval(-3_725), status: "Reading files")
+            AgentActivity(kind: .antigravity, startedAt: Date().addingTimeInterval(-3_725), status: "Reading files")
         ])
         environment.notch.collapse()
         if !render(environment, named: "peek-agents-three", into: directory) { failures += 1 }
 
-        // The expanded detail those marks open into, with both agents listed.
+        // The expanded detail those marks open into, with agents and playback
+        // both active (exercising the inline active-notch switcher bar).
         environment.notch.tab = .home
         environment.notch.expand()
         if !render(environment, named: "expanded-home-agents", into: directory) { failures += 1 }
+
+        // Three concurrent live activities (Playing + Agents + Buddy) with
+        // Playing explicitly pinned in the inline notch switcher.
+        environment.notch.buddyNeedsBreak = true
+        environment.notch.selectPreferredPeekSource(.media)
+        if !render(environment, named: "expanded-live-switcher-pinned", into: directory) {
+            failures += 1
+        }
+        environment.notch.selectPreferredPeekSource(nil)
+        environment.notch.buddyNeedsBreak = false
 
         // One agent stopped at a permission prompt while another works: the
         // waiting one leads, amber, with "Needs you" in place of its clock.
@@ -370,6 +438,51 @@ enum PreviewRenderer {
         if !render(environment, named: "expanded-customized", into: directory) { failures += 1 }
 
         environment.settings.preferences.panelWidth = 520
+        environment.settings.preferences.accent = .ocean
+        environment.settings.preferences.panelStyle = .glass
+        environment.settings.preferences.panelOpacity = 1
+        environment.settings.preferences.bottomCornerRadius = Double(Theme.bottomRadius)
+        environment.settings.preferences.flareRadius = Double(Theme.flareRadius)
+        environment.settings.preferences.rimStrength = 1
+        environment.settings.preferences.shadowStrength = 1
+        environment.notch.tab = .music
+        environment.notch.expand()
+        if !render(environment, named: "expanded-liquid-glass", into: directory) { failures += 1 }
+
+        // Floating Dynamic Island capsule preview on a simulated external
+        // non-notched display.
+        let originalGeometry = environment.notch.geometry
+        let floatingGeometry = NotchGeometry(
+            notchSize: CGSize(width: 190, height: 32),
+            hasHardwareNotch: false,
+            screenFrame: originalGeometry.screenFrame,
+            topInset: NotchGeometry.floatingTopInset
+        )
+        environment.settings.preferences.notchSilhouette = .floatingIsland
+        environment.notch.setGeometryForPreview(floatingGeometry)
+        environment.notch.tab = .home
+        environment.notch.expand()
+        if !render(environment, named: "expanded-floating-island", into: directory) { failures += 1 }
+        environment.notch.workingAgentCount = 0
+        environment.agents.seedForPreview([])
+        environment.notch.hasLiveActivity = true
+        environment.notch.collapse()
+        if !render(environment, named: "peek-floating-island", into: directory) { failures += 1 }
+
+        // Restore attached geometry & defaults for subsequent renders.
+        environment.settings.preferences.notchSilhouette = .attached
+        environment.settings.preferences.panelStyle = .gradient
+        environment.settings.preferences.accent = .graphite
+        environment.notch.setGeometryForPreview(originalGeometry)
+
+        environment.cameraMirror.seedForPreview(presented: true)
+        environment.notch.tab = .home
+        environment.notch.expand()
+        if !render(environment, named: "expanded-camera-mirror", into: directory) {
+            failures += 1
+        }
+        environment.cameraMirror.dismiss()
+
         environment.commandPalette.present()
         if !render(environment, named: "expanded-command-palette", into: directory) {
             failures += 1
@@ -379,7 +492,7 @@ enum PreviewRenderer {
         // Settings has a separate window and visual language. Render several
         // pages so the glass sidebar, page hierarchy, form density, and longest
         // content are protected by the same visual regression workflow.
-        for page in [SettingsPage.general, .widgets, .profiles, .appearance] {
+        for page in [SettingsPage.general, .widgets, .profiles, .appearance, .permissions] {
             if !renderSettings(environment, page: page, into: directory) {
                 failures += 1
             }
@@ -448,6 +561,7 @@ enum PreviewRenderer {
         // afternoon, Codex picking up a share in the evening.
         let claudeByHour = [0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 6, 5, 2, 4, 7, 6, 3, 2, 1, 0, 0, 0, 0, 0]
         let codexByHour = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 2, 1, 1, 3, 2, 1, 0, 0, 0, 0]
+        let antigravityByHour = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 4, 3, 2, 5, 4, 6, 3, 2, 1, 0, 0, 0, 0, 0]
 
         func tally(_ millions: Int, cost: Double) -> UsageTally {
             let total = millions * 1_000_000
@@ -474,20 +588,25 @@ enum PreviewRenderer {
                 bar.tokens[.codex] = codexByHour[hour] * 1_000_000
                 bar.cost[.codex] = Double(codexByHour[hour]) * 0.32
             }
+            if antigravityByHour[hour] > 0 {
+                bar.tokens[.antigravity] = antigravityByHour[hour] * 1_000_000
+                bar.cost[.antigravity] = Double(antigravityByHour[hour]) * 0.31
+            }
             today24.trend.append(bar)
         }
         today24.byProvider[.claude] = tally(claudeByHour.reduce(0, +), cost: 8.61)
         today24.byProvider[.codex] = tally(codexByHour.reduce(0, +), cost: 3.55)
+        today24.byProvider[.antigravity] = tally(antigravityByHour.reduce(0, +), cost: 9.92)
         today24.byProject = [
-            UsageBreakdownItem(name: "Bondex-Notch", provider: .claude, tally: tally(28, cost: 6.12)),
+            UsageBreakdownItem(name: "Bondex-Notch", provider: .antigravity, tally: tally(32, cost: 9.92)),
+            UsageBreakdownItem(name: "Apsara Talent", provider: .claude, tally: tally(28, cost: 6.12)),
             UsageBreakdownItem(name: "Portfolio", provider: .codex, tally: tally(13, cost: 3.55)),
-            UsageBreakdownItem(name: "Apsara Talent", provider: .claude, tally: tally(9, cost: 1.98)),
-            UsageBreakdownItem(name: "Scratch", provider: .claude, tally: tally(2, cost: 0.51))
+            UsageBreakdownItem(name: "Scratch", provider: .claude, tally: tally(12, cost: 2.49))
         ]
         today24.byModel = [
+            UsageBreakdownItem(name: "Gemini 4 Neon", provider: .antigravity, tally: tally(32, cost: 9.92)),
             UsageBreakdownItem(name: "Opus 5.5", provider: .claude, tally: tally(35, cost: 7.94)),
-            UsageBreakdownItem(name: "GPT-6.1 Sol", provider: .codex, tally: tally(13, cost: 3.55)),
-            UsageBreakdownItem(name: "Sonnet 5.5", provider: .claude, tally: tally(4, cost: 0.67))
+            UsageBreakdownItem(name: "GPT-6.1 Sol", provider: .codex, tally: tally(13, cost: 3.55))
         ]
 
         func days(_ range: UsageRange) -> UsageRangeSummary {
@@ -499,14 +618,18 @@ enum PreviewRenderer {
                 var bar = UsageTrendBar(start: start)
                 bar.tokens[.claude] = weight * 9_000_000
                 bar.tokens[.codex] = weight * 2_000_000
+                bar.tokens[.antigravity] = weight * 6_000_000
                 bar.cost[.claude] = Double(weight) * 1.9
                 bar.cost[.codex] = Double(weight) * 0.6
+                bar.cost[.antigravity] = Double(weight) * 1.8
                 summary.trend.append(bar)
             }
             let claude = summary.trend.compactMap { $0.tokens[.claude] }.reduce(0, +) / 1_000_000
             let codex = summary.trend.compactMap { $0.tokens[.codex] }.reduce(0, +) / 1_000_000
+            let antigravity = summary.trend.compactMap { $0.tokens[.antigravity] }.reduce(0, +) / 1_000_000
             summary.byProvider[.claude] = tally(claude, cost: summary.trend.compactMap { $0.cost[.claude] }.reduce(0, +))
             summary.byProvider[.codex] = tally(codex, cost: summary.trend.compactMap { $0.cost[.codex] }.reduce(0, +))
+            summary.byProvider[.antigravity] = tally(antigravity, cost: summary.trend.compactMap { $0.cost[.antigravity] }.reduce(0, +))
             return summary
         }
 
@@ -536,27 +659,46 @@ enum PreviewRenderer {
                     limits: ProviderLimits(
                         windows: [
                             UsageLimitWindow(
-                                id: "codex.secondary", minutes: 10_080, usedPercent: 5,
-                                resetsAt: now.addingTimeInterval(5 * 86_400)
+                                id: "codex.primary", minutes: 300, usedPercent: 72,
+                                resetsAt: now.addingTimeInterval(2 * 3_600 + 42 * 60)
+                            ),
+                            UsageLimitWindow(
+                                id: "codex.secondary", minutes: 10_080, usedPercent: 16,
+                                resetsAt: now.addingTimeInterval(6 * 86_400 + 21 * 3_600)
                             )
                         ],
-                        observedAt: now.addingTimeInterval(-2 * 3_600),
+                        observedAt: now.addingTimeInterval(-3_600),
                         source: .codexLog
                     ),
                     plan: "Plus",
                     model: "gpt-6.1-sol",
-                    lastActivity: now.addingTimeInterval(-2 * 3_600),
+                    lastActivity: now.addingTimeInterval(-3_600),
+                    hasLogs: true
+                ),
+                .antigravity: ProviderStatus(
+                    activity: ProviderActivity(
+                        fiveHourTokens: 113_000_000,
+                        peakFiveHourTokens: 185_000_000,
+                        fiveHourResetsAt: now.addingTimeInterval(2 * 3_600 + 18 * 60),
+                        weekTokens: 1_210_000_000,
+                        monthTokens: 3_010_000_000,
+                        sessionsWeek: 18,
+                        cacheShare: 0.97
+                    ),
+                    plan: "Pro",
+                    model: "gemini-4-neon-xhigh",
+                    lastActivity: now.addingTimeInterval(-15),
                     hasLogs: true
                 )
             ],
             summaries: [.today: today24, .week: days(.week), .month: days(.month)],
             sessions: [
-                AgentSession(id: "claude:1", provider: .claude, project: "Bondex-Notch",
-                             model: "claude-opus-5-5", lastActivity: now.addingTimeInterval(-20)),
+                AgentSession(id: "antigravity:1", provider: .antigravity, project: "Bondex-Notch",
+                             model: "gemini-4-neon-xhigh", lastActivity: now.addingTimeInterval(-15)),
+                AgentSession(id: "claude:1", provider: .claude, project: "Apsara Talent",
+                             model: "claude-opus-5-5", lastActivity: now.addingTimeInterval(-240)),
                 AgentSession(id: "codex:1", provider: .codex, project: "Portfolio",
-                             model: "gpt-6.1-sol", lastActivity: now.addingTimeInterval(-2 * 3_600)),
-                AgentSession(id: "claude:2", provider: .claude, project: "Apsara Talent",
-                             model: "claude-sonnet-5-5", lastActivity: now.addingTimeInterval(-4 * 3_600))
+                             model: "gpt-6.1-sol", lastActivity: now.addingTimeInterval(-3_600))
             ],
             scannedAt: now
         )
@@ -616,6 +758,7 @@ enum PreviewRenderer {
     ) -> Bool {
         let size = environment.notch.geometry.windowSize
         let notchSize = environment.notch.geometry.notchSize
+        let showNotchGuide = environment.notch.geometry.hasHardwareNotch
         let view = NotchRootView(environment: environment, isRenderingOffscreen: true)
             .frame(width: size.width, height: size.height)
             // The panel is transparent by design; a backdrop makes the
@@ -625,10 +768,12 @@ enum PreviewRenderer {
             // under this is visible, and without marking it a peek that drew
             // its content there looked perfectly fine in every shot.
             .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(Color.red.opacity(0.16))
-                    .overlay(Rectangle().strokeBorder(Color.red.opacity(0.55), lineWidth: 0.5))
-                    .frame(width: notchSize.width, height: notchSize.height)
+                if showNotchGuide {
+                    Rectangle()
+                        .fill(Color.red.opacity(0.16))
+                        .overlay(Rectangle().strokeBorder(Color.red.opacity(0.55), lineWidth: 0.5))
+                        .frame(width: notchSize.width, height: notchSize.height)
+                }
             }
             .environment(\.isRenderingOffscreen, true)
 
@@ -808,6 +953,90 @@ enum PreviewRenderer {
             )
         ]
 
+        environment.systemHUD.seedDisplayBrightnessForPreview(0.72)
+
+        environment.audioRouting.seedForPreview(AudioOutputSnapshot(
+            devices: [
+                AudioOutputDevice(
+                    id: 1,
+                    uid: "airpods-pro",
+                    name: "AirPods Pro",
+                    transportType: 0x626C7565, // 'blue' (Bluetooth)
+                    isDefault: true,
+                    supportsVolume: true
+                ),
+                AudioOutputDevice(
+                    id: 2,
+                    uid: "built-in",
+                    name: "MacBook Pro Speakers",
+                    transportType: 0x626C746E, // 'bltn' (Built-in)
+                    isDefault: false,
+                    supportsVolume: true
+                )
+            ],
+            defaultDeviceID: 1,
+            volume: 0.68,
+            isMuted: false,
+            canSetVolume: true,
+            canSetMute: true
+        ))
+
+        environment.audioRouting.seedInputForPreview(AudioInputSnapshot(
+            devices: [
+                AudioInputDevice(
+                    id: 101,
+                    uid: "built-in-mic",
+                    name: "MacBook Pro Mic",
+                    transportType: 0x626C746E, // 'bltn'
+                    isDefault: true,
+                    supportsVolume: true,
+                    supportsMute: true
+                ),
+                AudioInputDevice(
+                    id: 102,
+                    uid: "airpods-mic",
+                    name: "AirPods Pro",
+                    transportType: 0x626C7565, // 'blue'
+                    isDefault: false,
+                    supportsVolume: true,
+                    supportsMute: true
+                )
+            ],
+            defaultDeviceID: 101,
+            volume: 0.82,
+            isMuted: false,
+            canSetVolume: true,
+            canSetMute: true,
+            muteConfirmed: true
+        ))
+
+        environment.bluetooth.seedForPreview(BluetoothSnapshot(
+            isPoweredOn: true,
+            devices: [
+                BluetoothAccessory(
+                    id: "aa-bb-cc-dd-ee-01",
+                    name: "AirPods Pro",
+                    isConnected: true,
+                    isAudio: true,
+                    systemImage: "airpodspro"
+                ),
+                BluetoothAccessory(
+                    id: "aa-bb-cc-dd-ee-02",
+                    name: "Magic Keyboard",
+                    isConnected: true,
+                    isAudio: false,
+                    systemImage: "keyboard"
+                ),
+                BluetoothAccessory(
+                    id: "aa-bb-cc-dd-ee-03",
+                    name: "EMBERTON III",
+                    isConnected: false,
+                    isAudio: true,
+                    systemImage: "hifispeaker.fill"
+                )
+            ]
+        ))
+
         environment.deviceBatteries.stop()
         environment.deviceBatteries.seedForPreview([
             DeviceBattery(
@@ -850,10 +1079,12 @@ enum PreviewRenderer {
             }
             .prefix(4)
         environment.shelf.add(urls: Array(samples))
+        environment.shelf.add(link: URL(string: "https://github.com/RithyBondeth/Bondex-Notch?utm_source=demo")!)
+        environment.shelf.add(text: "Release notes: mic mute, camera mirror & clean URLs")
 
         environment.clipboard.seedForPreview([
             ClipboardHistoryItem(
-                content: .text("https://developer.apple.com/documentation/vision"),
+                content: .text("https://developer.apple.com/documentation/vision?utm_source=newsletter&fbclid=abc123"),
                 copiedAt: Date(),
                 isPinned: true
             ),

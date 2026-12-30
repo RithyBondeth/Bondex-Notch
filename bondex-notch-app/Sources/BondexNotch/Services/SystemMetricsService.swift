@@ -29,7 +29,15 @@ struct SystemSnapshot: Equatable, Sendable {
 @MainActor
 final class SystemMetricsService: ObservableObject {
 
+    nonisolated static let historyCapacity = 24
+
     @Published private(set) var snapshot = SystemSnapshot()
+    /// Lightweight rolling histories populated strictly while the System panel
+    /// is visible — zero idle memory growth or background work when closed.
+    @Published private(set) var cpuHistory: [Double] = []
+    @Published private(set) var memoryHistory: [Double] = []
+    @Published private(set) var downloadHistory: [Double] = []
+    @Published private(set) var uploadHistory: [Double] = []
 
     var isPollingMetrics: Bool { timer != nil }
     var isMonitoringPower: Bool { powerRunLoopSource != nil }
@@ -91,7 +99,7 @@ final class SystemMetricsService: ObservableObject {
                 next.isPluggedIn = power.isPluggedIn
                 next.minutesRemaining = power.minutesRemaining
                 if next != self.snapshot {
-                    self.apply(next)
+                    self.apply(next, recordHistory: false)
                 }
             }
         }
@@ -143,14 +151,48 @@ final class SystemMetricsService: ObservableObject {
             let next = sampler.sample()
             onMainActor {
                 guard let self, self.metricsGeneration == generation else { return }
-                self.apply(next)
+                self.apply(next, recordHistory: true)
             }
         }
     }
 
-    private func apply(_ next: SystemSnapshot) {
+    private func apply(_ next: SystemSnapshot, recordHistory: Bool) {
         snapshot = next
+        if recordHistory {
+            cpuHistory = Self.appendingHistory(cpuHistory, value: next.cpuUsage)
+            memoryHistory = Self.appendingHistory(memoryHistory, value: next.memoryFraction)
+            downloadHistory = Self.appendingHistory(downloadHistory, value: next.downloadRate)
+            uploadHistory = Self.appendingHistory(uploadHistory, value: next.uploadRate)
+        }
         checkBatteryWarning(next)
+    }
+
+    nonisolated static func appendingHistory(
+        _ current: [Double],
+        value: Double,
+        capacity: Int = historyCapacity
+    ) -> [Double] {
+        guard capacity > 0 else { return [] }
+        let safe = value.isFinite ? max(value, 0) : 0
+        var updated = current
+        updated.append(safe)
+        if updated.count > capacity {
+            updated.removeFirst(updated.count - capacity)
+        }
+        return updated
+    }
+
+    /// Seeds deterministic sparkline histories for offscreen preview renders.
+    func seedHistoryForPreview(
+        cpu: [Double],
+        memory: [Double],
+        download: [Double],
+        upload: [Double]
+    ) {
+        cpuHistory = Array(cpu.suffix(Self.historyCapacity))
+        memoryHistory = Array(memory.suffix(Self.historyCapacity))
+        downloadHistory = Array(download.suffix(Self.historyCapacity))
+        uploadHistory = Array(upload.suffix(Self.historyCapacity))
     }
 
     /// Throughput between two summed counter readings.

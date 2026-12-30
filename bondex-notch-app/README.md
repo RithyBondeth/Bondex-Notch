@@ -281,10 +281,9 @@ trust approval.
 ### Needs you
 
 When an agent stops to wait for you, the notch says so. A permission prompt
-(Claude Code's `Notification` event, `PermissionRequest` in Claude Code and
-Codex, or Gemini's `ToolPermission` notification), a question
-(`AskUserQuestion`, Gemini's `ask_user`), a plan awaiting approval
-(`ExitPlanMode`, `exit_plan_mode`) or Codex's `request_user_input` marks the
+(Claude Code's `Notification` event or `PermissionRequest` in Claude Code and
+Codex), a question (`AskUserQuestion`, Antigravity's `ask_question`), a plan
+awaiting approval (`ExitPlanMode`) or Codex's `request_user_input` marks the
 agent as waiting. Other agents can do the same with
 `--agent-attention <agent> "what it needs"`. A waiting agent outranks every
 persistent peek apart from the camera and microphone indicator: its ring turns
@@ -307,7 +306,7 @@ as soon as it finishes rather than at the agent's next event.
 
 ### Hook setup
 
-For Claude Code, Codex and Gemini CLI, Settings › Widgets sets the hooks up
+For Claude Code, Codex and Antigravity, Settings › Widgets sets the hooks up
 itself. **Set
 Up** adds one `--agent-hook` command per event, with this copy of the app's
 real path, to the agent's own file. Each time Settings opens it checks them
@@ -339,20 +338,18 @@ outside the signal directory. A malformed name exits non-zero with a message
 rather than being ignored — a hook fires dozens of times a turn, which is where a
 silent misreading does the most damage.
 
-The events were read off each agent's installed build. All three borrow Claude
-Code's `{matcher, hooks:[{type, command}]}` shape and send `hook_event_name` on
-stdin, so the one `--agent-hook` command serves every event. Gemini renames the
-moments — `BeforeAgent` is a prompt, `BeforeTool`/`AfterTool` a tool call,
-`AfterAgent` the end of a turn — names its tools differently (`run_shell_command`,
-`replace`, `grep_search`), and sends its approval prompts as a `Notification`
-of type `ToolPermission`, whose details say what the tool is about to do. Its
-hook `timeout` is in milliseconds, where the others use seconds:
+The events were read off each agent's installed build. Claude Code and Codex use
+`{ "hooks": { "<Event>": [{ "hooks": [...] }] } }` with snake_case JSON on stdin;
+Antigravity uses top-level named hook groups (`"bondex-notch"`) in
+`~/.gemini/config/hooks.json` with camelCase protojson (`hookEventName`,
+`conversationId`, `workspacePaths`, `toolCall`) and expects a JSON object (`{}`)
+on stdout. One `--agent-hook` command serves every event:
 
 | Agent | File | Events |
 |---|---|---|
 | Claude Code | `~/.claude/settings.json` (or `CLAUDE_CONFIG_DIR`) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Notification`, `Stop`, `StopFailure`, `SessionEnd` |
 | Codex | `~/.codex/hooks.json` (or `CODEX_HOME`) | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`, `SessionEnd` |
-| Gemini CLI | `~/.gemini/settings.json` (or `GEMINI_CLI_HOME`) | `BeforeAgent`, `BeforeTool`, `AfterTool`, `Notification`, `AfterAgent`, `SessionEnd` |
+| Antigravity | `~/.gemini/config/hooks.json` (or `ANTIGRAVITY_CONFIG_DIR`) | `PreInvocation`, `PreToolUse`, `PostToolUse`, `PostInvocation`, `Stop` |
 
 Claude Code's CLI and desktop app read the same file, so wiring it once covers
 both.
@@ -399,11 +396,11 @@ binary is `claude`, the Claude desktop app's is `Claude`.
 
 ### Agent usage
 
-The Agents tab is a small dashboard for Claude Code and Codex: plan limits with
-renewal countdowns, what the tokens would have cost at public API prices, which
-agent was active last, and an hourly or daily trend. Everything comes from
-files the agents already write on this Mac. Bondex signs in to nothing, reads no
-credentials and sends nothing.
+The Agents tab is a small dashboard for Claude Code, Codex, and Antigravity: plan
+limits with renewal countdowns, what the tokens would have cost at public API
+prices, which agent was active last, and an hourly or daily trend. Everything
+comes from files the agents already write on this Mac. Bondex signs in to
+nothing, reads no credentials and sends nothing.
 
 | Figure | Source |
 |---|---|
@@ -411,6 +408,11 @@ credentials and sends nothing.
 | Claude plan limits | `~/Library/Application Support/Claude/plan-usage-history.json`, kept by the Claude desktop app while it runs |
 | Claude plan name | `oauthAccount.organizationType` and its rate-limit tier in `~/.claude.json`; nothing else in that file is kept |
 | Codex tokens, spend, limits, plan, sessions, projects and models | `~/.codex/sessions/**/*.jsonl` (and `CODEX_HOME`) |
+| Antigravity tokens, spend, sessions, projects and models | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` and `conversation_summaries.db` (and `ANTIGRAVITY_HOME`) |
+
+Clicking any live agent row on Home or in the Agents tab focuses the terminal,
+IDE, or desktop app running that session (captured from process ancestry when
+the hook fires, with zero extra permissions).
 
 A session is named for the folder it was started in, so a session that `cd`s
 into a subfolder stays one project, and a worktree is named for its repository.
@@ -530,25 +532,43 @@ they move the caret instead) and Escape closes the panel. Keyboard-
 focused tab chips and controls get a visible outline. The hardware-HUD display
 time is also configurable.
 
-### Custom shortcuts
+### Custom shortcuts & Keep Awake
 
 The Shortcuts tab holds up to eight user-defined quick actions. An action can
-open a selected macOS application, run an Apple Shortcut by name, or enable and
-disable a Bondex widget. Actions can be renamed and reordered in Settings, and
-application tiles keep both the bundle identifier and selected path so they
-survive ordinary app moves while retaining a fallback.
+open a selected macOS application, open a website (`http`/`https`), run an
+Apple Shortcut by name, toggle Keep Awake, or enable and disable a Bondex
+widget. Actions can be renamed and reordered in Settings, and application tiles
+keep both the bundle identifier and selected path so they survive ordinary app
+moves while retaining a fallback.
 
 Apple Shortcuts are launched with `/usr/bin/shortcuts` and a structured argument
 array; user-provided names are never evaluated as shell text. Application actions
-use Launch Services, widget actions mutate only their corresponding preference,
-and every tile exposes its purpose to VoiceOver.
+use Launch Services, website actions allow only `http`/`https` URLs, widget
+actions mutate only their corresponding preference, and every tile exposes its
+purpose to VoiceOver.
+
+**Keep Awake** uses IOKit's public display-sleep assertion
+(`IOPMAssertionCreateWithName`, the same mechanism as `caffeinate -d`) with zero
+extra permissions. It can be toggled from Home (with right-click timed presets
+from 15 minutes to 2 hours), the Shortcuts tab, the expanded notch header, the
+menu bar, the Command Palette, or Apple Shortcuts, and automatically releases
+its assertion when expired or on quit.
+
+### Audio output switcher & inline volume
+
+The Music and System widgets include an event-driven CoreAudio strip for
+switching the default macOS output device (AirPods, speakers, external DACs,
+AirPlay) and adjusting or muting output volume inline — also reachable from the
+Command Palette (`⌃⌥ P`). Listeners run only while an audio-capable surface is
+open.
 
 ### Focus timer and meetings
 
 Home includes a restart-safe focus timer with start, pause, resume, and cancel
-controls. Idle, it is a small chip at the foot of Home; a running session gets a
-card at the top. An active timer lives compactly beside the notch and is also available
-from the menu-bar menu. Scripts and Shortcuts can control the running app:
+controls. Idle, it is a small chip at the foot of Home alongside Keep Awake; a
+running session gets a card at the top. An active timer lives compactly beside
+the notch and is also available from the menu-bar menu. Scripts and Shortcuts
+can control the running app:
 
 ```bash
 "/path/to/Bondex Notch.app/Contents/MacOS/BondexNotch" --focus-start 25
@@ -558,11 +578,11 @@ from the menu-bar menu. Scripts and Shortcuts can control the running app:
 ```
 
 Upcoming meetings are opt-in and use EventKit's full calendar authorization.
-The next event appears on Home within two hours and in the compact notch within
-ten minutes, with a Join action for supported meeting links (Zoom, ZoomGov,
-Google Meet, Microsoft Teams, Webex, FaceTime, Whereby, Jitsi, Cal.com, Around,
-Gather, and Slack Huddles). Compact meeting titles are hidden by default so
-screen sharing does not expose calendar details.
+Settings › Widgets lets you choose which calendars to include, and Home shows
+the next event with an expandable today's agenda (with one-click Join links
+across Zoom, ZoomGov, Google Meet, Microsoft Teams, Webex, FaceTime, Whereby,
+Jitsi, Cal.com, Around, Gather, and Slack Huddles). Compact meeting titles are
+hidden by default so screen sharing does not expose calendar details.
 
 ### Wellness Buddy
 
@@ -690,15 +710,25 @@ Both are handled with the supported alternative rather than a private API:
   App Store safe. It costs an Automation consent prompt per app on first use.
   - Music and Spotify expose a scripting dictionary that names the current
     track directly and supports interactive timeline scrubbing.
-  - Browsers do not, so `BrowserMediaReader` asks the *tab* instead: it locates
-    the tab holding audio and evaluates a small script in it, reading the
-    `<video>`/`<audio>` element for transport state, scrubbing, and
-    `navigator.mediaSession.metadata` for title, artist and artwork. That is
-    what makes YouTube, YouTube Music, SoundCloud, Twitch and the rest visible.
-    Safari and every Chromium browser ship with **"Allow JavaScript from Apple
-    Events" turned off**; until it is on, reads fail with `errAEEventNotPermitted`
-    and the panel says so rather than showing an empty widget. Firefox has no
-    scripting dictionary at all and cannot be supported.
+  - Browsers do not expose a Now Playing dictionary, so Bondex supports three
+    tiers seamlessly:
+    1. **Companion Browser Extension (Native Messaging):** Bundled inside the app
+       (`Resources/BrowserExtension`) and wired in one click from Settings ›
+       Widgets › Media (`--browser-bridge`). Once loaded in Dia, Chrome, Arc,
+       Brave, Edge, Vivaldi, Opera, or Firefox, it provides permanent artwork,
+       timeline scrubbing, and transport controls across browser restarts with
+       no launch flags and no "Allow JavaScript from Apple Events" toggle.
+    2. **Zero-setup CoreAudio + JS-free tab fallback:** Even before the extension
+       or browser JS toggle is enabled (for example, when Dia restarts normally),
+       Bondex uses CoreAudio's public per-process output indicator
+       (`kAudioProcessPropertyIsRunningOutput`) plus JS-free tab titles/URLs
+       (and YouTube thumbnail extraction) to display the live track automatically,
+       paired with an unobtrusive **Enable controls** upgrade option.
+    3. **AppleScript JavaScript fallback:** For Safari and Chromium browsers
+       with **"Allow JavaScript from Apple Events"** turned on (or Dia launched
+       via **Reopen Dia** with `--enable-applescript-javascript`), `BrowserMediaReader`
+       evaluates a small script in the playing tab to read `<video>`/`<audio>`
+       and `navigator.mediaSession.metadata`.
   - A first-time user should never need to know any of that. The first time a
     browser refuses while a media site is open in it, Bondex posts one banner
     per browser launch ("Chrome is hiding what's playing"). Home's media row
@@ -810,14 +840,6 @@ rasterised, and `ScrollView` renders empty — `NotchRootView` and
 
 ## Known gaps
 
-- **Gemini CLI's turn hooks are verified only from its own reference.** Run
-  under a pseudo-terminal (`script`), which avoids the hang `gemini -p` shows in
-  a pipe, Gemini CLI 0.55.1 fires `SessionStart` and `SessionEnd` with the
-  documented JSON and accepts Bondex's silent exit. The turn events could not be
-  seen: the account on the Mac this was built on is free-tier Gemini Code Assist,
-  which Google no longer serves to the CLI ("migrate to Antigravity"), so no turn
-  ever starts. The payloads follow the hook reference and tool list the CLI
-  ships, and the approval message follows its source.
 - Codex's `PermissionRequest` and `PostToolUse` hooks come from its build's own
   event list but have not yet been seen firing; its approval payload is assumed
   to match Claude Code's, and falls back to "Needs your approval" if it does not.

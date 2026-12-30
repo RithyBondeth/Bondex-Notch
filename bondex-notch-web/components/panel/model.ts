@@ -1,6 +1,5 @@
-/* The panel's vocabulary, copied from the Mac app so the site can only say
-   what the app says. Each block names the Swift it mirrors; change that first,
-   then this. */
+/* The panel's vocabulary, mirroring the native macOS Swift app 1:1 so the web
+   notch behaves and speaks identically to Bondex Notch on macOS. */
 
 import { ROBOT } from './Symbol';
 
@@ -30,6 +29,152 @@ export const TABS: Record<TabId, { title: string; symbol: string }> = {
   clipboard: { title: 'Clipboard', symbol: 'doc.on.clipboard.fill' },
   shelf: { title: 'Shelf', symbol: 'tray.full.fill' },
 };
+
+/* ── Panel style & silhouette · Theme.PanelStyle, NotchSilhouette ── */
+
+export type PanelStyle = 'gradient' | 'glass' | 'tinted' | 'black';
+
+export const PANEL_STYLES: Array<{ id: PanelStyle; name: string; detail: string }> = [
+  { id: 'glass', name: 'Liquid glass', detail: 'Frosted obsidian vibrancy + sheen' },
+  { id: 'gradient', name: 'Soft gradient', detail: 'Seam-free black with subtle depth' },
+  { id: 'tinted', name: 'Accent tint', detail: 'Ambient accent wash below notch' },
+  { id: 'black', name: 'Pure black', detail: 'True OLED matte black' },
+];
+
+export type NotchSilhouette = 'attached' | 'floating';
+
+/* ── Live peek switcher · LivePeekSource ─────────────────── */
+
+export type LivePeekSource = 'media' | 'agent' | 'focus' | 'meeting' | 'buddy' | 'live';
+
+export const LIVE_PEEK_SOURCES: Record<LivePeekSource, { title: string; symbol: string }> = {
+  media: { title: 'Playing', symbol: 'music.note' },
+  agent: { title: 'Agents', symbol: ROBOT },
+  focus: { title: 'Focus', symbol: 'timer' },
+  meeting: { title: 'Meeting', symbol: 'calendar.badge.clock' },
+  buddy: { title: 'Buddy', symbol: 'leaf.fill' },
+  live: { title: 'Live', symbol: 'waveform.path.ecg' },
+};
+
+/* ── System Hardware HUDs · SystemHUDPresentation ────────── */
+
+export type SystemHUDKind =
+  | 'volume'
+  | 'brightness'
+  | 'keyboardBrightness'
+  | 'battery'
+  | 'bluetooth'
+  | 'focusMode'
+  | 'capsLock'
+  | 'keepAwake'
+  | 'microphone';
+
+export interface SystemHUDPresentation {
+  kind: SystemHUDKind;
+  level: number;
+  isMuted?: boolean;
+  isActive?: boolean;
+  detail?: string;
+  symbolName?: string;
+}
+
+export const HUD_TINTS = {
+  attention: '#ffb838',
+  bluetooth: '#4d9eff',
+  focusMode: '#9473fa',
+  charging: '#4cd68a',
+  brightness: '#ffc247',
+  micMuted: '#fa5c5c',
+} as const;
+
+export function systemHUDTint(hud: SystemHUDPresentation): string {
+  switch (hud.kind) {
+    case 'battery':
+      if (hud.level < 0.15 && !hud.isActive) return '#fa5959';
+      return hud.isActive ? HUD_TINTS.charging : '#52cc8c';
+    case 'brightness':
+    case 'keyboardBrightness':
+      return HUD_TINTS.brightness;
+    case 'volume':
+      return hud.isMuted ? 'rgba(255,255,255,.68)' : '#ffffff';
+    case 'bluetooth':
+      return hud.isActive ? HUD_TINTS.bluetooth : 'rgba(255,255,255,.68)';
+    case 'focusMode':
+      return hud.isActive ? HUD_TINTS.focusMode : 'rgba(255,255,255,.68)';
+    case 'capsLock':
+      return hud.isActive ? '#ffffff' : 'rgba(255,255,255,.68)';
+    case 'keepAwake':
+      return hud.isActive ? HUD_TINTS.attention : 'rgba(255,255,255,.68)';
+    case 'microphone':
+      return hud.isMuted ? HUD_TINTS.micMuted : HUD_TINTS.charging;
+  }
+}
+
+export function systemHUDShowsRail(kind: SystemHUDKind): boolean {
+  return kind === 'volume' || kind === 'brightness' || kind === 'keyboardBrightness' || kind === 'battery';
+}
+
+/* ── Privacy activity · PrivacyActivityState ─────────────── */
+
+export interface PrivacyActivityState {
+  cameraActive: boolean;
+  microphoneActive: boolean;
+}
+
+export function privacyLabel(state: PrivacyActivityState): string {
+  if (state.cameraActive && state.microphoneActive) return 'Camera & Mic';
+  if (state.cameraActive) return 'Camera in use';
+  if (state.microphoneActive) return 'Mic in use';
+  return '';
+}
+
+/* ── Hardware audio, Bluetooth, Keep Awake, Cameras ──────── */
+
+export interface AudioDevice {
+  id: string;
+  name: string;
+  symbol: string;
+}
+
+export const AUDIO_OUTPUT_DEVICES: AudioDevice[] = [
+  { id: 'macbook-speakers', name: 'MacBook Pro Speakers', symbol: 'laptopcomputer' },
+  { id: 'airpods-pro', name: 'AirPods Pro', symbol: 'airpodspro' },
+  { id: 'studio-display', name: 'Studio Display', symbol: 'display' },
+  { id: 'usb-dac', name: 'Desktop DAC', symbol: 'headphones' },
+];
+
+export const AUDIO_INPUT_DEVICES: AudioDevice[] = [
+  { id: 'macbook-mic', name: 'MacBook Pro Mic', symbol: 'mic.fill' },
+  { id: 'airpods-mic', name: 'AirPods Pro', symbol: 'airpodspro' },
+  { id: 'shure-mv7', name: 'Shure MV7 USB', symbol: 'mic.fill' },
+];
+
+export interface BluetoothAccessory {
+  id: string;
+  name: string;
+  symbol: string;
+  connected: boolean;
+  battery?: number;
+}
+
+export const INITIAL_BLUETOOTH_DEVICES: BluetoothAccessory[] = [
+  { id: 'airpods-pro', name: 'AirPods Pro', symbol: 'airpodspro', connected: true, battery: 84 },
+  { id: 'magic-keyboard', name: 'Magic Keyboard', symbol: 'keyboard', connected: true, battery: 82 },
+  { id: 'magic-mouse', name: 'Magic Mouse', symbol: 'computermouse', connected: true, battery: 21 },
+  { id: 'sony-xm5', name: 'WH-1000XM5', symbol: 'headphones', connected: false, battery: 63 },
+];
+
+export const KEEP_AWAKE_PRESETS = [
+  { id: 'indefinite', label: 'Indefinitely', short: 'On' },
+  { id: '30m', label: '30 minutes', short: '30m' },
+  { id: '1h', label: '1 hour', short: '1h' },
+  { id: '2h', label: '2 hours', short: '2h' },
+] as const;
+
+export const CAMERAS = [
+  { id: 'facetime', name: 'FaceTime HD Camera', resolution: '1080p' },
+  { id: 'continuity', name: 'iPhone Continuity Camera', resolution: 'Desk View · 4K' },
+] as const;
 
 /* ── Wellness buddy · BuddyState, BuddyGoals, BuddyBadge ─── */
 
@@ -82,20 +227,36 @@ export const ACCENTS: Array<{ id: AccentId; name: string; hex: string }> = [
 
 export const accentHex = (id: AccentId) => ACCENTS.find((accent) => accent.id === id)!.hex;
 
-/* ── Agents · AgentKind ──────────────────────────────────── */
+/* ── Agents · AgentKind (all 7 official agents) ──────────── */
 
-export type AgentId = 'claude' | 'codex' | 'gemini' | 'ollama';
+export type AgentId = 'claude' | 'codex' | 'antigravity' | 'cursor' | 'gemini' | 'opencode' | 'ollama';
 
-/** Display names and tints from AgentKind; statuses from the preview renderer. */
-export const AGENTS: Array<{ id: AgentId; name: string; tint: string; status: string }> = [
-  { id: 'claude', name: 'Claude', tint: '#d97757', status: 'Editing PeekView.swift' },
-  { id: 'codex', name: 'Codex', tint: '#6b73fa', status: 'Running tests' },
-  { id: 'gemini', name: 'Gemini', tint: '#5c8cfa', status: 'Reading files' },
-  { id: 'ollama', name: 'Ollama', tint: '#dbdbe0', status: 'Summarising local changes' },
+export interface AgentMeta {
+  id: AgentId;
+  name: string;
+  tint: string;
+  status: string;
+  project: string;
+  model: string;
+  hostApp: string;
+  logo: string;
+}
+
+/** Display names, tints and official logos from AgentKind & AgentLogoStore. */
+export const AGENTS: AgentMeta[] = [
+  { id: 'claude', name: 'Claude', tint: '#d97757', status: 'Editing PeekView.swift', project: 'Bondex-Notch', model: 'Opus 4.6', hostApp: 'Ghostty', logo: '/agent-logos/claude.png' },
+  { id: 'codex', name: 'Codex', tint: '#6b73fa', status: 'Running swift test', project: 'Portfolio', model: 'GPT-5.3 Codex', hostApp: 'Terminal', logo: '/agent-logos/codex.png' },
+  { id: 'antigravity', name: 'Antigravity', tint: '#4d8ffa', status: 'Refactoring NotchSurface.tsx', project: 'Bondex-Notch', model: 'Gemini 3.1 Pro', hostApp: 'Antigravity', logo: '/agent-logos/antigravity.png' },
+  { id: 'cursor', name: 'Cursor', tint: '#e6ebf5', status: 'Applying composer diff', project: 'Design-System', model: 'Composer', hostApp: 'Cursor', logo: '/agent-logos/cursor.png' },
+  { id: 'gemini', name: 'Gemini', tint: '#5c9eff', status: 'Auditing API schema', project: 'Edge-API', model: 'Gemini 2.5 Pro', hostApp: 'iTerm2', logo: '/agent-logos/gemini.png' },
+  { id: 'opencode', name: 'opencode', tint: '#f0f0f5', status: 'Checking git diff', project: 'CLI-Tools', model: 'Sonnet 4.6', hostApp: 'WezTerm', logo: '/agent-logos/opencode.png' },
+  { id: 'ollama', name: 'Ollama', tint: '#dbdbe0', status: 'Summarising local changes', project: 'Local-RAG', model: 'Qwen3 32B', hostApp: 'Terminal', logo: '/agent-logos/ollama.png' },
 ];
 
-export const agentName = (id: AgentId) => AGENTS.find((agent) => agent.id === id)!.name;
-export const agentTint = (id: AgentId) => AGENTS.find((agent) => agent.id === id)!.tint;
+export const agentMeta = (id: AgentId) => AGENTS.find((agent) => agent.id === id)!;
+export const agentName = (id: AgentId) => agentMeta(id).name;
+export const agentTint = (id: AgentId) => agentMeta(id).tint;
+export const agentLogo = (id: AgentId) => agentMeta(id).logo;
 
 /* ── Smart profiles · NotchProfile.defaults ──────────────── */
 
@@ -107,15 +268,33 @@ export interface Profile {
   symbol: string;
   order: TabId[];
   accent: AccentId;
-  style: 'gradient' | 'tinted' | 'black';
+  style: PanelStyle;
   width: number;
 }
 
 export const PROFILES: Profile[] = [
-  { id: 'meeting', name: 'Meeting', symbol: 'video.fill', order: ['home', 'capture', 'activity', 'system'], accent: 'violet', style: 'gradient', width: 500 },
-  { id: 'work', name: 'Work', symbol: 'briefcase.fill', order: ['home', 'capture', 'shortcuts', 'clipboard', 'activity', 'system'], accent: 'ocean', style: 'gradient', width: 540 },
-  { id: 'media', name: 'Media', symbol: 'play.circle.fill', order: ['home', 'music', 'system'], accent: 'sunset', style: 'tinted', width: 480 },
-  { id: 'gaming', name: 'Gaming', symbol: 'gamecontroller.fill', order: ['home', 'system'], accent: 'forest', style: 'black', width: 460 },
+  { id: 'meeting', name: 'Meeting', symbol: 'video.fill', order: ['home', 'capture', 'activity', 'system'], accent: 'violet', style: 'glass', width: 520 },
+  { id: 'work', name: 'Work', symbol: 'briefcase.fill', order: ['home', 'agents', 'capture', 'shortcuts', 'clipboard', 'system'], accent: 'ocean', style: 'gradient', width: 560 },
+  { id: 'media', name: 'Media', symbol: 'play.circle.fill', order: ['home', 'music', 'system'], accent: 'sunset', style: 'tinted', width: 500 },
+  { id: 'gaming', name: 'Gaming', symbol: 'gamecontroller.fill', order: ['home', 'system'], accent: 'forest', style: 'black', width: 480 },
+];
+
+/* ── Meetings · UpcomingMeetingCard expandable agenda ────── */
+
+export interface MeetingItem {
+  id: string;
+  title: string;
+  calendar: string;
+  color: string;
+  startTime: string;
+  inMinutes: number;
+  provider: 'Zoom' | 'Google Meet' | 'Teams';
+}
+
+export const TODAY_MEETINGS: MeetingItem[] = [
+  { id: 'm1', title: 'Product design review', calendar: 'Work', color: '#4a9efa', startTime: '4:20 PM', inMinutes: 7, provider: 'Google Meet' },
+  { id: 'm2', title: 'Release 1.4 sign-off', calendar: 'Engineering', color: '#ad78fa', startTime: '5:15 PM', inMinutes: 62, provider: 'Zoom' },
+  { id: 'm3', title: 'Weekly demo & triage', calendar: 'Team', color: '#52cc8c', startTime: '6:00 PM', inMinutes: 107, provider: 'Google Meet' },
 ];
 
 /* ── Settings pages · SettingsPage ───────────────────────── */
@@ -125,34 +304,52 @@ export const SETTINGS_PAGES = [
   { id: 'widgets', title: 'Widgets', subtitle: 'Choose what appears in your notch', symbol: 'square.grid.2x2.fill' },
   { id: 'profiles', title: 'Profiles', subtitle: 'Adapt widgets and appearance to your context', symbol: 'person.crop.circle.badge.clock.fill' },
   { id: 'shortcuts', title: 'Shortcuts', subtitle: 'Build your personal quick-action grid', symbol: 'bolt.square.fill' },
-  { id: 'appearance', title: 'Appearance', subtitle: 'Shape, colour, material, and motion', symbol: 'paintbrush.pointed.fill' },
+  { id: 'appearance', title: 'Appearance', subtitle: 'Liquid glass, floating island, accent, and motion', symbol: 'paintbrush.pointed.fill' },
   { id: 'permissions', title: 'Permissions', subtitle: 'Review access used by integrations', symbol: 'lock.shield.fill' },
 ] as const;
 
 /** The default Command Palette shortcut, as `HotKey.displayName` writes it. */
 export const PALETTE_SHORTCUT = '⌃⌥ P';
 
-/* ── Custom actions · the preview renderer's sample grid ─── */
+/* ── Custom actions · the sample quick-action grid ───────── */
 
 export type CustomAction =
   | { id: string; title: string; kind: 'app'; icon: string }
   | { id: string; title: string; kind: 'shortcut' }
+  | { id: string; title: string; kind: 'keepAwake' }
+  | { id: string; title: string; kind: 'cameraMirror' }
   | { id: string; title: string; kind: 'widget'; tab: TabId };
 
 export const CUSTOM_ACTIONS: CustomAction[] = [
   { id: 'calculator', title: 'Calculator', kind: 'app', icon: '/macos-icons/calculator.png' },
   { id: 'start-my-day', title: 'Start my day', kind: 'shortcut' },
+  { id: 'keep-awake', title: 'Keep Awake', kind: 'keepAwake' },
+  { id: 'camera-mirror', title: 'Camera Mirror', kind: 'cameraMirror' },
   { id: 'system', title: 'System', kind: 'widget', tab: 'system' },
   { id: 'clipboard', title: 'Clipboard', kind: 'widget', tab: 'clipboard' },
   { id: 'music', title: 'Music', kind: 'widget', tab: 'music' },
   { id: 'capture', title: 'Capture', kind: 'widget', tab: 'capture' },
 ];
 
-export const actionSubtitle = (action: CustomAction) =>
-  action.kind === 'app' ? 'Open app' : action.kind === 'shortcut' ? 'Run Shortcut' : 'Toggle widget';
+export const actionSubtitle = (action: CustomAction) => {
+  switch (action.kind) {
+    case 'app': return 'Open app';
+    case 'shortcut': return 'Run Shortcut';
+    case 'keepAwake': return 'Prevent sleep';
+    case 'cameraMirror': return 'Pre-call check';
+    case 'widget': return 'Toggle widget';
+  }
+};
 
-export const actionSymbol = (action: CustomAction) =>
-  action.kind === 'app' ? 'app.fill' : action.kind === 'shortcut' ? 'command' : TABS[action.tab].symbol;
+export const actionSymbol = (action: CustomAction) => {
+  switch (action.kind) {
+    case 'app': return 'app.fill';
+    case 'shortcut': return 'command';
+    case 'keepAwake': return 'cup.and.saucer.fill';
+    case 'cameraMirror': return 'video.fill';
+    case 'widget': return TABS[action.tab].symbol;
+  }
+};
 
 /* ── Formatting · the app's string helpers ───────────────── */
 
@@ -196,7 +393,7 @@ export const usdString = (value: number) =>
 export const timeOfDay = (date: Date) =>
   date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
-/* ── Agent usage · PreviewRenderer.sampleAgentUsage ──────── */
+/* ── Agent usage · Claude, Codex & Antigravity ───────────── */
 
 export type UsageRange = 'today' | 'week' | 'month';
 export const RANGES: Array<{ id: UsageRange; short: string; title: string }> = [
@@ -205,41 +402,77 @@ export const RANGES: Array<{ id: UsageRange; short: string; title: string }> = [
   { id: 'month', short: '30D', title: '30 Days' },
 ];
 
-export type Provider = 'claude' | 'codex';
-export const PROVIDERS: Provider[] = ['claude', 'codex'];
+export type Provider = 'claude' | 'codex' | 'antigravity';
+export const PROVIDERS: Provider[] = ['claude', 'codex', 'antigravity'];
 
-export const USAGE_PROVIDERS: Array<{
+export interface ProviderUsageSpec {
   id: Provider;
   model: string;
   plan: string;
-  /** Seconds before the page loaded that the limits were read. */
   observedAgo: number;
-  limits: Array<{ label: string; used: number; window: number; resets: number }>;
-}> = [
+  limits?: Array<{ label: string; used: number; window: number; resets: number }>;
+  activity?: {
+    fiveHourTokens: number;
+    fiveHourFraction: number;
+    fiveHourResets: number;
+    weekTokens: number;
+    weekOfMonthFraction: number;
+    chatsWeek: number;
+    cachePercent: number;
+  };
+}
+
+export const USAGE_PROVIDERS: ProviderUsageSpec[] = [
   {
-    id: 'claude', model: 'Opus 5.5', plan: 'Pro', observedAgo: 240,
+    id: 'claude',
+    model: 'Opus 4.6',
+    plan: 'Pro',
+    observedAgo: 180,
     limits: [
-      { label: 'Session', used: 64, window: 300 * 60, resets: 1.6 * 3600 },
+      { label: 'Session', used: 62, window: 300 * 60, resets: 1.8 * 3600 },
       { label: 'Week', used: 34, window: 7 * 86400, resets: 3 * 86400 + 19 * 3600 },
     ],
   },
   {
-    id: 'codex', model: 'GPT-6.1 Sol', plan: 'Plus', observedAgo: 2 * 3600,
-    limits: [{ label: 'Week', used: 5, window: 7 * 86400, resets: 5 * 86400 }],
+    id: 'codex',
+    model: 'GPT-5.3 Codex',
+    plan: 'Plus',
+    observedAgo: 900,
+    limits: [
+      { label: 'Session', used: 28, window: 300 * 60, resets: 3.2 * 3600 },
+      { label: 'Week', used: 14, window: 7 * 86400, resets: 5 * 86400 },
+    ],
+  },
+  {
+    id: 'antigravity',
+    model: 'Gemini 3.1 Pro',
+    plan: 'Ultra',
+    observedAgo: 45,
+    activity: {
+      fiveHourTokens: 18.4e6,
+      fiveHourFraction: 0.68,
+      fiveHourResets: 2.4 * 3600,
+      weekTokens: 94e6,
+      weekOfMonthFraction: 0.36,
+      chatsWeek: 19,
+      cachePercent: 94,
+    },
   },
 ];
 
-export type TrendBar = { claude: number; codex: number; start: Date };
+export type TrendBar = { claude: number; codex: number; antigravity: number; start: Date };
 export type RangeSummary = {
   claude: { tokens: number; cost: number };
   codex: { tokens: number; cost: number };
+  antigravity: { tokens: number; cost: number };
   trend: TrendBar[];
 };
 
-const claudeByHour = [0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 6, 5, 2, 4, 7, 6, 3, 2, 1, 0, 0, 0, 0, 0];
+const claudeByHour = [0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 5, 4, 2, 4, 6, 5, 3, 2, 1, 0, 0, 0, 0, 0];
 const codexByHour = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 2, 1, 1, 3, 2, 1, 0, 0, 0, 0];
+const agyByHour = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 2, 1, 3, 4, 3, 4, 2, 2, 1, 0, 0, 0, 0];
 
-/** The renderer's busy day of Claude Code and Codex, relative to `now`. */
+/** Sample daily/weekly/monthly usage across Claude Code, Codex & Antigravity. */
 export function usageSummaries(now: Date): Record<UsageRange, RangeSummary> {
   const today = new Date(now);
   today.setHours(0, 0, 0, 0);
@@ -250,21 +483,37 @@ export function usageSummaries(now: Date): Record<UsageRange, RangeSummary> {
       const start = new Date(today);
       start.setDate(today.getDate() + offset - count + 1);
       const weekend = start.getDay() === 0 || start.getDay() === 6;
-      const weight = weekend ? 1 : 4 + ((offset * 7) % 5);
-      trend.push({ claude: weight * 9e6, codex: weight * 2e6, start });
+      const weight = weekend ? 1.2 : 3.5 + ((offset * 7) % 5);
+      trend.push({
+        claude: weight * 7.5e6,
+        codex: weight * 2.2e6,
+        antigravity: weight * 5.2e6,
+        start,
+      });
     }
-    const weights = trend.reduce((sum, bar) => sum + bar.claude / 9e6, 0);
-    return { claude: { tokens: weights * 9e6, cost: weights * 1.9 }, codex: { tokens: weights * 2e6, cost: weights * 0.6 }, trend };
+    const weights = trend.reduce((sum, bar) => sum + bar.claude / 7.5e6, 0);
+    return {
+      claude: { tokens: weights * 7.5e6, cost: weights * 1.85 },
+      codex: { tokens: weights * 2.2e6, cost: weights * 0.65 },
+      antigravity: { tokens: weights * 5.2e6, cost: weights * 1.12 },
+      trend,
+    };
   };
 
   return {
     today: {
-      claude: { tokens: 40e6, cost: 8.61 },
+      claude: { tokens: 36e6, cost: 8.61 },
       codex: { tokens: 12e6, cost: 3.55 },
+      antigravity: { tokens: 27e6, cost: 5.48 },
       trend: claudeByHour.map((claude, hour) => {
         const start = new Date(today);
         start.setHours(hour);
-        return { claude: claude * 1e6, codex: codexByHour[hour] * 1e6, start };
+        return {
+          claude: claude * 1e6,
+          codex: codexByHour[hour] * 1e6,
+          antigravity: agyByHour[hour] * 1e6,
+          start,
+        };
       }),
     },
     week: days(7),
@@ -272,31 +521,34 @@ export function usageSummaries(now: Date): Record<UsageRange, RangeSummary> {
   };
 }
 
-/** Today's lists. The renderer seeds them for today only. */
 export const USAGE_BREAKDOWNS: Record<'projects' | 'models', Array<{ name: string; agent: Provider; tokens: number; cost: number }>> = {
   projects: [
-    { name: 'Bondex-Notch', agent: 'claude', tokens: 28e6, cost: 6.12 },
-    { name: 'Portfolio', agent: 'codex', tokens: 13e6, cost: 3.55 },
-    { name: 'Apsara Talent', agent: 'claude', tokens: 9e6, cost: 1.98 },
-    { name: 'Scratch', agent: 'claude', tokens: 2e6, cost: 0.51 },
+    { name: 'Bondex-Notch', agent: 'antigravity', tokens: 31e6, cost: 6.42 },
+    { name: 'Notch-App', agent: 'claude', tokens: 26e6, cost: 6.18 },
+    { name: 'Portfolio', agent: 'codex', tokens: 12e6, cost: 3.55 },
+    { name: 'Design-System', agent: 'claude', tokens: 6e6, cost: 1.49 },
   ],
   models: [
-    { name: 'Opus 5.5', agent: 'claude', tokens: 35e6, cost: 7.94 },
-    { name: 'GPT-6.1 Sol', agent: 'codex', tokens: 13e6, cost: 3.55 },
-    { name: 'Sonnet 5.5', agent: 'claude', tokens: 4e6, cost: 0.67 },
+    { name: 'Opus 4.6', agent: 'claude', tokens: 32e6, cost: 7.94 },
+    { name: 'Gemini 3.1 Pro', agent: 'antigravity', tokens: 27e6, cost: 5.48 },
+    { name: 'GPT-5.3 Codex', agent: 'codex', tokens: 12e6, cost: 3.55 },
+    { name: 'Sonnet 4.6', agent: 'claude', tokens: 4e6, cost: 0.67 },
   ],
 };
 
 /** Sessions, newest first. `ago` is seconds before the page loaded. */
 export const USAGE_SESSIONS: Array<{ id: string; agent: Provider; project: string; model: string; ago: number }> = [
-  { id: 'claude:1', agent: 'claude', project: 'Bondex-Notch', model: 'Opus 5.5', ago: 20 },
-  { id: 'codex:1', agent: 'codex', project: 'Portfolio', model: 'GPT-6.1 Sol', ago: 2 * 3600 },
-  { id: 'claude:2', agent: 'claude', project: 'Apsara Talent', model: 'Sonnet 5.5', ago: 4 * 3600 },
+  { id: 'claude:1', agent: 'claude', project: 'Bondex-Notch', model: 'Opus 4.6', ago: 18 },
+  { id: 'antigravity:1', agent: 'antigravity', project: 'Bondex-Notch', model: 'Gemini 3.1 Pro', ago: 42 },
+  { id: 'codex:1', agent: 'codex', project: 'Portfolio', model: 'GPT-5.3 Codex', ago: 55 * 60 },
 ];
 
 /** The session Home names a working agent by: active in the last 15 minutes. */
 export function liveSession(agent: AgentId, elapsedSincePageLoad: number) {
-  return USAGE_SESSIONS.find((session) => session.agent === agent && session.ago + elapsedSincePageLoad < 15 * 60);
+  const matched = USAGE_SESSIONS.find((session) => session.agent === agent && session.ago + elapsedSincePageLoad < 15 * 60);
+  if (matched) return matched;
+  const meta = agentMeta(agent);
+  return { id: `${agent}:live`, agent, project: meta.project, model: meta.model, ago: 0 };
 }
 
 /* ── Command palette · CommandPaletteCommand ─────────────── */

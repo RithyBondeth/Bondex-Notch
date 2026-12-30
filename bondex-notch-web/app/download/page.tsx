@@ -1,25 +1,26 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import BrandMark from '@/components/BrandMark';
+import BrewInstallPill from '@/components/BrewInstallPill';
 
 export const metadata: Metadata = {
   title: 'Download Bondex Notch for macOS',
-  description: 'Download Bondex Notch — turns the display notch into a live, Dynamic Island surface for macOS 14+.',
+  description: 'Download Bondex Notch — turns the display notch into a live, Liquid Glass Dynamic Island surface for macOS 14+.',
   alternates: { canonical: '/download/' },
 };
 
 export default function DownloadPage() {
   return (
     <main id="main" className="checkout-result-page">
-      <div className="wrap checkout-result-card" style={{ maxWidth: '640px' }}>
+      <div className="wrap checkout-result-card" style={{ maxWidth: '660px' }}>
         <BrandMark />
-        <p className="label">macOS utility</p>
+        <p className="label">macOS utility · Swift 6</p>
         <h1>Download Bondex Notch</h1>
         <p className="lede">
           Universal build for Apple Silicon and Intel Macs running macOS 14 or later.
         </p>
 
-        <div className="actions actions--center" style={{ margin: '24px 0' }}>
+        <div className="actions actions--center" style={{ margin: '24px 0 14px' }}>
           <a
             className="btn"
             style={{ padding: '14px 28px', fontSize: '15px' }}
@@ -31,28 +32,29 @@ export default function DownloadPage() {
           </a>
         </div>
 
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', marginBottom: '20px' }}>
+          <BrewInstallPill />
+          <p style={{ margin: 0, fontSize: '11.5px', color: 'rgba(255, 255, 255, 0.56)' }}>
+            Copies both <code>brew tap</code> and <code>brew install --cask</code> for one-paste setup.
+          </p>
+        </div>
+
         <div style={{
           textAlign: 'left',
           margin: '20px auto',
           fontSize: '13.5px',
           lineHeight: '1.6',
           background: 'rgba(255, 255, 255, 0.03)',
-          borderRadius: '12px',
+          borderRadius: '14px',
           padding: '20px 24px',
-          border: '1px solid rgba(255, 255, 255, 0.08)'
+          border: '1px solid rgba(255, 255, 255, 0.08)',
         }}>
           <h3 style={{ margin: '0 0 12px 0', fontSize: '15px', color: '#fff' }}>Quick Install Guide</h3>
           <ol style={{ paddingLeft: '20px', margin: '0 0 16px 0' }}>
-            <li>Open the downloaded <code>Bondex.Notch.dmg</code> file.</li>
+            <li>Open the downloaded <code>Bondex.Notch.dmg</code> file (or install via Homebrew above).</li>
             <li>Drag <strong>Bondex Notch</strong> into the <strong>Applications</strong> shortcut.</li>
-            <li>Launch Bondex Notch from Applications.</li>
+            <li>Launch Bondex Notch from Applications — signed Sparkle updates keep it current automatically.</li>
           </ol>
-          <p style={{ margin: '0 0 16px 0', color: 'rgba(255, 255, 255, 0.65)', fontSize: '12.5px' }}>
-            This is the only download you need: from 1.1.1, Bondex Notch offers
-            new versions itself, after asking once, and keeps the permissions you
-            gave it. Coming from 1.0 or 1.1.0, download once more and replace the
-            old copy.
-          </p>
 
           <h4 style={{ margin: '16px 0 6px 0', fontSize: '13px', color: 'rgba(255, 255, 255, 0.7)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
             First launch: allow the app once

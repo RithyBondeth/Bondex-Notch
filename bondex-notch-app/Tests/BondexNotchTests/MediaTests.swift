@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import XCTest
 @testable import BondexNotch
 
@@ -237,11 +239,13 @@ final class MediaAppTests: XCTestCase {
     }
 
     func testEveryBrowserIsReadableSomeHow() {
-        // A browser that can neither run JavaScript nor mark its audible window
-        // is unreadable, and listing it only costs Apple Events every poll.
+        // A browser that can neither run JavaScript, mark its audible window,
+        // nor connect via the companion extension is unreadable.
         for app in MediaApp.browsers {
             XCTAssertTrue(
-                app.canEnableJavaScript || app.audibleWindowMarker != nil,
+                app.canEnableJavaScript
+                    || app.audibleWindowMarker != nil
+                    || app.supportsCompanionExtension,
                 "\(app.displayName) has no way to be read at all"
             )
         }
@@ -389,21 +393,30 @@ final class PeekWidthTests: XCTestCase {
         let playing = geometry.contentSize(for: .peek, peek: .media)
         let perSide = (playing.width - geometry.notchSize.width) / 2
 
-        XCTAssertGreaterThan(perSide, 40, "No room for artwork beside the notch")
+        XCTAssertGreaterThanOrEqual(perSide, 34, "No room for artwork beside the notch")
+        XCTAssertLessThanOrEqual(perSide, 44, "Playback peek leaves excessive dead space beside the notch")
     }
 
-    func testTheAgentPeekFitsEveryMarkAndClockColumn() {
-        for agents in 1...5 {
+    func testTheAgentPeekFitsCompactStackAndSingleLineReadout() {
+        let single = geometry.contentSize(for: .peek, peek: .agent(agents: 1))
+        let singleWing = (single.width - geometry.notchSize.width) / 2
+        // Fits the 21pt orb on the left and a single mm:ss timer on the right tightly.
+        XCTAssertGreaterThanOrEqual(singleWing, 40)
+        XCTAssertLessThanOrEqual(singleWing, 46)
+
+        // Multiple agents use an overlapping logo stack (capped at 3 = 48pt) +
+        // a single-line "N active" readout (~51pt), staying bounded even for 5 agents.
+        for agents in 2...5 {
             let peek = geometry.contentSize(for: .peek, peek: .agent(agents: agents))
             let perSide = (peek.width - geometry.notchSize.width) / 2
-            // Left: 10pt inset, a 21pt mark per agent, 4pt between them.
-            let marks = 10 + CGFloat(agents) * 21 + CGFloat(agents - 1) * 4
-            // Right: one 11.5pt clock alone, else 9.5pt clocks two to a column
-            // (an h:mm:ss clock is under 50pt and 40pt respectively).
-            let columns = agents == 1 ? 50 : CGFloat((agents + 1) / 2) * 40 + CGFloat((agents - 1) / 2) * 7
-            XCTAssertGreaterThanOrEqual(perSide, marks, "\(agents) agents: marks do not fit")
-            XCTAssertGreaterThanOrEqual(perSide, 10 + columns, "\(agents) agents: clocks do not fit")
+            XCTAssertGreaterThanOrEqual(perSide, 62, "\(agents) agents: stack or readout does not fit")
+            XCTAssertLessThanOrEqual(perSide, 68, "\(agents) agents: strip should stay compact and bounded")
         }
+
+        // Attention widens cleanly for "Needs you" without bloating normal single-agent clocks.
+        let waitingOne = geometry.contentSize(for: .peek, peek: .agent(agents: 1, needsAttention: true))
+        XCTAssertLessThan(single.width, waitingOne.width)
+        XCTAssertGreaterThanOrEqual((waitingOne.width - geometry.notchSize.width) / 2, 66)
     }
 
     func testBothPeeksSitBetweenCollapsedAndExpanded() {
@@ -681,6 +694,13 @@ final class ScriptErrorClassificationTests: XCTestCase {
 /// Every browser that can be fixed offers the fix the user can actually take.
 final class BrowserMediaAccessTests: XCTestCase {
 
+    func testDiaTabListUsesActiveTabWithFocusedFallback() {
+        let reader = BrowserMediaReader(engine: AppleScriptEngine())
+        let script = reader.tabListScript(for: .dia)
+        XCTAssertTrue(script.contains("id of active tab of window wi"))
+        XCTAssertTrue(script.contains("isFocused of every tab of window wi"))
+    }
+
     func testDiaIsReopenedWithItsLaunchSwitch() {
         XCTAssertEqual(MediaApp.dia.mediaAccessFix, .relaunch(arguments: ["--enable-applescript-javascript"]))
         // The point of the button: nobody should be sent to Terminal.
@@ -699,5 +719,34 @@ final class BrowserMediaAccessTests: XCTestCase {
         XCTAssertNil(MediaApp.atlas.mediaAccessFix)
         XCTAssertEqual(MediaApp.atlas.javaScriptHint, "")
         XCTAssertNil(MediaApp.music.mediaAccessFix)
+    }
+}
+
+@MainActor
+final class ArtworkColorTests: XCTestCase {
+
+    func testNilAndMonochromeArtworkFallBackToAccent() {
+        let fallback = Color(red: 0.29, green: 0.62, blue: 0.98)
+        XCTAssertEqual(ArtworkColor.ambientColor(for: nil, fallback: fallback), fallback)
+
+        let gray = NSImage(size: NSSize(width: 24, height: 24), flipped: false) { rect in
+            NSColor(white: 0.2, alpha: 1).setFill()
+            rect.fill()
+            return true
+        }
+        XCTAssertEqual(ArtworkColor.ambientColor(for: gray, fallback: fallback), fallback)
+    }
+
+    func testVibrantArtworkExtractsDominantTintAndCaches() {
+        let fallback = Color(red: 0.29, green: 0.62, blue: 0.98)
+        let crimson = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+            NSColor(srgbRed: 0.85, green: 0.12, blue: 0.18, alpha: 1).setFill()
+            rect.fill()
+            return true
+        }
+        let first = ArtworkColor.ambientColor(for: crimson, fallback: fallback)
+        let second = ArtworkColor.ambientColor(for: crimson, fallback: fallback)
+        XCTAssertEqual(first, second)
+        XCTAssertNotEqual(first, fallback)
     }
 }

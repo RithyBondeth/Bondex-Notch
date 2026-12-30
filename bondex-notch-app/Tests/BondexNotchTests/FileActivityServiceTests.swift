@@ -100,6 +100,36 @@ final class FileActivityServiceTests: XCTestCase {
         XCTAssertTrue(service.activities.isEmpty)
     }
 
+    func testCustomFolderBookmarkResolvesAndFallsBackWhenMissing() throws {
+        let bookmark = try XCTUnwrap(FileActivityService.bookmark(for: directory))
+        let resolved = FileActivityService.resolveDirectory(from: bookmark)
+        XCTAssertTrue(resolved.isCustom)
+        XCTAssertEqual(
+            resolved.url.resolvingSymlinksInPath().path,
+            directory.resolvingSymlinksInPath().path
+        )
+
+        // Regular files must not be accepted as a watched directory.
+        let fileURL = directory.appendingPathComponent("not-a-dir.txt")
+        try Data("hi".utf8).write(to: fileURL)
+        let fileBookmark = try XCTUnwrap(FileActivityService.bookmark(for: fileURL))
+        let fallbackFromFile = FileActivityService.resolveDirectory(from: fileBookmark)
+        XCTAssertFalse(fallbackFromFile.isCustom)
+        XCTAssertEqual(fallbackFromFile.url, FileActivityService.defaultDirectory)
+
+        // Corrupt bookmark data falls back cleanly to ~/Downloads.
+        let fallbackFromBad = FileActivityService.resolveDirectory(from: Data("bad".utf8))
+        XCTAssertFalse(fallbackFromBad.isCustom)
+        XCTAssertEqual(fallbackFromBad.url, FileActivityService.defaultDirectory)
+    }
+
+    func testStartTracksWatchedDirectoryURL() async throws {
+        service.start(directory: directory)
+        try await settle()
+        XCTAssertEqual(service.watchedDirectoryURL, directory.standardizedFileURL)
+        XCTAssertEqual(service.watchedFolderName, directory.lastPathComponent)
+    }
+
     // MARK: Helpers
 
     private func write(_ name: String, bytes: Int) throws {

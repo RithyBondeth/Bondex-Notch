@@ -19,6 +19,7 @@ struct NotchRootView: View {
     @ObservedObject var environment: AppEnvironment
     @ObservedObject private var notch: NotchViewModel
     @ObservedObject private var settings: SettingsStore
+    @ObservedObject private var nowPlaying: NowPlayingService
 
     /// `ImageRenderer` cannot rasterise `.onDrop`, and substitutes a yellow
     /// placeholder for the whole subtree. The offscreen preview tool sets this to
@@ -29,12 +30,64 @@ struct NotchRootView: View {
         self.environment = environment
         self.notch = environment.notch
         self.settings = environment.settings
+        self.nowPlaying = environment.nowPlaying
         self.isRenderingOffscreen = isRenderingOffscreen
     }
 
     private var accent: Color { settings.effectiveAccentColor }
     private var geometry: NotchGeometry { notch.geometry }
     private var state: NotchState { notch.state }
+    private var isFloatingCapsule: Bool { geometry.isFloatingCapsule }
+    private var isGlassStyle: Bool {
+        settings.effectivePanelStyle == .glass
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    }
+
+    /// Ambient colour driving the subtle glow below the hardware notch:
+    /// warm amber when an agent needs attention, album-art hue when music is
+    /// playing on Home/Music, otherwise the user's chosen accent.
+    private var ambientAccent: Color {
+        if notch.attentionAgentCount > 0 && settings.preferences.agentActivityEnabled {
+            return Theme.attention
+        }
+        if let track = nowPlaying.nowPlaying,
+           track.isPlaying,
+           let artwork = track.artwork,
+           !state.isExpanded || notch.tab == .home || notch.tab == .music {
+            return ArtworkColor.ambientColor(for: artwork, fallback: accent)
+        }
+        return accent
+    }
+
+    /// Luminous wing accent for the active peek strip.
+    private var peekGlowAccent: Color {
+        switch notch.peekContent {
+        case .systemHUD:
+            if let hud = notch.systemHUD {
+                return Theme.systemHUDTint(for: hud)
+            }
+            return accent
+        case .banner:
+            return notch.banner?.tint ?? accent
+        case .agent:
+            return hasAttention ? Theme.attention : accent
+        case .meeting:
+            return Color(red: 0.29, green: 0.62, blue: 0.98)
+        case .buddy:
+            return Color(red: 0.34, green: 0.80, blue: 0.56)
+        case .focus, .live, .privacy:
+            return accent
+        case .media:
+            if let artwork = nowPlaying.nowPlaying?.artwork {
+                return ArtworkColor.ambientColor(for: artwork, fallback: accent)
+            }
+            return accent
+        }
+    }
+
+    private var hasAttention: Bool {
+        notch.attentionAgentCount > 0 && settings.preferences.agentActivityEnabled
+    }
 
     /// The size the silhouette is animating towards. For the expanded panel this
     /// is measured from the content rather than fixed, so the panel is only as
@@ -46,6 +99,14 @@ struct NotchRootView: View {
     private var canvasSize: CGSize { geometry.contentSize(for: .expanded) }
 
     private var bottomRadius: CGFloat {
+        if isFloatingCapsule {
+            switch state {
+            case .collapsed, .peek:
+                return contentSize.height / 2
+            case .expanded:
+                return CGFloat(min(max(settings.preferences.bottomCornerRadius, 14), 38))
+            }
+        }
         switch state {
         case .collapsed: return Theme.collapsedBottomRadius
         case .peek: return Theme.peekBottomRadius
@@ -69,11 +130,13 @@ struct NotchRootView: View {
             // The interactive area follows the silhouette, not the constant
             // canvas, so the transparent margins stay click-through.
             .frame(width: contentSize.width, height: contentSize.height, alignment: .top)
+            .padding(.top, geometry.topInset)
             .contentShape(Rectangle())
             // Opens the notch, or latches the open panel. Never closes it: on
             // the expanded panel this catches every click that misses a
             // control, and closing on those shut the panel under the pointer.
             .onTapGesture { notch.panelTapped() }
+            .modifier(NotchContextMenuModifier(environment: environment, isDisabled: isRenderingOffscreen))
             .modifier(ShelfDropModifier(environment: environment, isDisabled: isRenderingOffscreen))
 
             Spacer(minLength: 0)
@@ -85,50 +148,121 @@ struct NotchRootView: View {
 
     /// The panel body. Only a shape and its shadow, so it is cheap to animate.
     private var silhouette: some View {
+        // Immediate tactile response while dwelling over a peek strip before
+        // hoverDelay opens the full panel.
+        let hoverScale: CGFloat = (!state.isExpanded && state == .peek && notch.isHoveringTrigger && !reduceMotion)
+            ? 1.015
+            : 1.0
+        let shadowIntensity = min(max(settings.preferences.shadowStrength, 0), 1)
+        let shadowOpacity: Double = state.isExpanded
+            ? 0.58 * shadowIntensity
+            : (isFloatingCapsule ? 0.44 * shadowIntensity : 0)
+        let shadowRadius: CGFloat = state.isExpanded ? 24 : (isFloatingCapsule ? 14 : 0)
+        let shadowY: CGFloat = state.isExpanded ? 11 : (isFloatingCapsule ? 6 : 0)
+
         // One fill for every state: swapping shape styles mid-transition would
         // snap rather than interpolate, and the gradient is subtle enough that a
         // 38pt peek strip just reads as having a defined bottom edge.
-        shape
-            .fill(Theme.panelFill(
-                style: settings.effectivePanelStyle,
-                accent: accent,
-                opacity: settings.preferences.panelOpacity
-            ))
-            .overlay {
-                if state.isExpanded {
-                    shape
-                        .fill(Theme.panelGlow(accent: accent))
-                        .opacity(settings.effectivePanelStyle == .black ? 0.55 : 1)
-                }
+        return ZStack {
+            if isGlassStyle && !isRenderingOffscreen {
+                PanelGlassBackdrop()
+                    .clipShape(shape)
             }
-            .overlay(shape.stroke(strokeStyle, lineWidth: notch.isDropTargeted ? 1.6 : 1))
-            .frame(width: silhouetteWidth, height: contentSize.height)
-            .shadow(
-                color: .black.opacity(
-                    state.isExpanded ? 0.5 * min(max(settings.preferences.shadowStrength, 0), 1) : 0
-                ),
-                radius: 18,
-                y: 8
+            shape
+                .fill(Theme.panelFill(
+                    style: settings.effectivePanelStyle,
+                    accent: ambientAccent,
+                    opacity: settings.preferences.panelOpacity
+                ))
+        }
+        .overlay {
+            if state.isExpanded {
+                shape
+                    .fill(Theme.panelGlow(accent: ambientAccent))
+                    .opacity(settings.effectivePanelStyle == .black ? 0.65 : 1)
+                    .animation(Motion.ambient, value: ambientAccent)
+            } else if state == .peek {
+                shape
+                    .fill(Theme.peekAmbientGlow(accent: peekGlowAccent))
+                    .opacity(settings.effectivePanelStyle == .black ? 0.55 : 0.9)
+                    .animation(Motion.ambient, value: peekGlowAccent)
+            }
+        }
+        .overlay {
+            if isGlassStyle {
+                shape
+                    .fill(Theme.panelSpecularSheen(accent: ambientAccent, isFloating: isFloatingCapsule))
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(
+            shape.stroke(
+                strokeStyle,
+                lineWidth: notch.isDropTargeted
+                    ? 1.6
+                    : (notch.isHoveringTrigger && !state.isExpanded ? 1.25 : (hasAttention ? 1.15 : (isGlassStyle || isFloatingCapsule ? 1.05 : 1)))
             )
-            .opacity(silhouetteOpacity)
+        )
+        .frame(width: silhouetteWidth, height: contentSize.height)
+        .scaleEffect(hoverScale, anchor: .top)
+        .shadow(
+            color: .black.opacity(shadowOpacity),
+            radius: shadowRadius,
+            y: shadowY
+        )
+        .opacity(silhouetteOpacity)
+        .animation(Motion.hover, value: notch.isHoveringTrigger)
+        .animation(Motion.ambient, value: hasAttention)
     }
 
     private var shape: NotchShape {
-        NotchShape(flareRadius: flareRadius, bottomRadius: bottomRadius)
+        NotchShape(
+            flareRadius: flareRadius,
+            bottomRadius: bottomRadius,
+            isFloatingCapsule: isFloatingCapsule
+        )
     }
 
     /// The fillets are drawn outside the body, so the shape is wider than the
-    /// content by one flare on each side.
+    /// content by one flare on each side. Floating capsules have no concave
+    /// bezel flare.
     private var flareRadius: CGFloat {
-        CGFloat(min(max(settings.preferences.flareRadius, 5), 20))
+        guard !isFloatingCapsule else { return 0 }
+        return CGFloat(min(max(settings.preferences.flareRadius, 5), 20))
     }
 
     private var silhouetteWidth: CGFloat { contentSize.width + flareRadius * 2 }
 
     private var strokeStyle: AnyShapeStyle {
-        notch.isDropTargeted
-            ? AnyShapeStyle(accent.opacity(0.9))
-            : Theme.panelRim(strength: settings.preferences.rimStrength)
+        if notch.isDropTargeted {
+            return AnyShapeStyle(accent.opacity(0.9))
+        }
+        if !state.isExpanded, let hud = notch.systemHUD {
+            let hudTint = Theme.systemHUDTint(for: hud)
+            return Theme.panelRim(
+                strength: max(settings.preferences.rimStrength, 0.92),
+                tint: hudTint,
+                isFloating: isFloatingCapsule,
+                isGlass: isGlassStyle
+            )
+        }
+        if !state.isExpanded, notch.isHoveringTrigger {
+            return Theme.panelRim(
+                strength: max(settings.preferences.rimStrength, 0.96),
+                tint: ambientAccent,
+                isFloating: isFloatingCapsule,
+                isGlass: isGlassStyle
+            )
+        }
+        let rimTint: Color? = hasAttention
+            ? Theme.attention
+            : (state.isExpanded || state == .peek ? ambientAccent : nil)
+        return Theme.panelRim(
+            strength: hasAttention ? max(settings.preferences.rimStrength, 0.85) : settings.preferences.rimStrength,
+            tint: rimTint,
+            isFloating: isFloatingCapsule,
+            isGlass: isGlassStyle
+        )
     }
 
     // MARK: Content
@@ -188,15 +322,108 @@ struct NotchRootView: View {
     private var peekTransition: AnyTransition {
         let transition: AnyTransition = reduceMotion
             ? .opacity
-            : .opacity.combined(with: .scale(scale: 0.94, anchor: .top))
+            : .opacity.combined(with: .scale(scale: 0.92, anchor: .top))
         return transition.animation(Motion.content(settings.motion))
     }
 
     private var expandedTransition: AnyTransition {
         let transition: AnyTransition = reduceMotion
             ? .opacity
-            : .opacity.combined(with: .offset(y: -10))
+            : .opacity
+                .combined(with: .scale(scale: 0.96, anchor: .top))
+                .combined(with: .offset(y: -8))
         return transition.animation(Motion.content(settings.motion))
+    }
+}
+
+/// True behind-window frosted obsidian vibrancy used for the Liquid Glass
+/// panel style. Never instantiated during offscreen rendering or when Reduce
+/// Transparency is active.
+private struct PanelGlassBackdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.isEmphasized = true
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        if nsView.material != .hudWindow { nsView.material = .hudWindow }
+        if nsView.blendingMode != .behindWindow { nsView.blendingMode = .behindWindow }
+        if nsView.state != .active { nsView.state = .active }
+    }
+}
+
+private struct NotchContextMenuModifier: ViewModifier {
+    @ObservedObject var environment: AppEnvironment
+    let isDisabled: Bool
+
+    func body(content: Content) -> some View {
+        if isDisabled {
+            content
+        } else {
+            content.contextMenu {
+                if environment.notch.state.isExpanded {
+                    Button {
+                        environment.notch.toggleLockOpen()
+                    } label: {
+                        Label(
+                            environment.notch.isLockedOpen ? "Unpin Panel" : "Keep Panel Open",
+                            systemImage: environment.notch.isLockedOpen ? "pin.slash" : "pin"
+                        )
+                    }
+
+                    Button {
+                        environment.presentCommandPalette()
+                    } label: {
+                        Label("Command Palette…", systemImage: "magnifyingglass")
+                    }
+
+                    Menu {
+                        ForEach(environment.availableTabs) { tab in
+                            Button {
+                                withAnimation(Motion.tabPill(environment.settings.motion)) {
+                                    environment.notch.tab = tab
+                                }
+                            } label: {
+                                Label(tab.title, systemImage: tab.systemImage)
+                            }
+                        }
+                    } label: {
+                        Label("Switch Tab", systemImage: "square.grid.2x2")
+                    }
+
+                    Divider()
+                } else {
+                    Button {
+                        environment.notch.setPinned(true)
+                        environment.notch.expand()
+                    } label: {
+                        Label("Open Notch Panel", systemImage: "chevron.down")
+                    }
+                    Divider()
+                }
+
+                Button {
+                    environment.notch.collapse()
+                    environment.requestSettingsPage?(.general)
+                } label: {
+                    Label("Settings…", systemImage: "gearshape")
+                }
+
+                if environment.notch.state.isExpanded {
+                    Divider()
+                    Button {
+                        environment.notch.collapse()
+                    } label: {
+                        Label("Close Panel", systemImage: "chevron.up")
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -244,13 +471,14 @@ private struct ShelfDropDelegate: DropDelegate {
             guard environment.settings.preferences.shelfEnabled else { return false }
 
             Task { @MainActor in
-                let urls = await environment.shelf.resolve(providers: providers)
-                guard !urls.isEmpty else {
-                    Log.shelf.error("Drop had supported types but no usable file or image data")
+                let payloads = await environment.shelf.resolvePayloads(providers: providers)
+                guard !payloads.isEmpty else {
+                    Log.shelf.error("Drop had supported types but no usable file, link, image, or text data")
                     environment.notch.dragExited()
                     return
                 }
-                environment.shelf.add(urls: urls)
+                environment.shelf.add(payloads: payloads)
+                Haptics.alignment()
                 environment.notch.tab = .shelf
                 environment.notch.expand()
                 environment.notch.setPinned(true)

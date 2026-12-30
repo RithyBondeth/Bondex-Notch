@@ -23,6 +23,9 @@ struct BondexNotch {
         if arguments.contains("--agent-usage-report") {
             exit(AgentUsageReport.run())
         }
+        if arguments.contains("--browser-bridge") {
+            exit(BrowserBridgeCommand.run())
+        }
 
         switch FocusTimerCommand.parse(arguments) {
         case .command(let command):

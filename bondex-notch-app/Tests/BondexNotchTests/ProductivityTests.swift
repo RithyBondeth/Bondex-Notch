@@ -156,6 +156,121 @@ final class UpcomingMeetingTests: XCTestCase {
             XCTAssertFalse(UpcomingMeetingService.isMeetingURL(url), "\(raw) should not match")
         }
     }
+
+    func testCalendarFilteringExcludesSelectedCalendarsOnly() {
+        let now = Date()
+        let work = UpcomingMeeting(
+            id: "1", title: "Standup",
+            startDate: now.addingTimeInterval(600),
+            endDate: now.addingTimeInterval(1_800),
+            joinURL: nil, calendarID: "cal-work"
+        )
+        let holidays = UpcomingMeeting(
+            id: "2", title: "Holiday",
+            startDate: now.addingTimeInterval(1_200),
+            endDate: now.addingTimeInterval(2_400),
+            joinURL: nil, calendarID: "cal-holidays"
+        )
+        let untagged = UpcomingMeeting(
+            id: "3", title: "Quick chat",
+            startDate: now.addingTimeInterval(2_000),
+            endDate: now.addingTimeInterval(2_600),
+            joinURL: nil, calendarID: nil
+        )
+
+        let filtered = UpcomingMeetingService.filterMeetings(
+            [work, holidays, untagged],
+            excluding: ["cal-holidays"]
+        )
+        XCTAssertEqual(filtered.map(\.id), ["1", "3"])
+    }
+
+    func testHexColorConversionProducesSRGBHex() {
+        let red = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+        XCTAssertEqual(UpcomingMeetingService.hexColor(from: red), "FF0000")
+        XCTAssertNil(UpcomingMeetingService.hexColor(from: nil))
+    }
+}
+
+@MainActor
+final class KeepAwakeServiceTests: XCTestCase {
+
+    func testEnableToggleAndReleaseAssertionLifecycle() {
+        let tracker = AssertionTracker()
+        let events = EventCenter()
+        let service = KeepAwakeService(
+            events: events,
+            acquireAssertion: { tracker.acquire() },
+            releaseAssertion: { tracker.release($0) }
+        )
+
+        XCTAssertFalse(service.isActive)
+        XCTAssertTrue(service.enable())
+        XCTAssertTrue(service.isActive)
+        XCTAssertEqual(tracker.acquiredCount, 1)
+        XCTAssertEqual(tracker.releasedIDs, [])
+
+        // Enabling again while active updates duration without leaking a second assertion.
+        XCTAssertTrue(service.enable(duration: 300))
+        XCTAssertEqual(tracker.acquiredCount, 1)
+        XCTAssertNotNil(service.expiresAt)
+
+        XCTAssertFalse(service.toggle())
+        XCTAssertFalse(service.isActive)
+        XCTAssertNil(service.expiresAt)
+        XCTAssertEqual(tracker.releasedIDs, [1])
+    }
+
+    func testTimedKeepAwakeDisablesAndReleasesAutomatically() async throws {
+        let tracker = AssertionTracker()
+        let service = KeepAwakeService(
+            acquireAssertion: { tracker.acquire() },
+            releaseAssertion: { tracker.release($0) }
+        )
+
+        XCTAssertTrue(service.enable(duration: 0.12))
+        XCTAssertTrue(service.isActive)
+
+        try await Task.sleep(nanoseconds: 250_000_000)
+
+        XCTAssertFalse(service.isActive)
+        XCTAssertEqual(tracker.releasedIDs, [1])
+    }
+
+    func testDeinitReleasesHeldAssertion() {
+        let tracker = AssertionTracker()
+        var service: KeepAwakeService? = KeepAwakeService(
+            acquireAssertion: { tracker.acquire() },
+            releaseAssertion: { tracker.release($0) }
+        )
+        XCTAssertTrue(service?.enable() == true)
+        XCTAssertEqual(tracker.releasedIDs, [])
+
+        service = nil
+        XCTAssertEqual(tracker.releasedIDs, [1])
+    }
+}
+
+private final class AssertionTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var nextID: UInt32 = 1
+    var acquiredCount = 0
+    var releasedIDs: [UInt32] = []
+
+    func acquire() -> UInt32? {
+        lock.lock()
+        defer { lock.unlock() }
+        let id = nextID
+        nextID += 1
+        acquiredCount += 1
+        return id
+    }
+
+    func release(_ id: UInt32) {
+        lock.lock()
+        releasedIDs.append(id)
+        lock.unlock()
+    }
 }
 
 @MainActor

@@ -11,6 +11,7 @@ struct BrowserAccessFixView: View {
     @ObservedObject var nowPlaying: NowPlayingService
     let browser: MediaApp
     let accent: Color
+    var onOpenExtensionSetup: (() -> Void)? = nil
 
     private enum Phase: Equatable {
         case idle
@@ -57,8 +58,15 @@ struct BrowserAccessFixView: View {
         case .relaunch:
             relaunchControls
         case .browserSetting:
-            PillButton(title: "Open \(browser.displayName)", systemImage: "arrow.up.forward.app", tint: accent, isProminent: true) {
-                BrowserMediaSetup.bringToFront(browser)
+            HStack(spacing: 6) {
+                PillButton(title: "Open \(browser.displayName)", systemImage: "arrow.up.forward.app", tint: accent, isProminent: true) {
+                    BrowserMediaSetup.bringToFront(browser)
+                }
+                if browser.supportsCompanionExtension, let onOpenExtensionSetup {
+                    PillButton(title: "Use Extension", systemImage: "puzzlepiece.extension", tint: accent) {
+                        onOpenExtensionSetup()
+                    }
+                }
             }
         case nil:
             EmptyView()
@@ -69,8 +77,15 @@ struct BrowserAccessFixView: View {
     private var relaunchControls: some View {
         switch phase {
         case .idle:
-            PillButton(title: "Reopen \(browser.displayName)", systemImage: "arrow.clockwise", tint: accent, isProminent: true) {
-                phase = .confirming
+            HStack(spacing: 6) {
+                PillButton(title: "Reopen \(browser.displayName)", systemImage: "arrow.clockwise", tint: accent, isProminent: true) {
+                    phase = .confirming
+                }
+                if browser.supportsCompanionExtension, let onOpenExtensionSetup {
+                    PillButton(title: "Permanent Extension", systemImage: "puzzlepiece.extension", tint: accent) {
+                        onOpenExtensionSetup()
+                    }
+                }
             }
         case .confirming:
             VStack(spacing: 6) {

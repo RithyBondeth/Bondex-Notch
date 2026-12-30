@@ -3,41 +3,137 @@ import Foundation
 import QuickLookUI
 import UniformTypeIdentifiers
 
+enum ShelfItemKind: Equatable, Sendable {
+    case file
+    case link(URL)
+    case text(String)
+}
+
+enum ShelfDropPayload: Equatable, Sendable {
+    case file(URL)
+    case link(URL)
+    case text(String)
+}
+
 struct ShelfItem: Identifiable, Equatable {
     let id = UUID()
+    var kind: ShelfItemKind
     var url: URL
     let addedAt: Date
     /// Finds the file again after it moves or is renamed, and across launches.
     var bookmark: Data?
 
-    var name: String { url.lastPathComponent }
+    init(
+        url: URL,
+        addedAt: Date = Date(),
+        bookmark: Data? = nil,
+        kind: ShelfItemKind = .file
+    ) {
+        self.kind = kind
+        self.url = url
+        self.addedAt = addedAt
+        self.bookmark = bookmark
+    }
+
+    init(link: URL, addedAt: Date = Date()) {
+        self.kind = .link(link)
+        self.url = link
+        self.addedAt = addedAt
+        self.bookmark = nil
+    }
+
+    init(text: String, addedAt: Date = Date()) {
+        self.kind = .text(text)
+        self.url = URL(string: "about:blank")!
+        self.addedAt = addedAt
+        self.bookmark = nil
+    }
+
+    var isFile: Bool { kind == .file }
+
+    var isLink: Bool {
+        if case .link = kind { return true }
+        return false
+    }
+
+    var isText: Bool {
+        if case .text = kind { return true }
+        return false
+    }
+
+    var linkURL: URL? {
+        guard case let .link(link) = kind else { return nil }
+        return link
+    }
+
+    var textContent: String? {
+        guard case let .text(text) = kind else { return nil }
+        return text
+    }
+
+    var cleanedLinkURL: String? {
+        guard let link = linkURL else { return nil }
+        return ClipboardURLCleaner.clean(link.absoluteString)
+    }
+
+    var name: String {
+        switch kind {
+        case .file:
+            return url.lastPathComponent
+        case let .link(link):
+            let host = link.host?.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+            return (host?.isEmpty == false ? host! : link.absoluteString)
+        case let .text(text):
+            let compact = text
+                .components(separatedBy: .whitespacesAndNewlines)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            return compact.isEmpty ? "Text snippet" : compact
+        }
+    }
+
     var icon: NSImage { NSWorkspace.shared.icon(forFile: url.path) }
 
     var byteCount: Int64 {
+        guard isFile else { return 0 }
         let values = try? url.resourceValues(forKeys: [.fileSizeKey])
         return Int64(values?.fileSize ?? 0)
     }
 
     var existsOnDisk: Bool {
-        FileManager.default.fileExists(atPath: url.path)
+        guard isFile else { return true }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    func dragItemProvider() -> NSItemProvider {
+        switch kind {
+        case .file:
+            return NSItemProvider(contentsOf: url) ?? NSItemProvider()
+        case let .link(link):
+            let provider = NSItemProvider(object: link as NSURL)
+            provider.suggestedName = name
+            return provider
+        case let .text(text):
+            return NSItemProvider(object: text as NSString)
+        }
     }
 }
 
-/// A tray that outlasts a restart. Drag files onto the notch to park them,
-/// drag them out wherever they need to go.
+/// A tray that outlasts a restart. Drag files, links, or text onto the notch
+/// to park them, then drag them out wherever they need to go.
 ///
 /// Finder files stay where they are and are remembered by bookmark, so one
 /// that moves or is renamed is found again. Image-only drops are copied into
-/// Application Support and deleted when their shelf item is removed.
+/// Application Support and deleted when their shelf item is removed. Web links
+/// and text snippets are persisted directly in the shelf store.
 @MainActor
 final class ShelfService: ObservableObject {
 
     @Published private(set) var items: [ShelfItem] = []
 
-    /// Finder files arrive as file URLs. The floating thumbnail shown after a
-    /// macOS screenshot is different: it advertises only image data, so both
-    /// representations have to be accepted at the drop boundary.
-    static let acceptedDropTypes: [UTType] = [.fileURL, .image]
+    /// Accepts Finder files, floating macOS screenshot images, browser links,
+    /// and dragged text selections.
+    static let acceptedDropTypes: [UTType] = [.fileURL, .image, .url, .utf8PlainText, .plainText]
 
     private let events: EventCenter
     private let maxItems = 20
@@ -59,7 +155,10 @@ final class ShelfService: ObservableObject {
     }
 
     private struct StoredItem: Codable {
-        var bookmark: Data
+        var kind: String?
+        var bookmark: Data?
+        var linkString: String?
+        var textContent: String?
         var addedAt: Date
     }
 
@@ -73,54 +172,100 @@ final class ShelfService: ObservableObject {
 
     @discardableResult
     func add(urls: [URL]) -> Int {
-        let existing = Set(items.map(\.url.standardizedFileURL))
-        let fresh = urls
-            .map(\.standardizedFileURL)
-            .filter { !existing.contains($0) && FileManager.default.fileExists(atPath: $0.path) }
+        add(payloads: urls.map { .file($0) })
+    }
 
-        guard !fresh.isEmpty else { return 0 }
+    @discardableResult
+    func add(link: URL) -> Bool {
+        add(payloads: [.link(link)]) > 0
+    }
 
+    @discardableResult
+    func add(text: String) -> Bool {
+        add(payloads: [.text(text)]) > 0
+    }
+
+    @discardableResult
+    func add(payloads: [ShelfDropPayload]) -> Int {
+        let existingFiles = Set(items.filter(\.isFile).map(\.url.standardizedFileURL))
+        let existingLinks = Set(items.compactMap { $0.linkURL?.absoluteString })
+        let existingTexts = Set(items.compactMap(\.textContent))
+
+        var addedFiles = Set<URL>()
+        var addedLinks = Set<String>()
+        var addedTexts = Set<String>()
+        var freshItems: [ShelfItem] = []
         let now = Date()
-        items.insert(contentsOf: fresh.map {
-            ShelfItem(url: $0, addedAt: now, bookmark: Self.bookmark(for: $0))
-        }, at: 0)
+
+        for payload in payloads {
+            switch payload {
+            case let .file(rawURL):
+                let url = rawURL.standardizedFileURL
+                guard !existingFiles.contains(url),
+                      !addedFiles.contains(url),
+                      FileManager.default.fileExists(atPath: url.path) else { continue }
+                addedFiles.insert(url)
+                freshItems.append(ShelfItem(url: url, addedAt: now, bookmark: Self.bookmark(for: url)))
+
+            case let .link(link):
+                guard let scheme = link.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https",
+                      !existingLinks.contains(link.absoluteString),
+                      !addedLinks.contains(link.absoluteString) else { continue }
+                addedLinks.insert(link.absoluteString)
+                freshItems.append(ShelfItem(link: link, addedAt: now))
+
+            case let .text(raw):
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty,
+                      trimmed.count <= 20_000,
+                      !existingTexts.contains(trimmed),
+                      !addedTexts.contains(trimmed) else { continue }
+                addedTexts.insert(trimmed)
+                freshItems.append(ShelfItem(text: trimmed, addedAt: now))
+            }
+        }
+
+        guard !freshItems.isEmpty else { return 0 }
+
+        items.insert(contentsOf: freshItems, at: 0)
         if items.count > maxItems {
             let overflow = items.suffix(from: maxItems)
-            overflow.forEach { removeShelfCopy(at: $0.url) }
+            overflow.filter(\.isFile).forEach { removeShelfCopy(at: $0.url) }
             items.removeLast(items.count - maxItems)
         }
         persist()
 
         events.post(NotchEvent(
             kind: .shelf,
-            title: fresh.count == 1
-                ? fresh[0].lastPathComponent
-                : "\(fresh.count) items added",
+            title: freshItems.count == 1
+                ? freshItems[0].name
+                : "\(freshItems.count) items added",
             subtitle: "On the shelf"
         ))
-        return fresh.count
+        return freshItems.count
     }
 
     var hasMissingItems: Bool {
-        items.contains { !$0.existsOnDisk }
+        items.contains { $0.isFile && !$0.existsOnDisk }
     }
 
     func pruneMissingItems() {
         refreshLocations()
-        let missing = items.filter { !$0.existsOnDisk }
+        let missing = items.filter { $0.isFile && !$0.existsOnDisk }
         missing.forEach { removeShelfCopy(at: $0.url) }
-        items.removeAll { !$0.existsOnDisk }
+        items.removeAll { $0.isFile && !$0.existsOnDisk }
         persist()
     }
 
     func remove(_ item: ShelfItem) {
         items.removeAll { $0.id == item.id }
-        removeShelfCopy(at: item.url)
+        if item.isFile { removeShelfCopy(at: item.url) }
         persist()
     }
 
     func clear() {
-        items.forEach { removeShelfCopy(at: $0.url) }
+        items.filter(\.isFile).forEach { removeShelfCopy(at: $0.url) }
         items.removeAll()
         persist()
     }
@@ -131,7 +276,7 @@ final class ShelfService: ObservableObject {
     /// left it marked missing for good. The bookmark finds it at its new path.
     func refreshLocations() {
         var changed = false
-        for index in items.indices where !items[index].existsOnDisk {
+        for index in items.indices where items[index].isFile && !items[index].existsOnDisk {
             guard let bookmark = items[index].bookmark,
                   let (url, fresh) = Self.resolve(bookmark) else { continue }
             items[index].url = url
@@ -146,12 +291,20 @@ final class ShelfService: ObservableObject {
     private func restore() {
         guard let data = defaults?.data(forKey: Self.defaultsKey),
               let stored = try? JSONDecoder().decode([StoredItem].self, from: data) else { return }
-        // A file that can no longer be found at all is dropped quietly; one
-        // that merely moved comes back at its new path.
         items = stored.compactMap { entry in
-            guard let (url, bookmark) = Self.resolve(entry.bookmark),
-                  FileManager.default.fileExists(atPath: url.path) else { return nil }
-            return ShelfItem(url: url, addedAt: entry.addedAt, bookmark: bookmark)
+            switch entry.kind ?? "file" {
+            case "link":
+                guard let raw = entry.linkString, let link = URL(string: raw) else { return nil }
+                return ShelfItem(link: link, addedAt: entry.addedAt)
+            case "text":
+                guard let text = entry.textContent, !text.isEmpty else { return nil }
+                return ShelfItem(text: text, addedAt: entry.addedAt)
+            default:
+                guard let bookmarkData = entry.bookmark,
+                      let (url, bookmark) = Self.resolve(bookmarkData),
+                      FileManager.default.fileExists(atPath: url.path) else { return nil }
+                return ShelfItem(url: url, addedAt: entry.addedAt, bookmark: bookmark)
+            }
         }
         if items.count != stored.count { persist() }
     }
@@ -159,8 +312,15 @@ final class ShelfService: ObservableObject {
     private func persist() {
         guard let defaults else { return }
         let stored = items.compactMap { item -> StoredItem? in
-            guard let bookmark = item.bookmark ?? Self.bookmark(for: item.url) else { return nil }
-            return StoredItem(bookmark: bookmark, addedAt: item.addedAt)
+            switch item.kind {
+            case .file:
+                guard let bookmark = item.bookmark ?? Self.bookmark(for: item.url) else { return nil }
+                return StoredItem(kind: "file", bookmark: bookmark, addedAt: item.addedAt)
+            case let .link(link):
+                return StoredItem(kind: "link", linkString: link.absoluteString, addedAt: item.addedAt)
+            case let .text(text):
+                return StoredItem(kind: "text", textContent: text, addedAt: item.addedAt)
+            }
         }
         guard let data = try? JSONEncoder().encode(stored) else { return }
         defaults.set(data, forKey: Self.defaultsKey)
@@ -190,11 +350,18 @@ final class ShelfService: ObservableObject {
     }
 
     func reveal(_ item: ShelfItem) {
-        NSWorkspace.shared.activateFileViewerSelecting([item.url])
+        switch item.kind {
+        case .file:
+            NSWorkspace.shared.activateFileViewerSelecting([item.url])
+        case let .link(link):
+            NSWorkspace.shared.open(link)
+        case .text:
+            copyContent(item)
+        }
     }
 
     var existingURLs: [URL] {
-        items.filter(\.existsOnDisk).map(\.url)
+        items.filter { $0.isFile && $0.existsOnDisk }.map(\.url)
     }
 
     static var isAirDropAvailable: Bool {
@@ -204,6 +371,7 @@ final class ShelfService: ObservableObject {
     /// Opens macOS Quick Look for `item`, letting Left/Right arrows step
     /// through the rest of the shelf's existing files.
     func quickLook(_ item: ShelfItem) {
+        guard item.isFile else { return }
         refreshLocations()
         guard let current = items.first(where: { $0.id == item.id }),
               current.existsOnDisk else { return }
@@ -215,6 +383,7 @@ final class ShelfService: ObservableObject {
     /// Sends one item directly to AirDrop when available.
     @discardableResult
     func airDrop(_ item: ShelfItem) -> Bool {
+        guard item.isFile else { return false }
         refreshLocations()
         guard let current = items.first(where: { $0.id == item.id }),
               current.existsOnDisk else { return false }
@@ -239,12 +408,27 @@ final class ShelfService: ObservableObject {
         refreshLocations()
         let valid = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
         guard !valid.isEmpty else { return }
+        share(items: valid, from: anchorView)
+    }
 
+    func share(_ item: ShelfItem, from anchorView: NSView? = nil) {
+        switch item.kind {
+        case .file:
+            share(urls: [item.url], from: anchorView)
+        case let .link(link):
+            share(items: [link], from: anchorView)
+        case let .text(text):
+            share(items: [text], from: anchorView)
+        }
+    }
+
+    private func share(items shareItems: [Any], from anchorView: NSView? = nil) {
+        guard !shareItems.isEmpty else { return }
         let targetView = anchorView
             ?? NSApp.windows.first(where: { $0 is NotchPanel && $0.isVisible })?.contentView
             ?? NSApp.keyWindow?.contentView
         guard let targetView, let window = targetView.window else {
-            _ = airDrop(urls: valid)
+            if let urls = shareItems as? [URL] { _ = airDrop(urls: urls) }
             return
         }
 
@@ -254,7 +438,7 @@ final class ShelfService: ObservableObject {
             x: min(max(viewPoint.x, 8), max(targetView.bounds.width - 8, 8)),
             y: min(max(viewPoint.y, 8), max(targetView.bounds.height - 8, 8))
         )
-        let picker = NSSharingServicePicker(items: valid)
+        let picker = NSSharingServicePicker(items: shareItems)
         picker.show(
             relativeTo: NSRect(origin: clamped, size: NSSize(width: 1, height: 1)),
             of: targetView,
@@ -263,22 +447,132 @@ final class ShelfService: ObservableObject {
     }
 
     func copyPath(_ item: ShelfItem, pasteboard: NSPasteboard = .general) {
-        pasteboard.clearContents()
-        pasteboard.setString(item.url.path, forType: .string)
+        copyContent(item, pasteboard: pasteboard)
     }
 
-    /// Resolves the file URLs out of a drop. Returns on the main actor once
-    /// every provider has reported.
+    func copyContent(_ item: ShelfItem, pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        switch item.kind {
+        case .file:
+            pasteboard.setString(item.url.path, forType: .string)
+        case let .link(link):
+            pasteboard.setString(link.absoluteString, forType: .string)
+        case let .text(text):
+            pasteboard.setString(text, forType: .string)
+        }
+    }
+
+    @discardableResult
+    func copyCleanLink(_ item: ShelfItem, pasteboard: NSPasteboard = .general) -> String? {
+        guard let cleaned = item.cleanedLinkURL else { return nil }
+        pasteboard.clearContents()
+        pasteboard.setString(cleaned, forType: .string)
+        return cleaned
+    }
+
+    /// Resolves file/image drops as URLs (kept for callers & tests expecting `[URL]`).
     func resolve(providers: [NSItemProvider]) async -> [URL] {
-        var urls: [URL] = []
+        let payloads = await resolvePayloads(providers: providers)
+        return payloads.compactMap { payload in
+            if case let .file(url) = payload { return url }
+            return nil
+        }
+    }
+
+    /// Resolves files, screenshots, web links, and text selections out of a drop.
+    func resolvePayloads(providers: [NSItemProvider]) async -> [ShelfDropPayload] {
+        var payloads: [ShelfDropPayload] = []
         for provider in providers {
             if let url = await Self.loadFileURL(from: provider) {
-                urls.append(url)
+                payloads.append(.file(url))
             } else if let url = await Self.materializeImage(from: provider) {
-                urls.append(url)
+                payloads.append(.file(url))
+            } else if let link = await Self.loadWebURL(from: provider) {
+                payloads.append(.link(link))
+            } else if let text = await Self.loadPlainText(from: provider) {
+                if let link = Self.parseWebURL(from: text) {
+                    payloads.append(.link(link))
+                } else {
+                    payloads.append(.text(text))
+                }
             }
         }
-        return urls
+        return payloads
+    }
+
+    private static func loadWebURL(from provider: NSItemProvider) async -> URL? {
+        guard provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) else {
+            return nil
+        }
+        if let url = await withCheckedContinuation({ continuation in
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                continuation.resume(returning: url)
+            }
+        }), let web = validatedWebURL(url) {
+            return web
+        }
+        return await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
+                let candidate: URL?
+                switch item {
+                case let value as URL: candidate = value
+                case let value as NSURL: candidate = value as URL
+                case let data as Data: candidate = Self.decodeURL(data)
+                case let string as String: candidate = URL(string: string)
+                default: candidate = nil
+                }
+                continuation.resume(returning: candidate.flatMap(Self.validatedWebURL))
+            }
+        }
+    }
+
+    private static func loadPlainText(from provider: NSItemProvider) async -> String? {
+        let typeIdentifier: String?
+        if provider.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier) {
+            typeIdentifier = UTType.utf8PlainText.identifier
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+            typeIdentifier = UTType.plainText.identifier
+        } else {
+            typeIdentifier = nil
+        }
+        guard let typeIdentifier else { return nil }
+
+        if let text = await withCheckedContinuation({ continuation in
+            _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+                continuation.resume(returning: object as? String)
+            }
+        }) {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+
+        return await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
+                let raw: String?
+                switch item {
+                case let string as String: raw = string
+                case let data as Data: raw = String(data: data, encoding: .utf8)
+                default: raw = nil
+                }
+                let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
+                continuation.resume(returning: (trimmed?.isEmpty == false) ? trimmed : nil)
+            }
+        }
+    }
+
+    nonisolated static func validatedWebURL(_ url: URL) -> URL? {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else { return nil }
+        return url
+    }
+
+    nonisolated static func parseWebURL(from text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains(where: \.isWhitespace),
+              let url = URL(string: trimmed) else { return nil }
+        return validatedWebURL(url)
     }
 
     private static func loadFileURL(from provider: NSItemProvider) async -> URL? {

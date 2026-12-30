@@ -4,19 +4,28 @@ import SwiftUI
 struct ClipboardWidget: View {
     @ObservedObject var environment: AppEnvironment
     @ObservedObject private var service: ClipboardHistoryService
+    @ObservedObject private var notch: NotchViewModel
     @ObservedObject private var settings: SettingsStore
     @State private var query = ""
+    @State private var pinnedOnly = false
+    @State private var copiedItemID: UUID?
+    @State private var copiedLabel = "Copied"
+    @State private var copiedResetWork: DispatchWorkItem?
     @Environment(\.isRenderingOffscreen) private var isRenderingOffscreen
 
     init(environment: AppEnvironment) {
         self.environment = environment
         self.service = environment.clipboard
+        self.notch = environment.notch
         self.settings = environment.settings
     }
 
     private var accent: Color { settings.effectiveAccentColor }
+    private var hasPinnedItems: Bool { service.items.contains(where: \.isPinned) }
     private var filteredItems: [ClipboardHistoryItem] {
-        service.items.filter { $0.matches(query) }
+        service.items.filter { item in
+            (!pinnedOnly || item.isPinned) && item.matches(query)
+        }
     }
 
     var body: some View {
@@ -35,19 +44,32 @@ struct ClipboardWidget: View {
                 )
             } else if filteredItems.isEmpty {
                 EmptyStateView(
-                    systemImage: "magnifyingglass",
-                    title: "No matches",
-                    subtitle: "Try a different search."
+                    systemImage: pinnedOnly && query.isEmpty ? "pin.slash" : "magnifyingglass",
+                    title: pinnedOnly && query.isEmpty ? "No pinned items" : "No matches",
+                    subtitle: pinnedOnly && query.isEmpty
+                        ? "Pin items you reuse often to filter them here."
+                        : "Try a different search."
                 )
             } else {
                 ScrollingStack(spacing: 5) {
-                    ForEach(filteredItems) { item in row(item) }
+                    ForEach(Array(filteredItems.enumerated()), id: \.element.id) { index, item in
+                        row(item, index: index)
+                    }
                 }
             }
         }
         .onAppear {
             service.refreshAccess()
             service.captureIfChanged()
+        }
+        .onChange(of: notch.clipboardQuickCopySerial) { _, _ in
+            guard let index = notch.clipboardQuickCopyIndex,
+                  filteredItems.indices.contains(index) else { return }
+            copyWithFeedback(filteredItems[index])
+        }
+        .onDisappear {
+            copiedResetWork?.cancel()
+            copiedResetWork = nil
         }
     }
 
@@ -119,6 +141,19 @@ struct ClipboardWidget: View {
             .background(Theme.surfaceElevated, in: Capsule(style: .continuous))
 
             NotchButton(
+                systemImage: pinnedOnly ? "pin.fill" : "pin",
+                size: 8.5,
+                tint: pinnedOnly ? accent : Theme.secondaryText
+            ) {
+                withAnimation(Motion.content(settings.motion)) {
+                    pinnedOnly.toggle()
+                }
+            }
+            .disabled(!pinnedOnly && !hasPinnedItems)
+            .accessibilityLabel(pinnedOnly ? "Show all clipboard items" : "Show pinned items only")
+            .help(pinnedOnly ? "Show all items" : "Filter pinned items")
+
+            NotchButton(
                 systemImage: service.isPaused ? "play.fill" : "pause.fill",
                 size: 9,
                 tint: service.isPaused ? accent : Theme.secondaryText
@@ -159,9 +194,41 @@ struct ClipboardWidget: View {
         }
     }
 
-    private func row(_ item: ClipboardHistoryItem) -> some View {
-        HStack(spacing: 7) {
-            Button { service.copy(item) } label: {
+    private func copyWithFeedback(_ item: ClipboardHistoryItem, label: String = "Copied") {
+        service.copy(item)
+        showFeedback(for: item.id, label: label)
+    }
+
+    private func copyCleanURLWithFeedback(_ item: ClipboardHistoryItem) {
+        guard service.copyCleanURL(item) != nil else { return }
+        showFeedback(for: item.id, label: "Cleaned")
+    }
+
+    private func copyPlainTextWithFeedback(_ item: ClipboardHistoryItem) {
+        guard service.copyPlainText(item) else { return }
+        showFeedback(for: item.id, label: "Plain text")
+    }
+
+    private func showFeedback(for id: UUID, label: String) {
+        environment.accessibilityAnnouncements.announce("\(label) to clipboard")
+        copiedLabel = label
+        withAnimation(Motion.interactive) {
+            copiedItemID = id
+        }
+        copiedResetWork?.cancel()
+        let work = DispatchWorkItem {
+            withAnimation(Motion.hover) {
+                if copiedItemID == id { copiedItemID = nil }
+            }
+        }
+        copiedResetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.15, execute: work)
+    }
+
+    private func row(_ item: ClipboardHistoryItem, index: Int) -> some View {
+        let isCopied = copiedItemID == item.id
+        return HStack(spacing: 7) {
+            Button { copyWithFeedback(item) } label: {
                 HStack(spacing: 8) {
                     thumbnail(item)
 
@@ -177,12 +244,45 @@ struct ClipboardWidget: View {
                     }
 
                     Spacer(minLength: 2)
+
+                    if isCopied {
+                        HStack(spacing: 3) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 8, weight: .bold))
+                            Text(copiedLabel)
+                                .font(.system(size: Theme.TextSize.micro, weight: .semibold))
+                        }
+                        .foregroundStyle(Theme.chargingTint)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Theme.chargingTint.opacity(0.16), in: Capsule(style: .continuous))
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    } else if index < 9 {
+                        Text("⌘\(index + 1)")
+                            .font(.system(size: Theme.TextSize.micro, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Theme.tertiaryText.opacity(0.7))
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Copy \(item.title)")
-            .help("Copy again")
+            .help(index < 9 ? "Copy again (⌘\(index + 1))" : "Copy again")
+
+            if item.cleanedURL != nil {
+                NotchButton(
+                    systemImage: "sparkles",
+                    size: 8.5,
+                    tint: accent
+                ) {
+                    copyCleanURLWithFeedback(item)
+                }
+                .accessibilityLabel("Copy clean URL without tracking parameters")
+                .help("Copy clean URL (strip tracking parameters)")
+            }
 
             NotchButton(
                 systemImage: item.isPinned ? "pin.fill" : "pin",
@@ -200,7 +300,16 @@ struct ClipboardWidget: View {
         }
         .notchRow()
         .contextMenu {
-            Button("Copy") { service.copy(item) }
+            Button("Copy") { copyWithFeedback(item) }
+            if case .text = item.content {
+                Button("Copy as Plain Text") { copyPlainTextWithFeedback(item) }
+            }
+            if item.cleanedURL != nil {
+                Button("Copy Clean URL") { copyCleanURLWithFeedback(item) }
+            }
+            if let linkURL = item.linkURL {
+                Button("Open Link") { NSWorkspace.shared.open(linkURL) }
+            }
             Button(item.isPinned ? "Unpin" : "Pin") { service.togglePinned(item) }
             Divider()
             Button("Remove") { service.remove(item) }

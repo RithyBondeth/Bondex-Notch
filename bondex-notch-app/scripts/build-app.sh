@@ -104,7 +104,9 @@ if [[ "${BONDEX_UPDATES:-}" == "1" ]]; then
   /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $PUBLIC_KEY" "$PLIST"
 fi
 cp "$ROOT/Resources/AppIcon.icns" "$BUNDLE/Contents/Resources/AppIcon.icns"
+cp -R "$ROOT/Resources/AgentLogos" "$BUNDLE/Contents/Resources/AgentLogos"
 cp -R "$ROOT/Resources/PreviewAssets" "$BUNDLE/Contents/Resources/PreviewAssets"
+cp -R "$ROOT/Resources/BrowserExtension" "$BUNDLE/Contents/Resources/BrowserExtension"
 printf 'APPL????' > "$BUNDLE/Contents/PkgInfo"
 
 echo "==> Extracting App Intents metadata"

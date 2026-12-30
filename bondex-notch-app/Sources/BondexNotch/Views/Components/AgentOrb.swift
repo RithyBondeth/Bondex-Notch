@@ -45,7 +45,7 @@ struct AgentOrb: View {
                         .rotationEffect(.degrees(-90))
                 }
                 PixelMark(kind: kind)
-                    .frame(width: size * 0.62)
+                    .frame(width: size * 0.64, height: size * 0.64)
             }
             .frame(width: size, height: size)
         } else {
@@ -60,18 +60,23 @@ struct AgentOrb: View {
     }
 }
 
-/// The agent's mark as a plain SwiftUI shape.
-///
-/// The same geometry the layer draws, for the two places that cannot use a
-/// `CAShapeLayer`: the offscreen preview renderer, and Settings.
+/// The agent's official logo / mascot, falling back cleanly to `AgentMarks`
+/// vector geometry for custom agents without a bundled logo.
 struct PixelMark: View {
     let kind: AgentKind
 
     var body: some View {
-        AgentMarkShape(kind: kind)
-            .fill(kind.tint, style: FillStyle(eoFill: true))
-            // Sized from the mark itself, so a caller only has to set the width.
-            .aspectRatio(AgentMarks.aspect(for: kind), contentMode: .fit)
+        if let image = AgentLogoStore.image(for: kind) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(1, contentMode: .fit)
+        } else {
+            AgentMarkShape(kind: kind)
+                .fill(kind.tint, style: FillStyle(eoFill: true))
+                // Sized from the mark itself, so a caller only has to set the width.
+                .aspectRatio(AgentMarks.aspect(for: kind), contentMode: .fit)
+        }
     }
 }
 
@@ -123,6 +128,7 @@ final class AgentOrbView: NSView {
     private let track = CAShapeLayer()
     private let sweep = CAShapeLayer()
     private let glyph = CAShapeLayer()
+    private let logoLayer = CALayer()
 
     private var kind: AgentKind
     private let size: CGFloat
@@ -144,6 +150,11 @@ final class AgentOrbView: NSView {
         }
         glyph.contentsGravity = .resizeAspect
         layer?.addSublayer(glyph)
+
+        logoLayer.contentsGravity = .resizeAspect
+        logoLayer.minificationFilter = .trilinear
+        logoLayer.magnificationFilter = .trilinear
+        layer?.addSublayer(logoLayer)
 
         applyTint()
         applyGlyph()
@@ -186,6 +197,11 @@ final class AgentOrbView: NSView {
         glyph.bounds = CGRect(x: 0, y: 0, width: glyphWidth, height: glyphHeight)
         glyph.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         glyph.position = CGPoint(x: box.midX, y: box.midY)
+
+        let logoSide = box.width * 0.64
+        logoLayer.bounds = CGRect(x: 0, y: 0, width: logoSide, height: logoSide)
+        logoLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        logoLayer.position = CGPoint(x: box.midX, y: box.midY)
         applyGlyph()
 
         CATransaction.commit()
@@ -256,10 +272,21 @@ final class AgentOrbView: NSView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
 
-        glyph.contents = nil
-        glyph.fillRule = AgentMarks.fillRule == .evenOdd ? .evenOdd : .nonZero
-        glyph.fillColor = NSColor(kind.tint).cgColor
-        glyph.path = AgentMarks.path(for: kind, in: glyph.bounds)
+        if let cgImage = AgentLogoStore.cgImage(for: kind) {
+            logoLayer.contents = cgImage
+            logoLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            logoLayer.isHidden = false
+            glyph.isHidden = true
+            glyph.path = nil
+        } else {
+            logoLayer.contents = nil
+            logoLayer.isHidden = true
+            glyph.isHidden = false
+            glyph.contents = nil
+            glyph.fillRule = AgentMarks.fillRule == .evenOdd ? .evenOdd : .nonZero
+            glyph.fillColor = NSColor(kind.tint).cgColor
+            glyph.path = AgentMarks.path(for: kind, in: glyph.bounds)
+        }
     }
 
     /// One rounded rect per filled cell, unioned into a single path.
@@ -307,13 +334,14 @@ final class AgentOrbView: NSView {
 
         // Slower than the sweep and eased, so the two never settle into step.
         let breath = CABasicAnimation(keyPath: "transform.scale")
-        breath.fromValue = 0.82
+        breath.fromValue = 0.86
         breath.toValue = 1.0
         breath.duration = 1.15
         breath.autoreverses = true
         breath.repeatCount = .infinity
         breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         glyph.add(breath, forKey: "breath")
+        logoLayer.add(breath, forKey: "breath")
     }
 
     private func stop() {
@@ -323,6 +351,7 @@ final class AgentOrbView: NSView {
         // from the top again next time rather than wherever it stopped.
         sweep.setValue(0, forKeyPath: "transform.rotation.z")
         glyph.removeAnimation(forKey: "breath")
+        logoLayer.removeAnimation(forKey: "breath")
         // Settle back to rest rather than freezing mid-breath at whatever scale
         // the loop happened to have reached.
         let settle = CABasicAnimation(keyPath: "transform.scale")
@@ -330,5 +359,7 @@ final class AgentOrbView: NSView {
         settle.timingFunction = CAMediaTimingFunction(name: .easeOut)
         glyph.add(settle, forKey: "settle")
         glyph.setValue(1.0, forKeyPath: "transform.scale")
+        logoLayer.add(settle, forKey: "settle")
+        logoLayer.setValue(1.0, forKeyPath: "transform.scale")
     }
 }

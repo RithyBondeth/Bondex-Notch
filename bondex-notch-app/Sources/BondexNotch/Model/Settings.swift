@@ -11,13 +11,19 @@ struct Preferences: Codable, Equatable {
     var accent: Theme.Accent = .graphite
     var customAccentHex = "6EA8FF"
     var panelStyle: Theme.PanelStyle = .gradient
+    var notchSilhouette: NotchSilhouette = .attached
     var panelWidth: Double = 520
     var panelOpacity: Double = 1
     var bottomCornerRadius: Double = Double(Theme.bottomRadius)
     var flareRadius: Double = Double(Theme.flareRadius)
+    var cameraFitWidthOffset: Double = 0
+    var cameraFitHeightOffset: Double = 0
     var rimStrength: Double = 1
     var shadowStrength: Double = 1
     var motionSpeed: Motion.Speed = .standard
+    /// Subtle Force Touch trackpad feedback on tab switches, pinning, mute,
+    /// slider detents, and gesture triggers.
+    var hapticsEnabled = true
 
     // Which tabs a new install starts with. Eleven icon-only chips was more
     // than most people use or can tell apart, so new installs begin with the
@@ -38,6 +44,12 @@ struct Preferences: Codable, Equatable {
     var fileActivityEnabled = false
     var activityFeedEnabled = false
     var clipboardHistoryEnabled = true
+    /// Automatically clears macOS's system pasteboard after a delay or on
+    /// sleep/lock while keeping Bondex's in-memory session history.
+    var clipboardAutoClear: ClipboardAutoClear = .off
+    /// Automatically strips tracking query parameters (`utm_*`, `fbclid`, etc.)
+    /// when web links are copied.
+    var autoCleanCopiedURLs = false
     var quickCaptureEnabled = true
     /// User-triggered only. Capture text remains on device when the system
     /// Apple Intelligence model is available.
@@ -59,6 +71,8 @@ struct Preferences: Codable, Equatable {
     var focusTimerEnabled = true
     var defaultFocusMinutes = 25
     var upcomingMeetingsEnabled = false
+    /// Calendar identifiers excluded from upcoming meetings and today's agenda.
+    var excludedCalendarIDs: [String] = []
     /// The wellness buddy: a plant that wilts through long unbroken stretches
     /// at the Mac, with water and break goals. Off until chosen, like the other
     /// widgets outside the everyday set.
@@ -83,6 +97,15 @@ struct Preferences: Codable, Equatable {
 
     /// Expand when the pointer rests on the notch, versus requiring a click.
     var expandOnHover = true
+    /// Automatically hide the notch and suppress hover reveals while a
+    /// full-screen Space, movie, or game covers the display.
+    var hideInFullscreen = true
+    /// Temporarily conceal the notch while Mission Control or Exposé overview
+    /// is open so Space titles stay unobstructed (remains visible during file drags).
+    var hideInMissionControl = true
+    /// Trackpad gestures on the notch (swipe up to close, swipe sideways to
+    /// switch tabs or skip tracks). Scrolling down never opens the overlay.
+    var gesturesEnabled = true
     /// How long the pointer has to dwell on the notch before it opens.
     ///
     /// Without this the panel fires open every time the pointer crosses the top
@@ -115,6 +138,33 @@ struct Preferences: Codable, Equatable {
     /// Which display the notch lives on. Replaces the old
     /// `showNotchOnExternalDisplays` switch; see `SettingsStore.decode`.
     var notchDisplay: NotchDisplay = .followPointer
+}
+
+/// Visual silhouette of the notch on displays without a hardware camera cutout.
+enum NotchSilhouette: String, CaseIterable, Codable, Identifiable {
+    /// Flush with the top edge of the display with sculpted concave fillets.
+    case attached
+    /// Floats cleanly below the top edge as a Dynamic Island capsule on
+    /// external or non-notched displays (always stays attached on notched Macs).
+    case floatingIsland
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .attached: return "Attached cutout"
+        case .floatingIsland: return "Floating island"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .attached:
+            return "Hangs flush from the top bezel with continuous concave fillets."
+        case .floatingIsland:
+            return "Floats below the top edge as a sculpted capsule on displays without a camera notch."
+        }
+    }
 }
 
 /// Where the notch panel appears when there is more than one display.
@@ -165,6 +215,7 @@ final class SettingsStore: ObservableObject {
     @Published var preferences: Preferences {
         didSet {
             guard preferences != oldValue else { return }
+            Haptics.isEnabled = preferences.hapticsEnabled
             persist()
             if preferences.launchAtLogin != oldValue.launchAtLogin, !isRevertingLoginItem {
                 applyLaunchAtLogin(preferences.launchAtLogin)
@@ -213,6 +264,7 @@ final class SettingsStore: ObservableObject {
         let loadedPreferences = defaults.data(forKey: Self.defaultsKey)
             .flatMap(Self.decode) ?? Preferences()
         preferences = loadedPreferences
+        Haptics.isEnabled = loadedPreferences.hapticsEnabled
     }
 
     /// Decodes a stored blob, tolerating one written by a different version.
@@ -327,13 +379,36 @@ final class SettingsStore: ObservableObject {
         preferences.accent = defaults.accent
         preferences.customAccentHex = defaults.customAccentHex
         preferences.panelStyle = defaults.panelStyle
+        preferences.notchSilhouette = defaults.notchSilhouette
         preferences.panelWidth = defaults.panelWidth
         preferences.panelOpacity = defaults.panelOpacity
         preferences.bottomCornerRadius = defaults.bottomCornerRadius
         preferences.flareRadius = defaults.flareRadius
+        preferences.cameraFitWidthOffset = defaults.cameraFitWidthOffset
+        preferences.cameraFitHeightOffset = defaults.cameraFitHeightOffset
         preferences.rimStrength = defaults.rimStrength
         preferences.shadowStrength = defaults.shadowStrength
         preferences.motionSpeed = defaults.motionSpeed
+        preferences.hapticsEnabled = defaults.hapticsEnabled
+    }
+
+    /// Exports current preferences as pretty-printed JSON suitable for backup,
+    /// syncing between Macs, or keeping in dotfiles.
+    func exportPreferencesJSON() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(preferences)
+    }
+
+    /// Validates and imports a preferences JSON backup, merging missing fields
+    /// safely with defaults so backups from older or newer versions always work.
+    @discardableResult
+    func importPreferencesJSON(_ data: Data) -> Bool {
+        guard var decoded = Self.decode(data) else { return false }
+        // Importing a backup implies the user has configured Bondex already.
+        decoded.hasCompletedOnboarding = true
+        preferences = decoded
+        return true
     }
 
     var motion: Motion.Speed { preferences.motionSpeed }

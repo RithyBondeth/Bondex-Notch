@@ -24,6 +24,29 @@ final class NotchViewModel: ObservableObject {
     /// Whether the last tab change moved right along the strip.
     private(set) var tabAdvances = true
     @Published var isDropTargeted = false
+    /// Explicitly locked open by the user (via the top-band Pin button or
+    /// context menu). Unlike a tap latch, a locked-open panel stays visible
+    /// even when clicking into other apps until unpinned or explicitly closed.
+    @Published private(set) var isLockedOpen = false
+    /// True while the pointer is dwelling on the collapsed/peek notch waiting
+    /// for `hoverDelay` to elapse — drives immediate subtle visual feedback.
+    @Published private(set) var isHoveringTrigger = false
+    /// True while a full-screen app covers the panel's display and
+    /// `hideInFullscreen` is enabled.
+    @Published private(set) var isHiddenInFullscreen = false
+    /// True while Mission Control / Exposé is open over the display and
+    /// `hideInMissionControl` is enabled.
+    @Published private(set) var isHiddenInMissionControl = false
+
+    /// True whenever a system presentation (full-screen app or Mission Control)
+    /// asks the collapsed/peek notch to step aside.
+    var isConcealedBySystemOverlay: Bool {
+        isHiddenInFullscreen || isHiddenInMissionControl
+    }
+    /// Signal delivered to `ClipboardWidget` when the user presses ⌘1–⌘9 on
+    /// the Clipboard tab to quick-copy a visible entry.
+    @Published private(set) var clipboardQuickCopySerial = 0
+    private(set) var clipboardQuickCopyIndex: Int?
     /// Set while a transient banner (track change, download finished) is showing.
     @Published private(set) var banner: NotchEvent?
     /// Short-lived feedback for hardware keys. This intentionally does not enter
@@ -40,6 +63,10 @@ final class NotchViewModel: ObservableObject {
 
     /// Latched open by a click, so the panel stays put while the user works in it.
     private var isPinned = false
+    /// True while a context menu, share sheet, modal window, or Quick Look
+    /// preview is open over the notch — prevents accidental collapse on leave
+    /// or outside clicks.
+    private var holdsOpenForOverlay = false
     /// The panel has keyboard focus — someone is typing in Quick Capture, a
     /// search field or the palette. The pointer drifting off the panel mid-word
     /// must not close it; a click elsewhere, which takes the focus away, does.
@@ -53,9 +80,15 @@ final class NotchViewModel: ObservableObject {
     private let settings: SettingsStore
     private let events: EventCenter
 
+    /// Optional standing live activity chosen by the user to own the compact
+    /// notch when multiple live activities are running concurrently.
+    /// `nil` uses Bondex's automatic priority order; clears back to `nil`
+    /// automatically once the chosen activity finishes.
+    @Published private(set) var preferredPeekSource: LivePeekSource?
+
     /// Kept in sync by whoever owns the media service, so `peek` can turn on
     /// without this type depending on the service directly.
-    var hasLiveActivity = false {
+    @Published var hasLiveActivity = false {
         didSet {
             guard hasLiveActivity != oldValue else { return }
             refreshIdleState()
@@ -109,14 +142,14 @@ final class NotchViewModel: ObservableObject {
         }
     }
 
-    var hasFocusTimer = false {
+    @Published var hasFocusTimer = false {
         didSet {
             guard hasFocusTimer != oldValue else { return }
             refreshIdleState()
         }
     }
 
-    var hasUpcomingMeeting = false {
+    @Published var hasUpcomingMeeting = false {
         didSet {
             guard hasUpcomingMeeting != oldValue else { return }
             refreshIdleState()
@@ -126,34 +159,79 @@ final class NotchViewModel: ObservableObject {
     /// The wellness buddy has been watching an unbroken stretch long enough to
     /// ask for a break. It is the quiet alternative to an alert: the buddy
     /// appears beside the notch, wilting, until you step away or snooze it.
-    var buddyNeedsBreak = false {
+    @Published var buddyNeedsBreak = false {
         didSet {
             guard buddyNeedsBreak != oldValue else { return }
             refreshIdleState()
         }
     }
 
-    /// What the peek is carrying, which is what decides its width — and, since
-    /// `PeekView` renders from this, what it shows.
-    ///
-    /// Direct hardware feedback outranks a banner, which outranks live progress,
-    /// agents and playback: the more immediate signal gets the limited space.
-    ///
-    /// Each source is gated by its own preference *here*, the same way
-    /// `idleState` gates it. They used to disagree: the meeting service also
-    /// runs for Smart Profiles with "Upcoming meetings" switched off, and an
-    /// ungated meeting then took over a peek that was open for playback.
-    var peekContent: PeekContent {
-        if systemHUD != nil { return .systemHUD }
-        if privacyActivity.isActive { return .privacy }
-        if banner != nil { return .banner }
-        if showsAgentAttention { return .agent(agents: workingAgentCount) }
+    /// All currently active, preference-enabled standing live activities that
+    /// can be displayed in the compact notch peek.
+    var activeLivePeekSources: [LivePeekSource] {
+        var sources: [LivePeekSource] = []
+        if showsMediaInPeek { sources.append(.media) }
+        if showsAgents { sources.append(.agent) }
+        if showsFocusTimer { sources.append(.focus) }
+        if showsUpcomingMeeting { sources.append(.meeting) }
+        if showsBuddy { sources.append(.buddy) }
+        if showsLiveActivities { sources.append(.live) }
+        return sources
+    }
+
+    /// The standing live activity that currently owns the compact notch
+    /// (honoring `preferredPeekSource` while active, otherwise falling back to
+    /// automatic priority).
+    var resolvedLivePeekSource: LivePeekSource? {
+        if let preferred = preferredPeekSource,
+           activeLivePeekSources.contains(preferred) {
+            return preferred
+        }
         if showsFocusTimer { return .focus }
         if showsUpcomingMeeting { return .meeting }
         if showsBuddy { return .buddy }
         if showsLiveActivities { return .live }
-        if showsAgents { return .agent(agents: workingAgentCount) }
-        return .media
+        if showsAgents { return .agent }
+        if showsMediaInPeek { return .media }
+        return nil
+    }
+
+    /// Pins the compact notch to a specific currently active live source, or
+    /// passes `nil` to return to automatic priority.
+    func selectPreferredPeekSource(_ source: LivePeekSource?) {
+        if let source {
+            guard activeLivePeekSources.contains(source) else { return }
+            guard preferredPeekSource != source else { return }
+            preferredPeekSource = source
+        } else {
+            guard preferredPeekSource != nil else { return }
+            preferredPeekSource = nil
+        }
+        refreshIdleState()
+    }
+
+    /// What the peek is carrying, which is what decides its width — and, since
+    /// `PeekView` renders from this, what it shows.
+    ///
+    /// Transient hardware feedback, privacy indicators, notification banners,
+    /// and urgent agent prompts briefly outrank standing live activities, then
+    /// return automatically to the user's chosen activity (or Auto priority).
+    var peekContent: PeekContent {
+        if systemHUD != nil { return .systemHUD }
+        if privacyActivity.isActive { return .privacy }
+        if banner != nil { return .banner }
+        if showsAgentAttention {
+            return .agent(agents: workingAgentCount, needsAttention: true)
+        }
+
+        switch resolvedLivePeekSource {
+        case .focus: return .focus
+        case .meeting: return .meeting
+        case .buddy: return .buddy
+        case .live: return .live
+        case .agent: return .agent(agents: workingAgentCount, needsAttention: showsAgentAttention)
+        case .media, nil: return .media
+        }
     }
 
     private var showsFocusTimer: Bool {
@@ -192,7 +270,12 @@ final class NotchViewModel: ObservableObject {
     init(settings: SettingsStore, events: EventCenter, screen: NSScreen) {
         self.settings = settings
         self.events = events
-        self.geometry = NotchGeometry.measure(screen: screen)
+        self.geometry = NotchGeometry.measure(
+            screen: screen,
+            silhouette: settings.preferences.notchSilhouette,
+            widthOffset: CGFloat(settings.preferences.cameraFitWidthOffset),
+            heightOffset: CGFloat(settings.preferences.cameraFitHeightOffset)
+        )
 
         events.$latest
             .compactMap { $0 }
@@ -212,9 +295,20 @@ final class NotchViewModel: ObservableObject {
     // MARK: Geometry
 
     func updateGeometry(for screen: NSScreen) {
-        let measured = NotchGeometry.measure(screen: screen)
+        let measured = NotchGeometry.measure(
+            screen: screen,
+            silhouette: settings.preferences.notchSilhouette,
+            widthOffset: CGFloat(settings.preferences.cameraFitWidthOffset),
+            heightOffset: CGFloat(settings.preferences.cameraFitHeightOffset)
+        )
         guard measured != geometry else { return }
         geometry = measured
+    }
+
+    /// Overrides measured geometry directly for deterministic offscreen previews
+    /// (such as showcasing Floating Island mode on a notched Mac).
+    func setGeometryForPreview(_ customGeometry: NotchGeometry) {
+        geometry = customGeometry
     }
 
     /// Height the expanded panel needs for what it is currently showing, measured
@@ -267,33 +361,52 @@ final class NotchViewModel: ObservableObject {
     // MARK: Pointer
 
     func pointerMoved(to location: CGPoint) {
+        if isConcealedBySystemOverlay, !state.isExpanded {
+            setHoveringTrigger(false)
+            cancelPendingOpen()
+            return
+        }
+
         // While expanded, the whole panel keeps it open; while closed, only the
         // notch strip does.
         let liveRect = geometry.hoverRect(ofSize: contentSize, isExpanded: state.isExpanded)
         let triggerRect = geometry.hoverRect(for: .collapsed)
 
         if state.isExpanded {
+            setHoveringTrigger(false)
             if NotchGeometry.pointer(location, isIn: liveRect) {
                 cancelPendingClose()
-            } else if !isPinned, !holdsOpenForKeyboard {
+            } else if !isPinned, !isLockedOpen, !holdsOpenForKeyboard, !holdsOpenForOverlay {
                 scheduleClose()
             }
             return
         }
 
+        let overTrigger = NotchGeometry.pointer(location, isIn: triggerRect)
+            || NotchGeometry.pointer(location, isIn: liveRect)
+
         guard settings.preferences.expandOnHover else {
+            setHoveringTrigger(overTrigger)
             cancelPendingOpen()
             return
         }
 
-        if NotchGeometry.pointer(location, isIn: triggerRect)
-            || NotchGeometry.pointer(location, isIn: liveRect) {
+        if overTrigger {
+            setHoveringTrigger(true)
             cancelPendingClose()
             scheduleOpen()
         } else {
             // Left the strip before the dwell elapsed: this was a pointer on its
             // way somewhere else, not a request to open.
+            setHoveringTrigger(false)
             cancelPendingOpen()
+        }
+    }
+
+    private func setHoveringTrigger(_ hovering: Bool) {
+        guard isHoveringTrigger != hovering else { return }
+        withAnimation(Motion.hover) {
+            isHoveringTrigger = hovering
         }
     }
 
@@ -301,11 +414,12 @@ final class NotchViewModel: ObservableObject {
 
     func expand() {
         cancelPendingOpen()
+        setHoveringTrigger(false)
         guard state != .expanded else { return }
         cancelPendingClose()
         // Opening the buddy's nudge is asking about the buddy.
         let opensBuddy = state == .peek && peekContent == .buddy
-        withAnimation(Motion.panel(settings.motion)) {
+        withAnimation(Motion.panelExpand(settings.motion)) {
             if opensBuddy { tab = .buddy }
             state = .expanded
             banner = nil
@@ -315,10 +429,12 @@ final class NotchViewModel: ObservableObject {
 
     func collapse() {
         isPinned = false
+        isLockedOpen = false
         holdsOpenForKeyboard = false
+        setHoveringTrigger(false)
         cancelPendingOpen()
         cancelPendingClose()
-        withAnimation(Motion.panel(settings.motion)) {
+        withAnimation(Motion.panelCollapse(settings.motion)) {
             state = idleState
         }
     }
@@ -330,6 +446,57 @@ final class NotchViewModel: ObservableObject {
         } else {
             isPinned = true
             expand()
+        }
+    }
+
+    /// Toggles explicit keep-open pinning from the top-band Pin button or
+    /// right-click context menu.
+    func toggleLockOpen() {
+        setLockedOpen(!isLockedOpen)
+    }
+
+    func setLockedOpen(_ locked: Bool) {
+        guard isLockedOpen != locked else { return }
+        isLockedOpen = locked
+        if locked {
+            isPinned = true
+            cancelPendingClose()
+            if !state.isExpanded { expand() }
+        } else if state.isExpanded {
+            // Unpinning while pointer is still inside keeps it open until leave;
+            // tapping outside now collapses it normally.
+            isPinned = false
+        }
+    }
+
+    func requestClipboardQuickCopy(index: Int) {
+        clipboardQuickCopyIndex = index
+        clipboardQuickCopySerial &+= 1
+    }
+
+    func setHoldsOpenForOverlay(_ holds: Bool) {
+        guard holdsOpenForOverlay != holds else { return }
+        holdsOpenForOverlay = holds
+        if holds { cancelPendingClose() }
+    }
+
+    func setFullscreen(_ fullscreen: Bool) {
+        let shouldHide = fullscreen && settings.preferences.hideInFullscreen
+        guard isHiddenInFullscreen != shouldHide else { return }
+        isHiddenInFullscreen = shouldHide
+        if shouldHide {
+            setHoveringTrigger(false)
+            cancelPendingOpen()
+        }
+    }
+
+    func setMissionControl(_ active: Bool) {
+        let shouldHide = active && settings.preferences.hideInMissionControl
+        guard isHiddenInMissionControl != shouldHide else { return }
+        isHiddenInMissionControl = shouldHide
+        if shouldHide {
+            setHoveringTrigger(false)
+            cancelPendingOpen()
         }
     }
 
@@ -349,7 +516,7 @@ final class NotchViewModel: ObservableObject {
 
     /// A click somewhere else on screen while the panel is open.
     func clickedOutside() {
-        guard state.isExpanded, !isDropTargeted else { return }
+        guard state.isExpanded, !isDropTargeted, !isLockedOpen, !holdsOpenForOverlay else { return }
         collapse()
     }
 
@@ -394,9 +561,20 @@ final class NotchViewModel: ObservableObject {
     }
 
     private func refreshIdleState() {
+        // Once a user-pinned live activity finishes (or its feature is turned
+        // off), clear the pin cleanly back to Auto so the next active source
+        // takes over without getting stranded.
+        if let preferred = preferredPeekSource,
+           !activeLivePeekSources.contains(preferred) {
+            preferredPeekSource = nil
+        }
         guard !state.isExpanded else { return }
-        withAnimation(Motion.panel(settings.motion)) {
-            state = idleState
+        let target = idleState
+        let animation = target == .collapsed
+            ? Motion.panelCollapse(settings.motion)
+            : Motion.panelExpand(settings.motion)
+        withAnimation(animation) {
+            state = target
         }
     }
 
@@ -411,8 +589,8 @@ final class NotchViewModel: ObservableObject {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.closeWorkItem = nil
-            guard !self.isPinned, !self.holdsOpenForKeyboard else { return }
-            withAnimation(Motion.panel(self.settings.motion)) {
+            guard self.state.isExpanded, !self.isPinned, !self.isLockedOpen, !self.holdsOpenForKeyboard, !self.holdsOpenForOverlay else { return }
+            withAnimation(Motion.panelCollapse(self.settings.motion)) {
                 self.state = self.idleState
             }
         }
@@ -461,11 +639,11 @@ final class NotchViewModel: ObservableObject {
     // MARK: Banners
 
     func show(systemHUD presentation: SystemHUDPresentation) {
-        guard settings.preferences.systemHUDEnabled, !state.isExpanded else { return }
+        guard settings.preferences.systemHUDEnabled, !state.isExpanded, !isConcealedBySystemOverlay else { return }
 
         systemHUDWorkItem?.cancel()
         let resizes = state == .collapsed || peekContent != .systemHUD
-        withAnimation(resizes ? Motion.panel(settings.motion) : Motion.content(settings.motion)) {
+        withAnimation(resizes ? Motion.panelExpand(settings.motion) : Motion.content(settings.motion)) {
             systemHUD = presentation
             if state == .collapsed { state = .peek }
         }
@@ -473,7 +651,7 @@ final class NotchViewModel: ObservableObject {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.systemHUDWorkItem = nil
-            withAnimation(Motion.panel(self.settings.motion)) {
+            withAnimation(Motion.panelCollapse(self.settings.motion)) {
                 self.systemHUD = nil
                 if !self.state.isExpanded { self.state = self.idleState }
             }
@@ -488,8 +666,8 @@ final class NotchViewModel: ObservableObject {
         guard event.kind.deservesBanner else { return }
 
         // Never interrupt the expanded panel with a banner; the feed already
-        // shows it there.
-        guard !state.isExpanded else { return }
+        // shows it there. Also stay quiet while concealed by fullscreen/Mission Control.
+        guard !state.isExpanded, !isConcealedBySystemOverlay else { return }
 
         bannerWorkItem?.cancel()
         // Growing out of the notch, or widening a playback or agent strip to
@@ -498,7 +676,7 @@ final class NotchViewModel: ObservableObject {
         // widening as content ran the silhouette on the quick content curve
         // while the panel's own moves use the spring.
         let resizes = state == .collapsed || peekContent != .banner
-        withAnimation(resizes ? Motion.panel(settings.motion) : Motion.content(settings.motion)) {
+        withAnimation(resizes ? Motion.panelExpand(settings.motion) : Motion.content(settings.motion)) {
             banner = event
             if state == .collapsed { state = .peek }
         }
@@ -506,7 +684,7 @@ final class NotchViewModel: ObservableObject {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.bannerWorkItem = nil
-            withAnimation(Motion.panel(self.settings.motion)) {
+            withAnimation(Motion.panelCollapse(self.settings.motion)) {
                 self.banner = nil
                 if !self.state.isExpanded { self.state = self.idleState }
             }

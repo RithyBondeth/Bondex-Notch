@@ -2,12 +2,22 @@ import AppKit
 import EventKit
 import Foundation
 
+struct CalendarSummary: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let sourceTitle: String
+    let colorHex: String?
+}
+
 struct UpcomingMeeting: Identifiable, Equatable {
     let id: String
     let title: String
     let startDate: Date
     let endDate: Date
     let joinURL: URL?
+    var calendarID: String? = nil
+    var calendarTitle: String? = nil
+    var calendarColorHex: String? = nil
 
     func startsSoon(at date: Date = Date()) -> Bool {
         let interval = startDate.timeIntervalSince(date)
@@ -24,17 +34,32 @@ struct UpcomingMeeting: Identifiable, Equatable {
         if seconds < 60 { return "In <1 min" }
         return "In \(Int(ceil(Double(seconds) / 60))) min"
     }
+
+    var startTimeString: String {
+        startDate.formatted(date: .omitted, time: .shortened)
+    }
 }
 
-/// Reads only the next time-bounded calendar event and keeps event details on
-/// device. Calendar access is opt-in and the service is stopped entirely when
-/// the meeting widget is disabled.
+/// Reads upcoming timed calendar events and keeps event details on device.
+/// Calendar access is opt-in and the service is stopped entirely when the
+/// meeting widget is disabled.
 @MainActor
 final class UpcomingMeetingService: ObservableObject {
 
     @Published private(set) var meeting: UpcomingMeeting?
+    /// Remaining timed events on today's calendar, filtered by `excludedCalendarIDs`.
+    @Published private(set) var upcomingToday: [UpcomingMeeting] = []
+    /// Event calendars available on this Mac once access is granted, for Settings filtering.
+    @Published private(set) var availableCalendars: [CalendarSummary] = []
     @Published private(set) var authorizationStatus: EKAuthorizationStatus =
         EKEventStore.authorizationStatus(for: .event)
+
+    var excludedCalendarIDs: Set<String> = [] {
+        didSet {
+            guard excludedCalendarIDs != oldValue, timer != nil else { return }
+            refresh()
+        }
+    }
 
     private let store = EKEventStore()
     private var timer: Timer?
@@ -56,6 +81,7 @@ final class UpcomingMeetingService: ObservableObject {
         timer?.invalidate()
         timer = nil
         meeting = nil
+        upcomingToday = []
     }
 
     func requestAuthorization() {
@@ -77,22 +103,68 @@ final class UpcomingMeetingService: ObservableObject {
     }
 
     /// Deterministic data for the offscreen renderer; never called by the app.
-    func seedForPreview(_ meeting: UpcomingMeeting?) {
+    func seedForPreview(
+        _ meeting: UpcomingMeeting?,
+        upcomingToday: [UpcomingMeeting] = []
+    ) {
         self.meeting = meeting
+        if !upcomingToday.isEmpty {
+            self.upcomingToday = upcomingToday
+        } else if let meeting {
+            self.upcomingToday = [meeting]
+        } else {
+            self.upcomingToday = []
+        }
     }
 
     private func refresh() {
         authorizationStatus = EKEventStore.authorizationStatus(for: .event)
         guard authorizationStatus == .fullAccess else {
             meeting = nil
+            upcomingToday = []
+            availableCalendars = []
+            return
+        }
+
+        let allCalendars = store.calendars(for: .event)
+        let summaries = allCalendars
+            .map { calendar in
+                CalendarSummary(
+                    id: calendar.calendarIdentifier,
+                    title: calendar.title,
+                    sourceTitle: calendar.source?.title ?? "",
+                    colorHex: Self.hexColor(from: calendar.cgColor)
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.sourceTitle != rhs.sourceTitle {
+                    return lhs.sourceTitle.localizedCaseInsensitiveCompare(rhs.sourceTitle) == .orderedAscending
+                }
+                return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+            }
+        if summaries != availableCalendars {
+            availableCalendars = summaries
+        }
+
+        let includedCalendars = allCalendars.filter {
+            !excludedCalendarIDs.contains($0.calendarIdentifier)
+        }
+        guard !includedCalendars.isEmpty else {
+            meeting = nil
+            upcomingToday = []
             return
         }
 
         let now = Date()
+        let calendar = Calendar.current
+        let endOfToday = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
+            ?? now.addingTimeInterval(24 * 60 * 60)
+        let searchEnd = max(endOfToday, now.addingTimeInterval(24 * 60 * 60))
+
         let predicate = store.predicateForEvents(
             withStart: now.addingTimeInterval(-5 * 60),
-            end: now.addingTimeInterval(24 * 60 * 60),
-            calendars: nil
+            end: searchEnd,
+            calendars: includedCalendars
         )
         let candidates = store.events(matching: predicate)
             .filter { !$0.isAllDay && $0.endDate > now }
@@ -101,20 +173,60 @@ final class UpcomingMeetingService: ObservableObject {
             now: now
         ).map { candidates[$0] }
 
-        let next = event.map {
-            UpcomingMeeting(
-                id: $0.eventIdentifier
-                    ?? "\($0.title ?? "")|\($0.startDate.timeIntervalSince1970)",
-                title: $0.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .nilIfEmpty ?? "Untitled meeting",
-                startDate: $0.startDate,
-                endDate: $0.endDate,
-                joinURL: Self.joinURL(for: $0)
-            )
-        }
+        let next = event.map(Self.meeting(from:))
         // Republished on every refresh on purpose: the compact "In 7 min" text
         // is computed when the view renders, and this is what re-renders it.
         meeting = next
+
+        let todayEvents = candidates
+            .filter { $0.startDate < endOfToday }
+            .sorted { $0.startDate < $1.startDate }
+            .prefix(8)
+            .map(Self.meeting(from:))
+        upcomingToday = Array(todayEvents)
+    }
+
+    private static func meeting(from event: EKEvent) -> UpcomingMeeting {
+        UpcomingMeeting(
+            id: event.eventIdentifier
+                ?? "\(event.title ?? "")|\(event.startDate.timeIntervalSince1970)",
+            title: event.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+                .nilIfEmpty ?? "Untitled meeting",
+            startDate: event.startDate,
+            endDate: event.endDate,
+            joinURL: Self.joinURL(for: event),
+            calendarID: event.calendar?.calendarIdentifier,
+            calendarTitle: event.calendar?.title,
+            calendarColorHex: event.calendar.flatMap { Self.hexColor(from: $0.cgColor) }
+        )
+    }
+
+    /// Filters meetings against the user's excluded calendar IDs.
+    nonisolated static func filterMeetings(
+        _ meetings: [UpcomingMeeting],
+        excluding excludedIDs: Set<String>
+    ) -> [UpcomingMeeting] {
+        guard !excludedIDs.isEmpty else { return meetings }
+        return meetings.filter { meeting in
+            guard let calendarID = meeting.calendarID else { return true }
+            return !excludedIDs.contains(calendarID)
+        }
+    }
+
+    nonisolated static func hexColor(from cgColor: CGColor?) -> String? {
+        guard let cgColor,
+              let rgb = cgColor.converted(
+                  to: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  intent: .defaultIntent,
+                  options: nil
+              ),
+              let components = rgb.components,
+              components.count >= 3
+        else { return nil }
+        let r = Int((min(max(components[0], 0), 1) * 255).rounded())
+        let g = Int((min(max(components[1], 0), 1) * 255).rounded())
+        let b = Int((min(max(components[2], 0), 1) * 255).rounded())
+        return String(format: "%02X%02X%02X", r, g, b)
     }
 
     /// Which of the day's remaining timed events to surface.

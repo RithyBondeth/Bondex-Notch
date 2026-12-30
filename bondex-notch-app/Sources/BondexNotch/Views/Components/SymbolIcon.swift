@@ -12,6 +12,7 @@ struct SymbolIcon: View {
     /// at the same optical size beside it.
     var size: CGFloat = 13
     var weight: Font.Weight = .regular
+    var bounceTrigger = false
 
     var body: some View {
         switch name {
@@ -19,9 +20,12 @@ struct SymbolIcon: View {
             RobotGlyph()
                 .fill(style: FillStyle(eoFill: true))
                 .frame(width: size * 1.18, height: size * 1.18)
+                .scaleEffect(bounceTrigger ? 1.06 : 1)
+                .animation(Motion.interactive, value: bounceTrigger)
         default:
             Image(systemName: name)
                 .font(.system(size: size, weight: weight))
+                .symbolEffect(.bounce.up.byLayer, value: bounceTrigger)
         }
     }
 }

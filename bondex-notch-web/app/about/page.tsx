@@ -38,7 +38,7 @@ const releases = [
   {
     version: '1.1.1',
     date: '7 October 2026',
-    summary: 'Gemini CLI joins Claude Code and Codex in the notch, and in-app updates work end to end.',
+    summary: 'Antigravity joins Claude Code and Codex in the notch, and in-app updates work end to end.',
   },
   {
     version: '1.1.0',

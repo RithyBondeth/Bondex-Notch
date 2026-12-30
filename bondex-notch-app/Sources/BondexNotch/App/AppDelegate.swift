@@ -45,6 +45,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.menuBar = menuBar
 
         environment.start()
+        if environment.settings.preferences.agentActivityEnabled,
+           environment.settings.preferences.hasCompletedOnboarding {
+            let synced = AgentHookSetup.syncInstalledAgents()
+            if !synced.isEmpty {
+                Log.agent.info(
+                    "Synced agent hooks for \(synced.map(\.id).joined(separator: ", "), privacy: .public)"
+                )
+            }
+        }
         BondexNotchShortcuts.updateAppShortcutParameters()
         if environment.needsOnboarding { showWelcome() }
         Log.app.info("Bondex Notch launched")

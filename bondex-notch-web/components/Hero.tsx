@@ -1,3 +1,4 @@
+import BrewInstallPill from './BrewInstallPill';
 import NotchDemo from './NotchDemo';
 import { GITHUB_REPO_URL } from '@/lib/public-config';
 
@@ -5,7 +6,7 @@ export default function Hero() {
   return (
     <section className="hero">
       <div className="wrap">
-        <p className="label label--light">A calmer control center for macOS</p>
+        <p className="label label--light">Liquid Glass · Floating Island · Native Swift 6</p>
 
         {/* The headline opens with a pure CSS animation, so it needs no JS and
             reduced motion lands it on the end state. */}
@@ -16,9 +17,9 @@ export default function Hero() {
         </h1>
 
         <p className="hero__lede">
-          Capture thoughts, run focus sessions, join meetings, control music and
-          follow agents, downloads and system health — all where your eyes already
-          pass. Bondex appears when it matters and melts back when it doesn&apos;t.
+          Follow 7 AI coding agents, control volume, brightness, Bluetooth and mic mute,
+          check your camera mirror before calls, scrub music, capture notes, and drop files
+          — all inside a Liquid Glass notch that melts back when you don&apos;t need it.
         </p>
 
         <div className="actions">
@@ -30,15 +31,19 @@ export default function Hero() {
           </a>
         </div>
 
+        <div className="hero__brew">
+          <BrewInstallPill compact />
+        </div>
+
         <p className="meta">
-          macOS 14+ · Free and open source · No account required · Everything stays on your Mac
+          macOS 14+ · Apple Silicon &amp; Intel · Free &amp; MIT open source · 100% on-device
         </p>
 
         <div className="hero__signals" aria-label="Highlights">
-          <span><i className="pulse-dot" /> Agent activity</span>
-          <span>✎ Quick Capture</span>
-          <span>◷ Focus &amp; meetings</span>
-          <span>⌕ Command palette</span>
+          <span><i className="pulse-dot" /> 7 AI coding agents</span>
+          <span>◐ Liquid Glass &amp; Floating Island</span>
+          <span>◉ Hardware HUDs &amp; Audio Routing</span>
+          <span>◩ Pre-meeting Camera Mirror</span>
         </div>
 
         <NotchDemo />

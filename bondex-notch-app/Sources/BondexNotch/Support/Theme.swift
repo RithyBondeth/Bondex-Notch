@@ -47,6 +47,7 @@ enum Theme {
     enum PanelStyle: String, CaseIterable, Codable, Identifiable {
         case black
         case gradient
+        case glass
         case tinted
 
         var id: String { rawValue }
@@ -55,6 +56,7 @@ enum Theme {
             switch self {
             case .black: return "Pure black"
             case .gradient: return "Soft gradient"
+            case .glass: return "Liquid glass"
             case .tinted: return "Accent tint"
             }
         }
@@ -79,6 +81,34 @@ enum Theme {
     /// the menu bar, without the alarm of red, and distinct from every agent's
     /// own tint.
     static let attention = Color(red: 1.0, green: 0.72, blue: 0.22)
+    static let bluetoothTint = Color(red: 0.30, green: 0.62, blue: 1.0)
+    static let focusModeTint = Color(red: 0.58, green: 0.45, blue: 0.98)
+    static let chargingTint = Color(red: 0.30, green: 0.84, blue: 0.54)
+    static let brightnessTint = Color(red: 1.0, green: 0.76, blue: 0.28)
+    static let micMutedTint = Color(red: 0.98, green: 0.36, blue: 0.36)
+
+    static func systemHUDTint(for hud: SystemHUDPresentation) -> Color {
+        switch hud.kind {
+        case .battery where hud.clampedLevel < 0.15 && !hud.isActive:
+            return Color(red: 0.98, green: 0.35, blue: 0.35)
+        case .battery:
+            return hud.isActive ? chargingTint : Color(red: 0.32, green: 0.80, blue: 0.55)
+        case .brightness, .keyboardBrightness:
+            return brightnessTint
+        case .volume:
+            return hud.isMuted ? secondaryText : primaryText
+        case .bluetooth:
+            return hud.isActive ? bluetoothTint : secondaryText
+        case .focusMode:
+            return hud.isActive ? focusModeTint : secondaryText
+        case .capsLock:
+            return hud.isActive ? primaryText : secondaryText
+        case .keepAwake:
+            return hud.isActive ? attention : secondaryText
+        case .microphone:
+            return hud.isMuted ? micMutedTint : chargingTint
+        }
+    }
     static var secondaryText: Color {
         Color.white.opacity(
             NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.86 : 0.68
@@ -111,8 +141,21 @@ enum Theme {
             return AnyShapeStyle(LinearGradient(
                 stops: [
                     .init(color: .black.opacity(opacity), location: 0),
-                    .init(color: Color(red: 0.018, green: 0.021, blue: 0.029).opacity(opacity), location: 0.42),
-                    .init(color: Color(red: 0.035, green: 0.039, blue: 0.05).opacity(opacity), location: 1)
+                    .init(color: Color(red: 0.016, green: 0.020, blue: 0.029).opacity(opacity), location: 0.40),
+                    .init(color: Color(red: 0.036, green: 0.042, blue: 0.056).opacity(opacity), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            ))
+        case .glass:
+            // Deep translucent obsidian wash layered over behind-window vibrancy:
+            // stays near-opaque at the top bezel to blend cleanly into a hardware
+            // notch, then opens into luminous frosted obsidian glass below.
+            return AnyShapeStyle(LinearGradient(
+                stops: [
+                    .init(color: Color(red: 0.01, green: 0.012, blue: 0.018).opacity(min(opacity * 0.94, 0.96)), location: 0),
+                    .init(color: Color(red: 0.032, green: 0.038, blue: 0.054).opacity(opacity * 0.78), location: 0.48),
+                    .init(color: Color(red: 0.052, green: 0.060, blue: 0.082).opacity(opacity * 0.72), location: 1)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -121,7 +164,8 @@ enum Theme {
             return AnyShapeStyle(LinearGradient(
                 stops: [
                     .init(color: .black.opacity(opacity), location: 0),
-                    .init(color: accent.opacity(0.12 * opacity), location: 1)
+                    .init(color: Color(red: 0.02, green: 0.022, blue: 0.03).opacity(opacity), location: 0.34),
+                    .init(color: accent.opacity(0.15 * opacity), location: 1)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -129,15 +173,50 @@ enum Theme {
         }
     }
 
-    /// Rim light along the panel's edge. Brightest at the bottom corners, where a
-    /// real object would catch the light coming off the display.
-    static func panelRim(strength: Double) -> AnyShapeStyle {
+    /// Rim light along the panel's edge. Brightest at the bottom corners (and top
+    /// arc in floating-island mode), where precision-milled obsidian glass catches
+    /// light coming off the display, with an optional ambient tint whisper.
+    static func panelRim(
+        strength: Double,
+        tint: Color? = nil,
+        isFloating: Bool = false,
+        isGlass: Bool = false
+    ) -> AnyShapeStyle {
         let strength = min(max(strength, 0), 1)
+        let highlight = tint ?? Color.white
+        let glassBoost = isGlass ? 1.28 : 1.0
+        if isFloating {
+            return AnyShapeStyle(LinearGradient(
+                stops: [
+                    .init(color: Color.white.opacity(min(0.30 * strength * glassBoost, 0.55)), location: 0),
+                    .init(color: highlight.opacity(min(0.14 * strength * glassBoost, 0.34)), location: 0.45),
+                    .init(color: Color.white.opacity(min(0.16 * strength * glassBoost, 0.38)), location: 0.85),
+                    .init(color: highlight.opacity(min(0.24 * strength * glassBoost, 0.45)), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            ))
+        }
         return AnyShapeStyle(LinearGradient(
             stops: [
-                .init(color: .white.opacity(0.05 * strength), location: 0),
-                .init(color: .white.opacity(0.06 * strength), location: 0.5),
-                .init(color: .white.opacity(0.14 * strength), location: 1)
+                .init(color: .white.opacity(0.05 * strength * glassBoost), location: 0),
+                .init(color: highlight.opacity(0.10 * strength * glassBoost), location: 0.46),
+                .init(color: Color.white.opacity(min(0.18 * strength * glassBoost, 0.40)), location: 0.86),
+                .init(color: highlight.opacity(min(0.25 * strength * glassBoost, 0.48)), location: 1)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        ))
+    }
+
+    /// Soft top-edge glass specular sheen layered inside the panel when Liquid
+    /// Glass is active, giving the silhouette tangible optical depth.
+    static func panelSpecularSheen(accent: Color, isFloating: Bool) -> AnyShapeStyle {
+        AnyShapeStyle(LinearGradient(
+            stops: [
+                .init(color: Color.white.opacity(isFloating ? 0.14 : 0.06), location: 0),
+                .init(color: accent.opacity(0.05), location: 0.18),
+                .init(color: .clear, location: 0.44)
             ],
             startPoint: .top,
             endPoint: .bottom
@@ -149,10 +228,31 @@ enum Theme {
     /// accent-coloured slab.
     static func panelGlow(accent: Color) -> AnyShapeStyle {
         AnyShapeStyle(RadialGradient(
-            colors: [accent.opacity(0.14), accent.opacity(0.035), .clear],
-            center: UnitPoint(x: 0.5, y: 0.02),
+            stops: [
+                .init(color: accent.opacity(0.23), location: 0),
+                .init(color: accent.opacity(0.085), location: 0.38),
+                .init(color: accent.opacity(0.02), location: 0.72),
+                .init(color: .clear, location: 1)
+            ],
+            center: UnitPoint(x: 0.5, y: 0.01),
             startRadius: 0,
-            endRadius: 260
+            endRadius: 320
+        ))
+    }
+
+    /// Subtle horizontal aura for active peek strips (media, HUD, attention),
+    /// radiating softly across the wings beside the camera cutout.
+    static func peekAmbientGlow(accent: Color) -> AnyShapeStyle {
+        AnyShapeStyle(LinearGradient(
+            stops: [
+                .init(color: accent.opacity(0.16), location: 0),
+                .init(color: accent.opacity(0.04), location: 0.30),
+                .init(color: .clear, location: 0.50),
+                .init(color: accent.opacity(0.04), location: 0.70),
+                .init(color: accent.opacity(0.16), location: 1)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
         ))
     }
 
@@ -241,48 +341,112 @@ extension View {
 }
 
 extension View {
-    /// Standard row treatment used inside the expanded panel.
+    /// Standard card treatment inside the expanded panel: obsidian depth fill,
+    /// optional ambient tint wash (for active media, alerts, or highlighted cards),
+    /// and a crisp top-edge specular rim highlight.
     ///
-    /// - Parameter padding: tightened on the Home tab, which has to fit two rows
-    ///   of cards into the same panel every other tab fills with one.
-    func notchCard(padding: CGFloat = 10) -> some View {
-        self.padding(padding)
-            .background(
-                LinearGradient(
-                    colors: [Theme.surfaceRaised.opacity(0.72), Theme.surfaceElevated],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                    .strokeBorder(
+    /// - Parameters:
+    ///   - padding: tightened on the Home tab, which has to fit two rows
+    ///     of cards into the same panel every other tab fills with one.
+    ///   - tint: subtle luminous aura blended into the top-leading corner and
+    ///     rim of the card.
+    func notchCard(padding: CGFloat = 10, tint: Color? = nil) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        return self.padding(padding)
+            .background {
+                ZStack {
+                    shape.fill(
                         LinearGradient(
-                            colors: [Color.white.opacity(0.20), Theme.hairline.opacity(0.7)],
+                            stops: [
+                                .init(color: Theme.surfaceRaised.opacity(0.82), location: 0),
+                                .init(color: Theme.surfaceElevated.opacity(0.96), location: 0.48),
+                                .init(color: Color(white: 0.06), location: 1)
+                            ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.8
+                        )
                     )
+                    if let tint {
+                        shape.fill(
+                            RadialGradient(
+                                stops: [
+                                    .init(color: tint.opacity(0.20), location: 0),
+                                    .init(color: tint.opacity(0.06), location: 0.52),
+                                    .init(color: .clear, location: 1)
+                                ],
+                                center: UnitPoint(x: 0.14, y: 0.14),
+                                startRadius: 4,
+                                endRadius: 240
+                            )
+                        )
+                    }
+                    // Delicate upper-edge catch light that gives every card a
+                    // sculpted glass bevel without adding noise.
+                    shape.fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.055), location: 0),
+                                .init(color: .clear, location: 0.28)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                }
+            }
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: (tint ?? Color.white).opacity(tint == nil ? 0.28 : 0.40), location: 0),
+                            .init(color: Color.white.opacity(0.11), location: 0.34),
+                            .init(color: Theme.hairline.opacity(0.45), location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
             )
-            .shadow(color: .black.opacity(0.18), radius: 7, y: 3)
+            .shadow(color: .black.opacity(0.28), radius: 11, y: 4)
     }
 }
 
 extension View {
     /// A row inside a list tab: flatter than a card, so a column of them reads
-    /// as one list rather than a stack of separate surfaces.
-    ///
-    /// Clipboard, Capture, Activity, Live and Files each drew their own version,
-    /// with paddings of 5–7pt, radii of 9–13pt and a card's shadow on some.
+    /// as one list rather than a stack of separate surfaces, with subtle
+    /// hairline definition and tactile pointer hover brightening.
     func notchRow() -> some View {
-        self.padding(.vertical, 6)
+        modifier(NotchRowSurfaceModifier())
+    }
+}
+
+private struct NotchRowSurfaceModifier: ViewModifier {
+    @State private var isHovering = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+        content
+            .padding(.vertical, 6)
             .padding(.horizontal, 9)
             .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                    .fill(Theme.surfaceElevated)
+                shape.fill(isHovering ? Theme.surfaceRaised.opacity(0.82) : Theme.surfaceElevated)
             )
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isHovering ? 0.18 : 0.09),
+                            Color.white.opacity(isHovering ? 0.07 : 0.03)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.65
+                )
+            )
+            .onHover { isHovering = $0 }
+            .animation(Motion.hover, value: isHovering)
     }
 }
 

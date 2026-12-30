@@ -40,7 +40,7 @@ struct AgentUsageWidget: View {
                 EmptyStateView(
                     systemImage: "cpu",
                     title: "No agent usage yet",
-                    subtitle: "Claude Code and Codex usage on this Mac appears here. Nothing leaves your device."
+                    subtitle: "Claude Code, Codex, and Antigravity usage on this Mac appears here. Nothing leaves your device."
                 )
             } else {
                 dashboard
@@ -65,12 +65,14 @@ struct AgentUsageWidget: View {
             let now = timeline.date
             let summary = snapshot.summary(for: range)
             VStack(spacing: Theme.widgetSpacing) {
+                let isCompactProviderRow = snapshot.visibleProviders.count >= 3
                 HStack(alignment: .top, spacing: Theme.widgetSpacing) {
                     ForEach(snapshot.visibleProviders) { provider in
                         ProviderUsageCard(
                             provider: provider,
                             status: snapshot.status(for: provider),
                             today: snapshot.summary(for: .today).byProvider[provider] ?? UsageTally(),
+                            isCompact: isCompactProviderRow,
                             now: now
                         )
                     }
@@ -87,7 +89,8 @@ struct AgentUsageWidget: View {
                         rows: sessionRows(now: now),
                         now: now,
                         showsActivityHint: !settings.preferences.agentActivityEnabled,
-                        enableActivity: { settings.preferences.agentActivityEnabled = true }
+                        enableActivity: { settings.preferences.agentActivityEnabled = true },
+                        onFocusAgent: { _ = environment.focusAgent($0) }
                     )
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -119,6 +122,7 @@ struct AgentUsageWidget: View {
             let kind = session.provider.kind
             var live: String?
             var waiting = false
+            var matchedAgent: AgentActivity?
             if now.timeIntervalSince(session.lastActivity) < 15 * 60 {
                 let candidates = working.filter { $0.kind == kind && !claimed.contains($0.id) }
                 let matched = candidates.first(where: { agent in
@@ -131,6 +135,7 @@ struct AgentUsageWidget: View {
                 if let agent = matched {
                     live = agent.status ?? "Working"
                     waiting = agent.needsAttention
+                    matchedAgent = agent
                     claimed.insert(agent.id)
                 }
             }
@@ -141,7 +146,8 @@ struct AgentUsageWidget: View {
                 model: session.model.map(AgentModelName.display),
                 lastActivity: session.lastActivity,
                 liveStatus: live,
-                needsAttention: waiting
+                needsAttention: waiting,
+                liveAgent: matchedAgent
             )
         }
         rows += working
@@ -154,7 +160,8 @@ struct AgentUsageWidget: View {
                     model: nil,
                     lastActivity: nil,
                     liveStatus: agent.status ?? "Working",
-                    needsAttention: agent.needsAttention
+                    needsAttention: agent.needsAttention,
+                    liveAgent: agent
                 )
             }
 
@@ -227,42 +234,65 @@ private extension View {
     ///   of cards ends level. Only for cards inside a row that is itself
     ///   `fixedSize`d: anywhere else, unlimited height would claim every point
     ///   the panel offers and pin it at its height ceiling.
-    func dashboardCard(fillsRow: Bool = true) -> some View {
+    func dashboardCard(fillsRow: Bool = true, tint: Color? = nil) -> some View {
         frame(maxWidth: .infinity, maxHeight: fillsRow ? .infinity : nil, alignment: .topLeading)
-            .notchCard(padding: 10)
+            .notchCard(padding: 10, tint: tint)
     }
 }
 
-/// Small segmented chips for switching a card's view.
+/// Small segmented chips for switching a card's view, with a sliding selection pill.
 private struct ChipPicker<Option: Hashable & Identifiable>: View {
     let options: [Option]
     @Binding var selection: Option
     let title: (Option) -> String
     var fontSize: CGFloat = 9.5
 
+    @Namespace private var pillNamespace
+    @State private var hovered: Option?
+
     var body: some View {
         HStack(spacing: 1) {
             ForEach(options) { option in
+                let isSelected = selection == option
                 Button {
-                    selection = option
+                    withAnimation(Motion.tabPill(.standard)) {
+                        selection = option
+                    }
                 } label: {
                     Text(title(option))
                         .font(.system(size: fontSize, weight: .semibold))
-                        .foregroundStyle(selection == option ? Theme.primaryText : Theme.tertiaryText)
-                        .padding(.horizontal, 6)
+                        .foregroundStyle(isSelected ? Theme.primaryText : (hovered == option ? Theme.secondaryText : Theme.tertiaryText))
+                        .padding(.horizontal, 6.5)
                         .padding(.vertical, 2.5)
-                        .background(
-                            Capsule().fill(selection == option ? Color.white.opacity(0.14) : .clear)
-                        )
+                        .background {
+                            if isSelected {
+                                Capsule(style: .continuous)
+                                    .fill(Color.white.opacity(0.16))
+                                    .overlay(
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6)
+                                    )
+                                    .matchedGeometryEffect(id: "chip-pill", in: pillNamespace)
+                            } else if hovered == option {
+                                Capsule(style: .continuous)
+                                    .fill(Color.white.opacity(0.06))
+                            }
+                        }
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NotchTileButtonStyle(pressedScale: 0.94))
+                .onHover { isInside in
+                    withAnimation(Motion.hover) {
+                        hovered = isInside ? option : (hovered == option ? nil : hovered)
+                    }
+                }
                 .accessibilityLabel(title(option))
-                .accessibilityAddTraits(selection == option ? .isSelected : [])
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(1.5)
-        .background(Capsule().fill(Color.white.opacity(0.05)))
+        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.055)))
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 0.6))
     }
 }
 
@@ -272,6 +302,7 @@ private struct ProviderUsageCard: View {
     let provider: UsageProvider
     let status: ProviderStatus
     let today: UsageTally
+    var isCompact = false
     let now: Date
 
     /// More than this and the row would push the dashboard past the panel.
@@ -280,22 +311,33 @@ private struct ProviderUsageCard: View {
     private static let freshness: TimeInterval = 15 * 60
 
     private var tint: Color { provider.kind.tint }
+    private var modelName: String? { status.model.map(AgentModelName.display) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            CardHeader(
-                title: provider.displayName,
-                kind: provider.kind,
-                detail: status.model.map(AgentModelName.display)
-            ) {
-                if let plan = status.plan {
-                    Text(plan)
-                        .font(.system(size: Theme.TextSize.footnote, weight: .semibold))
-                        .foregroundStyle(tint)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(Capsule().fill(tint.opacity(0.17)))
-                        .fixedSize()
+            VStack(alignment: .leading, spacing: 2) {
+                CardHeader(
+                    title: provider.displayName,
+                    kind: provider.kind,
+                    detail: isCompact ? nil : modelName
+                ) {
+                    if let plan = status.plan {
+                        Text(plan)
+                            .font(.system(size: Theme.TextSize.footnote, weight: .semibold))
+                            .foregroundStyle(tint)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(tint.opacity(0.17)))
+                            .fixedSize()
+                            .help(badgeHelp(for: plan))
+                    }
+                }
+                if isCompact, let modelName {
+                    Text(modelName)
+                        .font(.system(size: Theme.TextSize.footnote, weight: .medium))
+                        .foregroundStyle(Theme.tertiaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
 
@@ -307,13 +349,89 @@ private struct ProviderUsageCard: View {
                     Text("Updated \(limits.observedAt.shortRelativeString(from: now))")
                         .font(.system(size: Theme.TextSize.footnote))
                         .foregroundStyle(Theme.tertiaryText)
+                        .lineLimit(1)
                 }
+            } else if provider == .antigravity, let activity = status.activity, activity.monthTokens > 0 {
+                antigravityActivity(activity)
             } else {
                 noLimits
             }
         }
-        .dashboardCard()
+        .dashboardCard(tint: tint.opacity(0.65))
         .accessibilityElement(children: .combine)
+    }
+
+    private func badgeHelp(for plan: String) -> String {
+        guard provider == .antigravity else { return "\(provider.displayName) \(plan) plan" }
+        switch plan {
+        case "Pro": return "Google AI Pro plan."
+        case "Ultra": return "Google AI Ultra plan."
+        case "Plus": return "Google AI Plus plan."
+        case "Free": return "Antigravity Free plan."
+        case "Team": return "Gemini for business Team plan."
+        case "Enterprise": return "Gemini Enterprise plan."
+        case "Credits": return "AI credit overages enabled in Antigravity settings."
+        case "Cloud": return "Signed in with a Google Cloud / Enterprise account."
+        default: return "\(provider.displayName) \(plan) plan"
+        }
+    }
+
+    @ViewBuilder
+    private func antigravityActivity(_ activity: ProviderActivity) -> some View {
+        let resetsAt = activity.fiveHourTokens > 0 ? activity.fiveHourResetsAt : nil
+        ActivityMetricRow(
+            label: "5h",
+            countdown: resetsAt.flatMap { $0 > now ? $0.timeIntervalSince(now).countdownString : nil },
+            secondary: nil,
+            value: activity.fiveHourTokens.compactTokenString,
+            fraction: activity.fiveHourFraction,
+            pace: nil,
+            tint: tint,
+            helpText: fiveHourHelp(activity)
+        )
+        ActivityMetricRow(
+            label: "Week",
+            countdown: nil,
+            secondary: activity.sessionsWeek > 0
+                ? "\(activity.sessionsWeek) \(activity.sessionsWeek == 1 ? "chat" : "chats")"
+                : nil,
+            value: activity.weekTokens.compactTokenString,
+            fraction: activity.weekOfMonthFraction,
+            pace: 7.0 / 30.0,
+            tint: tint,
+            helpText: weekHelp(activity)
+        )
+        if let footer = activityFooter(activity) {
+            Text(footer)
+                .font(.system(size: Theme.TextSize.footnote))
+                .foregroundStyle(Theme.tertiaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+    }
+
+    private func fiveHourHelp(_ activity: ProviderActivity) -> String {
+        var text = "Rolling 5-hour usage: \(activity.fiveHourTokens.compactTokenString) tokens"
+        if activity.peakFiveHourTokens > 0 {
+            text += " (bar scales to your 30-day 5h peak of \(activity.peakFiveHourTokens.compactTokenString))"
+        }
+        text += ". Antigravity does not persist server quota percentages locally."
+        return text
+    }
+
+    private func weekHelp(_ activity: ProviderActivity) -> String {
+        "Last 7 days: \(activity.weekTokens.compactTokenString) tokens across \(activity.sessionsWeek) \(activity.sessionsWeek == 1 ? "conversation" : "conversations") (bar shows share of your 30-day total of \(activity.monthTokens.compactTokenString); white tick marks steady 7/30 pace)."
+    }
+
+    private func activityFooter(_ activity: ProviderActivity) -> String? {
+        var parts: [String] = []
+        if let last = status.lastActivity {
+            parts.append("Active \(last.shortRelativeString(from: now))")
+        }
+        if let share = activity.cacheShare {
+            parts.append("\(Int((share * 100).rounded()))% cached")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// Without an allowance reading the card still says something true —
@@ -340,7 +458,59 @@ private struct ProviderUsageCard: View {
         switch provider {
         case .claude: return "Plan limits appear while the Claude app is running."
         case .codex: return "Plan limits appear after your next Codex turn."
+        case .antigravity: return "Start a conversation in Antigravity to track local usage here."
         }
+    }
+}
+
+private struct ActivityMetricRow: View {
+    let label: String
+    let countdown: String?
+    let secondary: String?
+    let value: String
+    let fraction: Double
+    let pace: Double?
+    let tint: Color
+    let helpText: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(.system(size: Theme.TextSize.body, weight: .medium))
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                if let countdown {
+                    HStack(spacing: 2) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 8, weight: .semibold))
+                        Text(countdown)
+                            .font(.system(size: Theme.TextSize.footnote).monospacedDigit())
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Theme.tertiaryText)
+                    .fixedSize(horizontal: true, vertical: false)
+                } else if let secondary {
+                    Text(secondary)
+                        .font(.system(size: Theme.TextSize.footnote).monospacedDigit())
+                        .foregroundStyle(Theme.tertiaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 4)
+                Text(value)
+                    .font(.system(size: Theme.TextSize.title, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            LimitBar(value: fraction, pace: pace, tint: tint)
+        }
+        .help(helpText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label) usage")
+        .accessibilityValue("\(value) tokens")
     }
 }
 
@@ -353,25 +523,30 @@ private struct LimitRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Text(window.label)
                     .font(.system(size: Theme.TextSize.body, weight: .medium))
                     .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 if let resetsAt = window.resetsAt {
                     HStack(spacing: 2) {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 8, weight: .semibold))
                         Text(resetsAt.timeIntervalSince(now).countdownString)
                             .font(.system(size: Theme.TextSize.footnote).monospacedDigit())
+                            .lineLimit(1)
                     }
                     .foregroundStyle(Theme.tertiaryText)
+                    .fixedSize(horizontal: true, vertical: false)
                     .help("Renews \(resetsAt.formatted(date: .abbreviated, time: .shortened))")
                 }
                 Spacer(minLength: 4)
                 Text("\(Int(window.usedPercent.rounded()))%")
                     .font(.system(size: Theme.TextSize.title, weight: .semibold).monospacedDigit())
                     .foregroundStyle(isNearLimit ? Theme.limitWarning : Theme.primaryText)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             LimitBar(
                 value: window.fraction,
@@ -401,15 +576,23 @@ private struct LimitBar: View {
     let tint: Color
 
     var body: some View {
+        let clamped = min(max(value, 0), 1)
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.11))
                 Capsule()
-                    .fill(tint)
-                    .frame(width: max(proxy.size.width * value, value > 0 ? 5 : 0))
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.74), tint],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(proxy.size.width * clamped, clamped > 0 ? 5 : 0))
+                    .shadow(color: tint.opacity(clamped > 0 ? 0.28 : 0), radius: 3)
                 if let pace {
                     RoundedRectangle(cornerRadius: 0.75)
-                        .fill(Color.white.opacity(0.8))
+                        .fill(Color.white.opacity(0.85))
                         .frame(width: 1.5, height: proxy.size.height + 4)
                         .offset(x: min(max(proxy.size.width * pace - 0.75, 0), proxy.size.width - 1.5))
                 }
@@ -417,6 +600,7 @@ private struct LimitBar: View {
         }
         .frame(height: 6)
         .padding(.vertical, 2)
+        .animation(Motion.value(.standard), value: clamped)
     }
 }
 
@@ -435,41 +619,88 @@ private struct SpendingCard: View {
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text((summary.isLowerBound ? "≥ " : "") + total.cost.usdString)
+                let isUnpricedOnly = total.cost <= 0 && total.tokens.total > 0
+                Text(isUnpricedOnly ? total.tokens.total.compactTokenString : ((summary.isLowerBound ? "≥ " : "") + total.cost.usdString))
                     .font(.system(size: 25, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(Theme.primaryText)
+                    .contentTransition(.numericText())
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                Text("API value")
+                Text(isUnpricedOnly ? "tokens" : "API value")
                     .font(.system(size: Theme.TextSize.footnote))
                     .foregroundStyle(Theme.tertiaryText)
                     .fixedSize()
             }
+            .animation(Motion.value(.standard), value: range)
             .help(spendHelp)
 
+            let shareUsesTokens = total.cost <= 0 || providers.contains {
+                let tally = summary.byProvider[$0] ?? UsageTally()
+                return tally.tokens.total > 0 && tally.cost <= 0
+            }
             ShareBar(segments: providers.map { provider in
                 let tally = summary.byProvider[provider] ?? UsageTally()
-                // Tokens stand in when nothing could be priced, so the bar
-                // still shows who did the work.
-                return (provider.kind.tint, total.cost > 0 ? tally.cost : Double(tally.tokens.total))
+                // Fall back to token share whenever an active provider has no
+                // published list price, so it never vanishes to 0 px in the bar.
+                return (provider.kind.tint, shareUsesTokens ? Double(tally.tokens.total) : tally.cost)
             })
+            .animation(Motion.value(.standard), value: range)
 
-            // Which colour is which, and what each came to.
-            HStack(spacing: 10) {
-                ForEach(providers) { provider in
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(provider.kind.tint)
-                            .frame(width: 6, height: 6)
-                        Text(provider.displayName)
-                            .font(.system(size: Theme.TextSize.footnote))
-                            .foregroundStyle(Theme.secondaryText)
-                        Text((summary.byProvider[provider]?.cost ?? 0).usdString)
-                            .font(.system(size: Theme.TextSize.footnote, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Theme.primaryText)
+            // Which colour is which, and what each came to. With three
+            // providers, stack each label over its figure so long names like
+            // "Antigravity" never truncate in a half-width card.
+            if providers.count > 2 {
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(providers) { provider in
+                        let tally = summary.byProvider[provider] ?? UsageTally()
+                        let label = (tally.cost <= 0 && tally.unpricedTokens > 0)
+                            ? tally.tokens.total.compactTokenString
+                            : tally.cost.usdString
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            HStack(spacing: 3.5) {
+                                Circle()
+                                    .fill(provider.kind.tint)
+                                    .frame(width: 6, height: 6)
+                                Text(provider.displayName)
+                                    .font(.system(size: Theme.TextSize.footnote))
+                                    .foregroundStyle(Theme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            Text(label)
+                                .font(.system(size: Theme.TextSize.footnote, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Theme.primaryText)
+                                .contentTransition(.numericText())
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .fixedSize()
                 }
+                .animation(Motion.value(.standard), value: range)
+            } else {
+                HStack(spacing: 10) {
+                    ForEach(providers) { provider in
+                        let tally = summary.byProvider[provider] ?? UsageTally()
+                        let label = (tally.cost <= 0 && tally.unpricedTokens > 0)
+                            ? tally.tokens.total.compactTokenString
+                            : tally.cost.usdString
+                        HStack(spacing: 3.5) {
+                            Circle()
+                                .fill(provider.kind.tint)
+                                .frame(width: 6, height: 6)
+                            Text(provider.displayName)
+                                .font(.system(size: Theme.TextSize.footnote))
+                                .foregroundStyle(Theme.secondaryText)
+                                .lineLimit(1)
+                            Text(label)
+                                .font(.system(size: Theme.TextSize.footnote, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Theme.primaryText)
+                                .contentTransition(.numericText())
+                                .lineLimit(1)
+                        }
+                        .minimumScaleFactor(0.8)
+                    }
+                }
+                .animation(Motion.value(.standard), value: range)
             }
 
             Text(detail)
@@ -547,6 +778,8 @@ private struct SessionsCard: View {
         let liveStatus: String?
         /// The agent is stopped, waiting on the user.
         var needsAttention = false
+        /// When live, clicking the row focuses the agent's terminal or IDE.
+        var liveAgent: AgentActivity? = nil
     }
 
     let rows: [Row]
@@ -555,6 +788,7 @@ private struct SessionsCard: View {
     /// reads as idle, so the card says how to turn it on.
     let showsActivityHint: Bool
     let enableActivity: () -> Void
+    var onFocusAgent: ((AgentActivity) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -566,7 +800,7 @@ private struct SessionsCard: View {
                     .foregroundStyle(Theme.tertiaryText)
             }
             ForEach(rows) { row in
-                SessionRow(row: row, now: now)
+                SessionRow(row: row, now: now, onFocusAgent: onFocusAgent)
             }
             if showsActivityHint {
                 Button(action: enableActivity) {
@@ -593,8 +827,41 @@ private struct SessionsCard: View {
 private struct SessionRow: View {
     let row: SessionsCard.Row
     let now: Date
+    var onFocusAgent: ((AgentActivity) -> Void)? = nil
+
+    @State private var isHovering = false
 
     var body: some View {
+        Group {
+            if let liveAgent = row.liveAgent, let onFocusAgent {
+                Button {
+                    onFocusAgent(liveAgent)
+                } label: {
+                    content
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.white.opacity(isHovering ? 0.08 : 0))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.white.opacity(isHovering ? 0.10 : 0), lineWidth: 0.6)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(NotchTileButtonStyle(pressedScale: 0.98))
+                .onHover { isHovering = $0 }
+                .animation(Motion.hover, value: isHovering)
+                .help("Jump to \(row.kind.displayName)")
+            } else {
+                content
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var content: some View {
         HStack(spacing: 8) {
             Group {
                 if row.liveStatus != nil {
@@ -647,7 +914,6 @@ private struct SessionRow: View {
             .lineLimit(1)
             .fixedSize()
         }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -674,17 +940,32 @@ private struct BreakdownCard: View {
     let providers: [UsageProvider]
     @Binding var breakdown: UsageBreakdown
 
+    @State private var hoveredBarStart: Date?
+
     /// Every view gets the same height, so switching between them does not
     /// resize the panel under the pointer.
     private static let contentHeight: CGFloat = 64
     private static let chartHeight: CGFloat = 44
     private static let listRows = 3
 
+    private var hoveredBar: UsageTrendBar? {
+        guard breakdown == .trend, let hoveredBarStart else { return nil }
+        return summary.trend.first { $0.start == hoveredBarStart }
+    }
+
+    private var headerSummary: String {
+        if let bar = hoveredBar {
+            return help(for: bar)
+        }
+        return "\(summary.range.title) · \(summary.total.tokens.total.compactTokenString) tokens"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
                 Image(systemName: icon)
                     .font(.system(size: 11, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
                     .foregroundStyle(Theme.secondaryText)
                     .frame(width: 15)
                 ChipPicker(
@@ -694,12 +975,14 @@ private struct BreakdownCard: View {
                     fontSize: 10.5
                 )
                 Spacer(minLength: 4)
-                Text("\(summary.range.title) · \(summary.total.tokens.total.compactTokenString) tokens")
-                    .font(.system(size: Theme.TextSize.footnote).monospacedDigit())
-                    .foregroundStyle(Theme.tertiaryText)
+                Text(headerSummary)
+                    .font(.system(size: Theme.TextSize.footnote, weight: hoveredBar != nil ? .medium : .regular).monospacedDigit())
+                    .foregroundStyle(hoveredBar != nil ? Theme.secondaryText : Theme.tertiaryText)
+                    .contentTransition(.numericText())
                     .lineLimit(1)
             }
             .frame(height: 19)
+            .animation(Motion.hover, value: hoveredBarStart)
 
             Group {
                 switch breakdown {
@@ -708,15 +991,22 @@ private struct BreakdownCard: View {
                         bars
                         labels
                     }
+                    .transition(.opacity)
                 case .projects:
                     list(summary.byProject, empty: "No project usage in this range")
+                        .transition(.opacity)
                 case .models:
                     list(summary.byModel, empty: "No model usage in this range")
+                        .transition(.opacity)
                 }
             }
             .frame(height: Self.contentHeight, alignment: .top)
+            .animation(Motion.content(.standard), value: breakdown)
+            .animation(Motion.value(.standard), value: summary.range)
         }
         .dashboardCard(fillsRow: false)
+        .onChange(of: summary.range) { _, _ in hoveredBarStart = nil }
+        .onChange(of: breakdown) { _, _ in hoveredBarStart = nil }
     }
 
     private var icon: String {
@@ -736,10 +1026,12 @@ private struct BreakdownCard: View {
     private var bars: some View {
         HStack(alignment: .bottom, spacing: spacing) {
             ForEach(summary.trend) { bar in
+                let isHovered = hoveredBarStart == bar.start
+                let isDimmed = hoveredBarStart != nil && !isHovered
                 VStack(spacing: 1) {
                     if bar.totalTokens == 0 {
                         RoundedRectangle(cornerRadius: 1)
-                            .fill(Color.white.opacity(0.07))
+                            .fill(Color.white.opacity(isHovered ? 0.2 : 0.07))
                             .frame(height: 2)
                     } else {
                         // Stacked with the first provider at the base, so each
@@ -754,6 +1046,14 @@ private struct BreakdownCard: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: Self.chartHeight, alignment: .bottom)
+                .opacity(isDimmed ? 0.45 : 1)
+                .brightness(isHovered ? 0.14 : 0)
+                .contentShape(Rectangle())
+                .onHover { isInside in
+                    withAnimation(Motion.hover) {
+                        hoveredBarStart = isInside ? bar.start : (hoveredBarStart == bar.start ? nil : hoveredBarStart)
+                    }
+                }
                 .help(help(for: bar))
             }
         }
@@ -806,19 +1106,24 @@ private struct BreakdownCard: View {
         } else {
             let shown = Array(items.prefix(Self.listRows))
             let others = items.dropFirst(Self.listRows)
-            let lead = max(items.first?.tally.cost ?? 0, 0.000_001)
+            let maxCost = items.map(\.tally.cost).max() ?? 0
+            let maxTokens = max(items.map(\.tally.tokens.total).max() ?? 0, 1)
+            let allPriced = maxCost > 0 && items.allSatisfy { $0.tally.cost > 0 || $0.tally.tokens.total == 0 }
             VStack(spacing: 3) {
                 ForEach(shown) { item in
                     BreakdownRow(
                         name: item.name,
                         tint: item.provider.kind.tint,
                         tally: item.tally,
-                        share: summary.total.cost > 0 ? item.tally.cost / lead : 0
+                        share: allPriced
+                            ? item.tally.cost / maxCost
+                            : Double(item.tally.tokens.total) / Double(maxTokens)
                     )
                 }
                 if !others.isEmpty {
                     let rest = others.reduce(UsageTally()) { $0 + $1.tally }
-                    Text("+\(others.count) more · \(rest.tokens.total.compactTokenString) tokens · \(rest.cost.usdString)")
+                    let restCost = (rest.cost <= 0 && rest.unpricedTokens > 0) ? "" : " · \(rest.cost.usdString)"
+                    Text("+\(others.count) more · \(rest.tokens.total.compactTokenString) tokens\(restCost)")
                         .font(.system(size: Theme.TextSize.caption))
                         .foregroundStyle(Theme.tertiaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)

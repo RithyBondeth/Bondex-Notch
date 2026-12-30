@@ -28,29 +28,88 @@ enum PeekContent: Equatable {
     case buddy
     case media
     case live
-    /// - Parameter agents: how many agents are working, each of which brings its
-    ///   own mark and its own clock.
-    case agent(agents: Int)
+    /// - Parameters:
+    ///   - agents: how many distinct agents are working, each bringing its own
+    ///     mark and clock.
+    ///   - needsAttention: whether any working agent is waiting on user input
+    ///     (widens the strip only while "Needs you" is shown).
+    case agent(agents: Int, needsAttention: Bool = false)
     case banner
 }
 
-/// The values shown beside the notch when a hardware control changes.
+/// Standing live activities that can run concurrently and compete for the
+/// compact notch peek. Users can pin any active source directly from the
+/// expanded notch without opening Settings.
+enum LivePeekSource: String, CaseIterable, Identifiable, Equatable {
+    case media
+    case agent
+    case focus
+    case meeting
+    case buddy
+    case live
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .media: return "Playing"
+        case .agent: return "Agents"
+        case .focus: return "Focus"
+        case .meeting: return "Meeting"
+        case .buddy: return "Buddy"
+        case .live: return "Live"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .media: return "music.note"
+        case .agent: return RobotGlyph.symbolName
+        case .focus: return "timer"
+        case .meeting: return "calendar.badge.clock"
+        case .buddy: return "leaf.fill"
+        case .live: return "waveform.path.ecg"
+        }
+    }
+}
+
+/// The values shown beside the notch when a hardware control or system toggle
+/// changes.
 struct SystemHUDPresentation: Equatable {
     enum Kind: Equatable {
         case volume
         case brightness
         case keyboardBrightness
         case battery
+        case bluetooth
+        case focusMode
+        case capsLock
+        case keepAwake
+        case microphone
     }
 
     var kind: Kind
-    var level: Double
+    var level: Double = 0
     var isMuted = false
+    /// Used by binary/status HUDs (Bluetooth connected, DND on, Caps Lock on,
+    /// Charging active, Keep Awake on).
+    var isActive = true
     var detail: String? = nil
+    /// Optional SF Symbol override (e.g. `airpodspro` for a Bluetooth device).
+    var symbolName: String? = nil
 
     var clampedLevel: Double { min(max(level, 0), 1) }
 
     var percentage: Int { Int((clampedLevel * 100).rounded()) }
+
+    /// Whether this HUD displays a continuous level bar rather than a binary
+    /// status readout.
+    var showsLevelRail: Bool {
+        switch kind {
+        case .volume, .brightness, .keyboardBrightness, .battery: return true
+        case .bluetooth, .focusMode, .capsLock, .keepAwake, .microphone: return false
+        }
+    }
 }
 
 /// Which widget the expanded panel is showing.

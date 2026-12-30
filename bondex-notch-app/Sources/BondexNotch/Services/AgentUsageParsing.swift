@@ -526,3 +526,198 @@ enum ClaudePlanReader {
         return name.isEmpty ? nil : name.prefix(1).uppercased() + name.dropFirst()
     }
 }
+
+// MARK: - Antigravity
+
+/// One model turn read from an Antigravity conversation transcript
+/// (`~/.gemini/antigravity/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`).
+struct AntigravityUsageRecord: Equatable {
+    /// Stable per-step identifier (`<conversation-id>:<step_index>`).
+    let key: String?
+    let date: Date
+    let model: String
+    let session: String
+    let tally: UsageTally
+}
+
+/// Reads Antigravity conversation transcript lines (`PLANNER_RESPONSE`).
+///
+/// Antigravity writes one JSONL line per step. `PLANNER_RESPONSE` entries carry
+/// `model`, `created_at`, `input_tokens` (uncached), `cache_read_tokens`, and
+/// `output_tokens`.
+enum AntigravityLogParser {
+
+    static let marker = Array(#""PLANNER_RESPONSE""#.utf8)
+
+    static func record(from line: Data, conversationID: String) -> AntigravityUsageRecord? {
+        guard let json = LogJSON.object(line),
+              json["type"] as? String == "PLANNER_RESPONSE",
+              let date = LogTimestamp.parse(json["created_at"])
+        else { return nil }
+
+        let tokens = TokenTally(
+            input: LogJSON.count(json["input_tokens"]),
+            output: LogJSON.count(json["output_tokens"]),
+            cacheWrite: LogJSON.count(json["cache_write_tokens"]),
+            cacheRead: LogJSON.count(json["cache_read_tokens"])
+        )
+        guard tokens.total > 0 else { return nil }
+
+        let model = (json["model"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var usage = UsageTally(tokens: tokens)
+        if !model.isEmpty, let cost = AgentPricing.cost(model: model, tokens: tokens) {
+            usage.cost = cost
+        } else {
+            usage.unpricedTokens = tokens.total
+        }
+
+        let stepIndex: Int?
+        if let number = json["step_index"] as? NSNumber,
+           CFGetTypeID(number) != CFBooleanGetTypeID() {
+            stepIndex = number.intValue
+        } else {
+            stepIndex = nil
+        }
+        let key = stepIndex.map { "\(conversationID):\($0)" }
+
+        return AntigravityUsageRecord(
+            key: key,
+            date: date,
+            model: model,
+            session: conversationID,
+            tally: usage
+        )
+    }
+
+    /// Extracts the conversation ID from
+    /// `<brain>/<conversation-id>/.system_generated/logs/transcript.jsonl`.
+    static func conversationID(forTranscript file: URL) -> String {
+        let logsDir = file.deletingLastPathComponent()
+        let systemDir = logsDir.deletingLastPathComponent()
+        let convDir = systemDir.deletingLastPathComponent()
+        let id = convDir.lastPathComponent
+        return id.isEmpty ? file.path : id
+    }
+
+    /// Parses the workspace URI JSON array stored in Antigravity's
+    /// `conversation_summaries.workspace_uris` column (`["file:///Users/..."]`)
+    /// into a short project name.
+    static func projectName(fromWorkspaceURIs raw: String?) -> String? {
+        guard let raw, let data = raw.data(using: .utf8),
+              let uris = (try? JSONSerialization.jsonObject(with: data)) as? [String]
+        else { return nil }
+        for uri in uris {
+            let trimmed = uri.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let url = URL(string: trimmed), url.isFileURL,
+               let name = AgentProjectName.name(fromPath: url.path) {
+                return name
+            }
+            if let name = AgentProjectName.name(fromPath: trimmed) {
+                return name
+            }
+        }
+        return nil
+    }
+}
+
+/// Reads non-sensitive account/plan metadata from Antigravity's local files
+/// (`~/Library/Logs/Antigravity/language_server.log`,
+/// `~/.gemini/config/config.json`, and
+/// `~/Library/Application Support/Antigravity/app_storage.json`).
+///
+/// Only the resolved plan tier (e.g. `g1-pro-tier` -> "Pro"), Cloud-ToS, and
+/// AI-Credits flags are inspected; tokens, usernames, emails, and other
+/// settings are ignored.
+enum AntigravityConfigReader {
+
+    /// Extracts the latest Antigravity plan name logged during sign-in
+    /// (for example `Unified sign-in chose "g1-pro-tier"` -> `"Pro"`).
+    static func planFromLog(_ data: Data) -> String? {
+        var latestTier: String?
+        let marker = Array("plans.go".utf8)
+        data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+            guard let base = buffer.baseAddress else { return }
+            var start = 0
+            while start < buffer.count {
+                let remaining = buffer.count - start
+                let end: Int
+                if let newline = memchr(base + start, 0x0A, remaining) {
+                    end = base.distance(to: newline)
+                } else {
+                    end = buffer.count
+                }
+                let length = end - start
+                if length > 0,
+                   marker.withUnsafeBytes({ memmem(base + start, length, $0.baseAddress, $0.count) != nil }),
+                   let line = String(data: Data(bytes: base + start, count: length), encoding: .utf8),
+                   let tier = extractTierIdentifier(from: line) {
+                    latestTier = tier
+                }
+                start = end + 1
+            }
+        }
+        return latestTier.flatMap(planName)
+    }
+
+    /// Maps Antigravity's raw plan tier IDs to concise badge labels matching
+    /// Claude ("Pro", "Max", "Team") and Codex ("Plus", "Pro", "Team").
+    static func planName(_ raw: String) -> String? {
+        let tier = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !tier.isEmpty else { return nil }
+        let known: [(match: String, name: String)] = [
+            ("ultra", "Ultra"),
+            ("pro", "Pro"),
+            ("plus", "Plus"),
+            ("enterprise", "Enterprise"),
+            ("team", "Team"),
+            ("payg", "Cloud"),
+            ("pay-as-you-go", "Cloud"),
+            ("pay_as_you_go", "Cloud"),
+            ("cloud", "Cloud"),
+            ("gcp", "Cloud"),
+            ("free", "Free"),
+            ("starter", "Free"),
+            ("standard", "Free")
+        ]
+        return known.first(where: { tier.contains($0.match) })?.name
+    }
+
+    private static func extractTierIdentifier(from line: String) -> String? {
+        for cue in ["chose \"", "selected \"", "tier \""] {
+            guard let startRange = line.range(of: cue, options: .caseInsensitive) else { continue }
+            let rest = line[startRange.upperBound...]
+            guard let endQuote = rest.firstIndex(of: "\"") else { continue }
+            let value = String(rest[..<endQuote]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty { return value }
+        }
+        return nil
+    }
+
+    static func badge(
+        configData: Data?,
+        appStorageData: Data?,
+        logData: Data? = nil,
+        cachedPlan: String? = nil
+    ) -> String? {
+        if let logData, let plan = planFromLog(logData) {
+            return plan
+        }
+        if let appStorageData, let json = LogJSON.object(appStorageData) {
+            let raw = json["agy.onboarding.lastLoginIsGcpTos"]
+            if (raw as? Bool) == true || (raw as? String)?.lowercased() == "true" {
+                return "Cloud"
+            }
+        }
+        if let cachedPlan, !cachedPlan.isEmpty {
+            return cachedPlan
+        }
+        if let configData,
+           let json = LogJSON.object(configData),
+           let settings = json["userSettings"] as? [String: Any],
+           (settings["useAiCredits"] as? Bool) == true {
+            return "Credits"
+        }
+        return nil
+    }
+}

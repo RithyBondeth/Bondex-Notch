@@ -26,23 +26,37 @@ enum BrowserMediaSetup {
     /// running the command from Terminal appeared to do nothing while the
     /// browser was still open.
     static func relaunch(_ app: MediaApp, arguments: [String]) async -> Outcome {
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleIdentifier)
+        let bundleID = app.bundleIdentifier
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
         guard let url = running.first?.bundleURL
-            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleIdentifier)
+            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
         else { return .couldNotOpen }
 
         running.forEach { $0.terminate() }
         let deadline = Date().addingTimeInterval(quitTimeout)
-        while running.contains(where: { !$0.isTerminated }) {
+        while !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .allSatisfy(\.isTerminated) {
             guard Date() < deadline else { return .didNotQuit }
             try? await Task.sleep(for: .milliseconds(200))
         }
 
+        // Chromium/ArcCore browsers need a brief beat after the main process
+        // exits for helper processes and SingletonLock to clear; launching
+        // before then can hand off to a dying process and drop `arguments`.
+        try? await Task.sleep(for: .milliseconds(450))
+
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.arguments = arguments
         configuration.activates = true
+        configuration.createsNewApplicationInstance = true
         do {
-            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+            let launched = try await NSWorkspace.shared.openApplication(
+                at: url,
+                configuration: configuration
+            )
+            Log.music.info(
+                "Reopened \(app.displayName, privacy: .public) (pid \(launched.processIdentifier)) with \(arguments.joined(separator: " "), privacy: .public)"
+            )
             return .done
         } catch {
             Log.music.error("Could not reopen \(app.displayName): \(error.localizedDescription)")

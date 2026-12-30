@@ -5,6 +5,7 @@ import SwiftUI
 /// System; users who prefer a dashboard can opt the summary back in.
 struct HomeWidget: View {
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var environment: AppEnvironment
     @ObservedObject private var nowPlaying: NowPlayingService
     @ObservedObject private var settings: SettingsStore
@@ -12,6 +13,7 @@ struct HomeWidget: View {
     @ObservedObject private var liveActivities: LiveActivityService
     @ObservedObject private var meetings: UpcomingMeetingService
     @ObservedObject private var focusTimer: FocusTimerService
+    @ObservedObject private var keepAwake: KeepAwakeService
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -21,6 +23,7 @@ struct HomeWidget: View {
         self.liveActivities = environment.liveActivities
         self.meetings = environment.meetings
         self.focusTimer = environment.focusTimer
+        self.keepAwake = environment.keepAwake
     }
 
     private var accent: Color { settings.effectiveAccentColor }
@@ -47,7 +50,7 @@ struct HomeWidget: View {
 
     private var showsMeeting: Bool {
         settings.preferences.upcomingMeetingsEnabled
-            && meetings.meeting?.isRelevantToHome() == true
+            && (meetings.meeting?.isRelevantToHome() == true || !meetings.upcomingToday.isEmpty)
     }
 
     private var showsLive: Bool {
@@ -79,15 +82,18 @@ struct HomeWidget: View {
             if showsSystemSummary {
                 SystemWidget(environment: environment, compact: true)
             }
-            if showsFocusChip {
-                HStack {
-                    FocusStartChip(environment: environment)
+            if showsFocusChip || keepAwake.isActive || settings.isTabEnabled(.music) || showsSystemSummary {
+                HStack(spacing: 6) {
+                    if showsFocusChip {
+                        FocusStartChip(environment: environment)
+                    }
+                    KeepAwakeChip(environment: environment)
                     Spacer()
                 }
                 .transition(.opacity)
             }
             if !showsFocusCard, !showsFocusChip, !showsMeeting, !showsLive, !showsAgents,
-               !settings.isTabEnabled(.music), !showsSystemSummary {
+               !settings.isTabEnabled(.music), !showsSystemSummary, !keepAwake.isActive {
                 EmptyStateView(
                     systemImage: "square.grid.2x2",
                     title: "No widgets enabled",
@@ -101,13 +107,33 @@ struct HomeWidget: View {
     @ViewBuilder
     private var mediaRow: some View {
         if let track = nowPlaying.nowPlaying {
+            let mediaTint = ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
             VStack(spacing: 8) {
                 HStack(spacing: 10) {
-                    ArtworkView(image: track.artwork, cornerRadius: 8, tint: accent)
-                        .frame(
-                            width: track.source.isBrowser ? 68 : 44,
-                            height: 44
-                        )
+                    Button {
+                        if nowPlaying.activateSourceApp() {
+                            environment.notch.collapse()
+                        }
+                    } label: {
+                        ArtworkView(image: track.artwork, cornerRadius: 8, tint: mediaTint)
+                            .id(track.trackKey)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                            .frame(
+                                width: track.source.isBrowser ? 68 : 44,
+                                height: 44
+                            )
+                            .shadow(
+                                color: mediaTint.opacity(track.isPlaying ? 0.42 : 0.14),
+                                radius: track.isPlaying ? 11 : 4,
+                                y: track.isPlaying ? 4 : 1
+                            )
+                            .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.92)
+                            .animation(Motion.interactive, value: track.isPlaying)
+                            .animation(Motion.content(settings.motion), value: track.trackKey)
+                    }
+                    .buttonStyle(NotchTileButtonStyle(pressedScale: 0.94))
+                    .help("Open \(track.source.displayName)")
+                    .accessibilityLabel("Open \(track.source.displayName)")
 
                     VStack(alignment: .leading, spacing: 5) {
                         Text(track.title.isEmpty ? "Unknown Track" : track.title)
@@ -133,8 +159,9 @@ struct HomeWidget: View {
                     }
 
                     if track.supportsTransport {
-                        HStack(spacing: 2) {
+                        HStack(spacing: 3) {
                             NotchButton(systemImage: "backward.fill", size: 10) {
+                                Haptics.tap()
                                 nowPlaying.previous()
                             }
                             .accessibilityLabel("Previous")
@@ -143,20 +170,22 @@ struct HomeWidget: View {
                                 systemImage: track.isPlaying ? "pause.fill" : "play.fill",
                                 size: 12,
                                 isProminent: true,
-                                tint: accent
+                                tint: mediaTint
                             ) {
+                                Haptics.tap()
                                 nowPlaying.playPause()
                             }
                             .accessibilityLabel(track.isPlaying ? "Pause" : "Play")
 
                             NotchButton(systemImage: "forward.fill", size: 10) {
+                                Haptics.tap()
                                 nowPlaying.next()
                             }
                             .accessibilityLabel("Next")
                         }
                         .fixedSize()
                     } else {
-                        AudioBars(isAnimating: track.isPlaying, tint: accent)
+                        AudioBars(isAnimating: track.isPlaying, tint: mediaTint)
                             .padding(.trailing, 4)
                     }
                 }
@@ -167,14 +196,15 @@ struct HomeWidget: View {
                     // just because its position moved on by a second.
                     TimelineView(.animation(minimumInterval: 1, paused: !track.isPlaying)) { timeline in
                         let progress = track.progress(at: timeline.date)
-                        MeterBar(value: progress, tint: accent, height: 2)
+                        MeterBar(value: progress, tint: mediaTint, height: 2.5)
                             .animation(.linear(duration: 1), value: progress)
                             .accessibilityLabel("Playback progress")
                             .accessibilityValue("\(Int(progress * 100)) percent")
                     }
                 }
             }
-            .notchCard(padding: 10)
+            .notchMediaCard(padding: 10, artwork: track.artwork, tint: mediaTint)
+            .animation(Motion.ambient, value: track.trackKey)
         } else {
             HStack(spacing: 8) {
                 Image(systemName: idleIcon)

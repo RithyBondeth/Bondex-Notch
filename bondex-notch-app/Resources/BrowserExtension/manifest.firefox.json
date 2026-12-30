@@ -1,0 +1,49 @@
+{
+  "manifest_version": 3,
+  "name": "Bondex Notch Media Bridge",
+  "short_name": "Bondex Notch",
+  "version": "1.0.0",
+  "description": "Connects Firefox audio and video playback directly to Bondex Notch on macOS — with artwork, scrubbing, and controls.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "media-bridge@bondex-notch.app",
+      "strict_min_version": "109.0"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "tabs"
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Bondex Notch Media Bridge",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}
