@@ -220,14 +220,16 @@ final class NotchViewModel: ObservableObject {
         if systemHUD != nil { return .systemHUD }
         if privacyActivity.isActive { return .privacy }
         if banner != nil { return .banner }
-        if showsAgentAttention { return .agent(agents: workingAgentCount) }
+        if showsAgentAttention {
+            return .agent(agents: workingAgentCount, needsAttention: true)
+        }
 
         switch resolvedLivePeekSource {
         case .focus: return .focus
         case .meeting: return .meeting
         case .buddy: return .buddy
         case .live: return .live
-        case .agent: return .agent(agents: workingAgentCount)
+        case .agent: return .agent(agents: workingAgentCount, needsAttention: showsAgentAttention)
         case .media, nil: return .media
         }
     }

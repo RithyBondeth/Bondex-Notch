@@ -241,7 +241,7 @@ final class AgentAttentionPeekTests: XCTestCase {
         XCTAssertEqual(notch.peekContent, .focus)
 
         notch.attentionAgentCount = 1
-        XCTAssertEqual(notch.peekContent, .agent(agents: 1))
+        XCTAssertEqual(notch.peekContent, .agent(agents: 1, needsAttention: true))
     }
 
     func testAWaitingAgentStillYieldsToHardwareFeedback() throws {

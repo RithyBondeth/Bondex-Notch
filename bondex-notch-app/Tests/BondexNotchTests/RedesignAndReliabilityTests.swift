@@ -279,7 +279,7 @@ final class RedesignPreferencesAndViewModelTests: XCTestCase {
         XCTAssertEqual(notch.peekContent, .media)
 
         notch.attentionAgentCount = 1
-        XCTAssertEqual(notch.peekContent, .agent(agents: 2))
+        XCTAssertEqual(notch.peekContent, .agent(agents: 2, needsAttention: true))
         XCTAssertEqual(notch.preferredPeekSource, .media)
         notch.attentionAgentCount = 0
         XCTAssertEqual(notch.peekContent, .media)
@@ -633,6 +633,6 @@ final class RedesignPreferencesAndViewModelTests: XCTestCase {
         XCTAssertEqual(environment.agents.active.count, 2)
         XCTAssertEqual(environment.notch.workingAgentCount, 1)
         XCTAssertEqual(environment.notch.attentionAgentCount, 1)
-        XCTAssertEqual(environment.notch.peekContent, .agent(agents: 1))
+        XCTAssertEqual(environment.notch.peekContent, .agent(agents: 1, needsAttention: true))
     }
 }

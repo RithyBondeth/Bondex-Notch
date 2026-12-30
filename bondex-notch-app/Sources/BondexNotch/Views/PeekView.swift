@@ -62,14 +62,33 @@ struct PeekView: View {
         notch.geometry.peekWingWidth(forPeekWidth: notch.contentSize.width)
     }
 
+    private var outerWingPadding: CGFloat { 8 }
+    /// On Macs with a physical notch, `notchWidth` from macOS's auxiliary areas
+    /// already includes safety margin on each side of the camera cutout; adding
+    /// extra inner padding pushes compact icons noticeably away from the notch.
+    private var innerWingPadding: CGFloat { notch.geometry.hasHardwareNotch ? 0 : 4 }
+
+    /// Compact glyph and logo-stack wings look most balanced centered in their
+    /// tight wing rather than pinned to the far outer edge away from the notch.
+    private var centersLeadingWing: Bool {
+        switch notch.peekContent {
+        case .media, .focus, .agent:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private var centersTrailingWing: Bool {
+        notch.peekContent == .media
+    }
+
     var body: some View {
         HStack(spacing: 0) {
-            // A few points clear of the notch on its side, so text that fills
-            // a wing does not run right up against the camera housing.
             leading
-                .padding(.leading, 10)
-                .padding(.trailing, 4)
-                .frame(width: wingWidth, alignment: .leading)
+                .padding(.leading, centersLeadingWing ? 0 : outerWingPadding)
+                .padding(.trailing, centersLeadingWing ? 0 : innerWingPadding)
+                .frame(width: wingWidth, alignment: centersLeadingWing ? .center : .leading)
 
             // Reserved for the hardware notch. On floating-island external
             // displays there is no physical camera cutout blocking the center,
@@ -93,9 +112,9 @@ struct PeekView: View {
             .frame(width: notchWidth)
 
             trailing
-                .padding(.leading, 4)
-                .padding(.trailing, 10)
-                .frame(width: wingWidth, alignment: .trailing)
+                .padding(.leading, centersTrailingWing ? 0 : innerWingPadding)
+                .padding(.trailing, centersTrailingWing ? 0 : outerWingPadding)
+                .frame(width: wingWidth, alignment: centersTrailingWing ? .center : .trailing)
         }
         // The peek is exactly the notch's height, so centring on the strip is
         // centring on the menu bar.
@@ -170,14 +189,13 @@ struct PeekView: View {
                 .transition(.scale.combined(with: .opacity))
             }
         case .agent:
-            // One mark per working agent, in the same order as the names
-            // opposite, so the pairing is positional and needs no explaining.
-            HStack(spacing: 4) {
-                ForEach(workingAgents) { agent in
-                    AgentOrb(kind: agent.kind, size: 21, needsAttention: agent.needsAttention)
-                }
+            if workingAgents.count <= 1, let only = workingAgents.first {
+                AgentOrb(kind: only.kind, size: 21, needsAttention: only.needsAttention)
+                    .transition(.scale.combined(with: .opacity))
+            } else if !workingAgents.isEmpty {
+                AgentLogoStack(agents: workingAgents)
+                    .transition(.scale.combined(with: .opacity))
             }
-            .transition(.scale.combined(with: .opacity))
         case .media:
             if let track = nowPlaying.nowPlaying {
                 let mediaTint = ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
@@ -290,7 +308,7 @@ struct PeekView: View {
                 .transition(.opacity)
             }
         case .agent:
-            agentClocks
+            agentReadout
                 .transition(.opacity)
         case .media:
             // Artwork and equaliser only. The title lives one hover away in the
@@ -505,63 +523,88 @@ struct PeekView: View {
         Theme.systemHUDTint(for: hud)
     }
 
-    /// How long each working agent has been at it.
-    ///
-    /// The marks opposite already say *who* is working, so naming them again
-    /// here only repeated the left half of the strip. The run's length is the
-    /// part worth glancing at: it is what tells you whether to go and look.
-    /// Status stays one hover away, in the expanded panel.
-    ///
-    /// One agent gets a clock at the strip's normal text size. Several get
-    /// small ones, two to a column and the columns side by side — the strip is
-    /// only as tall as the menu bar, which fits two lines, not three. Each
-    /// clock is tinted like its mark, so the pairing needs no names.
-    ///
-    /// The clocks are `Text(_:style: .timer)`, which SwiftUI advances itself:
-    /// only the digits redraw each second, not this view, so a long run over
-    /// the menu bar costs no more than the orb does.
-    private var agentClocks: some View {
+    /// Compact right-wing readout for working agents:
+    /// - One agent: its elapsed timer (`Text(_:style: .timer)` so only the
+    ///   digits redraw each second with zero view work), or amber `"Needs you"`.
+    /// - Two or more agents: a single tidy line (`● 2 active` / `● 3 active`),
+    ///   or amber `"Needs you"` if any agent is waiting on the user. Full
+    ///   per-agent timelines stay cleanly organized inside the expanded overlay.
+    @ViewBuilder
+    private var agentReadout: some View {
         let agents = workingAgents
-        let columns = stride(from: 0, to: agents.count, by: 2).map { Array(agents[$0..<min($0 + 2, agents.count)]) }
-        return HStack(alignment: .center, spacing: 7) {
-            ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
-                VStack(alignment: .trailing, spacing: 0) {
-                    ForEach(column) { agent in
-                        AgentClock(agent: agent, compact: agents.count > 1)
-                    }
-                }
+        if let waiting = agents.first(where: \.needsAttention) {
+            Text("Needs you")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Theme.attention)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .accessibilityLabel("\(waiting.kind.displayName) needs you")
+                .accessibilityValue(waiting.status ?? "Waiting for your input")
+        } else if agents.count == 1, let only = agents.first {
+            Text(only.startedAt, style: .timer)
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                .foregroundStyle(only.kind.tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .accessibilityLabel(only.kind.displayName)
+                .accessibilityValue("Working for \(only.elapsed().clockString)")
+        } else if agents.count > 1 {
+            let leadTint = agents.first?.kind.tint ?? accent
+            let names = agents.map(\.kind.displayName).joined(separator: ", ")
+            HStack(spacing: 4.5) {
+                Circle()
+                    .fill(leadTint)
+                    .frame(width: 5, height: 5)
+                    .shadow(color: leadTint.opacity(0.55), radius: 2.5)
+                Text("\(agents.count) active")
+                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Theme.primaryText.opacity(0.92))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(agents.count) agents active")
+            .accessibilityValue(names)
         }
     }
 }
 
-/// One agent's elapsed time beside the notch.
-private struct AgentClock: View {
-    let agent: AgentActivity
-    /// Small type, for when several share the strip.
-    let compact: Bool
+/// Overlapping circular logo medallions for 2+ concurrent agents (capped at 3).
+/// Each medallion sits on a crisp black cutout circle so overlapping logos stay
+/// tidy without competing animated rings.
+private struct AgentLogoStack: View {
+    let agents: [AgentActivity]
+
+    private var shown: [AgentActivity] { Array(agents.prefix(3)) }
 
     var body: some View {
-        Group {
-            if agent.needsAttention {
-                // In place of the clock: how long it has run is beside the
-                // point while it is stuck waiting for you.
-                Text("Needs you")
-                    .foregroundStyle(Theme.attention)
-            } else {
-                Text(agent.startedAt, style: .timer)
-                    .foregroundStyle(agent.kind.tint)
+        HStack(spacing: -6) {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, agent in
+                let rimColor = agent.needsAttention
+                    ? Theme.attention
+                    : agent.kind.tint.opacity(0.55)
+                ZStack {
+                    Circle()
+                        .fill(Color.black)
+                        .frame(width: 22.5, height: 22.5)
+                    Circle()
+                        .fill(Color(red: 0.08, green: 0.08, blue: 0.10))
+                        .overlay(Circle().fill(agent.kind.tint.opacity(0.16)))
+                        .overlay(
+                            Circle().strokeBorder(
+                                rimColor,
+                                lineWidth: agent.needsAttention ? 1.15 : 0.85
+                            )
+                        )
+                        .frame(width: 20, height: 20)
+                    PixelMark(kind: agent.kind)
+                        .frame(width: 12, height: 12)
+                }
+                .frame(width: 20, height: 20)
+                .zIndex(Double(shown.count - index))
             }
         }
-        .font(.system(size: compact ? 9.5 : 11.5, weight: .semibold).monospacedDigit())
-        .lineLimit(1)
-        .fixedSize()
-        .accessibilityLabel(agent.kind.displayName)
-        .accessibilityValue(
-            agent.needsAttention
-                ? "Needs you: \(agent.status ?? "waiting")"
-                : "Working for \(agent.elapsed().clockString)"
-        )
+        .accessibilityHidden(true)
     }
 }
 

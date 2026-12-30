@@ -393,21 +393,30 @@ final class PeekWidthTests: XCTestCase {
         let playing = geometry.contentSize(for: .peek, peek: .media)
         let perSide = (playing.width - geometry.notchSize.width) / 2
 
-        XCTAssertGreaterThan(perSide, 40, "No room for artwork beside the notch")
+        XCTAssertGreaterThanOrEqual(perSide, 34, "No room for artwork beside the notch")
+        XCTAssertLessThanOrEqual(perSide, 44, "Playback peek leaves excessive dead space beside the notch")
     }
 
-    func testTheAgentPeekFitsEveryMarkAndClockColumn() {
-        for agents in 1...5 {
+    func testTheAgentPeekFitsCompactStackAndSingleLineReadout() {
+        let single = geometry.contentSize(for: .peek, peek: .agent(agents: 1))
+        let singleWing = (single.width - geometry.notchSize.width) / 2
+        // Fits the 21pt orb on the left and a single mm:ss timer on the right tightly.
+        XCTAssertGreaterThanOrEqual(singleWing, 40)
+        XCTAssertLessThanOrEqual(singleWing, 46)
+
+        // Multiple agents use an overlapping logo stack (capped at 3 = 48pt) +
+        // a single-line "N active" readout (~51pt), staying bounded even for 5 agents.
+        for agents in 2...5 {
             let peek = geometry.contentSize(for: .peek, peek: .agent(agents: agents))
             let perSide = (peek.width - geometry.notchSize.width) / 2
-            // Left: 10pt inset, a 21pt mark per agent, 4pt between them.
-            let marks = 10 + CGFloat(agents) * 21 + CGFloat(agents - 1) * 4
-            // Right: one 11.5pt clock alone, else 9.5pt clocks two to a column
-            // (an h:mm:ss clock is under 50pt and 40pt respectively).
-            let columns = agents == 1 ? 50 : CGFloat((agents + 1) / 2) * 40 + CGFloat((agents - 1) / 2) * 7
-            XCTAssertGreaterThanOrEqual(perSide, marks, "\(agents) agents: marks do not fit")
-            XCTAssertGreaterThanOrEqual(perSide, 10 + columns, "\(agents) agents: clocks do not fit")
+            XCTAssertGreaterThanOrEqual(perSide, 62, "\(agents) agents: stack or readout does not fit")
+            XCTAssertLessThanOrEqual(perSide, 68, "\(agents) agents: strip should stay compact and bounded")
         }
+
+        // Attention widens cleanly for "Needs you" without bloating normal single-agent clocks.
+        let waitingOne = geometry.contentSize(for: .peek, peek: .agent(agents: 1, needsAttention: true))
+        XCTAssertLessThan(single.width, waitingOne.width)
+        XCTAssertGreaterThanOrEqual((waitingOne.width - geometry.notchSize.width) / 2, 66)
     }
 
     func testBothPeeksSitBetweenCollapsedAndExpanded() {

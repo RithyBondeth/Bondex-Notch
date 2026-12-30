@@ -28,9 +28,12 @@ enum PeekContent: Equatable {
     case buddy
     case media
     case live
-    /// - Parameter agents: how many agents are working, each of which brings its
-    ///   own mark and its own clock.
-    case agent(agents: Int)
+    /// - Parameters:
+    ///   - agents: how many distinct agents are working, each bringing its own
+    ///     mark and clock.
+    ///   - needsAttention: whether any working agent is waiting on user input
+    ///     (widens the strip only while "Needs you" is shown).
+    case agent(agents: Int, needsAttention: Bool = false)
     case banner
 }
 
