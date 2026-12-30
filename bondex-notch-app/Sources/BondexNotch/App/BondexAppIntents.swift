@@ -173,8 +173,10 @@ struct ToggleKeepAwakeIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         environment.performAppIntentCommand(.toggleKeepAwake)
-        let active = environment.keepAwake.isActive
-        return .result(dialog: active ? "Keep Awake is on." : "Keep Awake is off.")
+        if environment.keepAwake.isActive {
+            return .result(dialog: "Keep Awake is on.")
+        }
+        return .result(dialog: "Keep Awake is off.")
     }
 }
 

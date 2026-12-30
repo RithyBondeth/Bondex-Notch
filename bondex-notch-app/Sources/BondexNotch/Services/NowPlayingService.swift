@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-struct NowPlaying: Equatable {
+struct NowPlaying: Equatable, @unchecked Sendable {
 
     var source: MediaApp
     var title: String
