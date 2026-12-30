@@ -102,11 +102,28 @@ final class QuickCaptureServiceTests: XCTestCase {
     func testSearchAndLinkClassification() {
         let note = QuickCaptureItem(text: "Prepare launch notes")
         let link = QuickCaptureItem(text: "https://example.com/spec")
+        let localLink = QuickCaptureItem(text: "http://localhost:4173")
 
         XCTAssertTrue(note.matches("LAUNCH"))
         XCTAssertFalse(note.matches("invoice"))
         XCTAssertTrue(link.isLink)
+        XCTAssertEqual(link.linkURL?.absoluteString, "https://example.com/spec")
         XCTAssertEqual(link.detail, "Link")
+        XCTAssertTrue(localLink.isLink)
+
+        // Notes containing colons or unsafe non-HTTP schemes must never be
+        // treated as openable links.
+        for notALink in [
+            "todo: call Alex",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://example.com with spaces",
+            "http://"
+        ] {
+            let item = QuickCaptureItem(text: notALink)
+            XCTAssertFalse(item.isLink, "\(notALink) should not be classified as a link")
+            XCTAssertNil(item.linkURL, "\(notALink) must not yield a linkURL")
+        }
     }
 
     func testEnhancementIsPersistedAndIncludedInSearch() throws {
@@ -124,7 +141,11 @@ final class QuickCaptureServiceTests: XCTestCase {
         XCTAssertEqual(saved.title, "Release checklist")
         XCTAssertEqual(saved.detail, "Plan the release with Alex.")
         XCTAssertTrue(saved.matches("planning"))
+        XCTAssertTrue(saved.matches("Meet Alex"))
         XCTAssertEqual(makeService().items.first?.enhancement, saved.enhancement)
+
+        service.copyText("Meet Alex tomorrow")
+        XCTAssertEqual(pasteboard.string(forType: .string), "Meet Alex tomorrow")
     }
 
     func testEditingDraftDropsAStaleEnhancement() {

@@ -39,12 +39,22 @@ struct ClipboardHistoryItem: Identifiable, Equatable {
         }
     }
 
+    private static func isWebLink(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains(where: \.isWhitespace),
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty
+        else { return false }
+        return true
+    }
+
     var detail: String {
         switch content {
         case let .text(value):
-            if URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines))?.scheme != nil {
-                return "Link"
-            }
+            if Self.isWebLink(value) { return "Link" }
             return "Text · \(value.count) character\(value.count == 1 ? "" : "s")"
         case let .image(data, _):
             return "Image · \(Int64(data.count).formattedBytes)"
@@ -54,9 +64,7 @@ struct ClipboardHistoryItem: Identifiable, Equatable {
     var systemImage: String {
         switch content {
         case let .text(value):
-            return URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines))?.scheme != nil
-                ? "link"
-                : "text.alignleft"
+            return Self.isWebLink(value) ? "link" : "text.alignleft"
         case .image:
             return "photo"
         }
@@ -162,6 +170,7 @@ final class ClipboardHistoryService: ObservableObject {
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             onMainActor { self?.captureIfChanged() }
         }
+        timer.tolerance = min(interval * 0.25, 0.2)
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }

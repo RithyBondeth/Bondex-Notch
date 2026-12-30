@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import IOKit.ps
 
-struct SystemSnapshot: Equatable {
+struct SystemSnapshot: Equatable, Sendable {
     var cpuUsage: Double = 0            // 0...1
     var memoryUsed: UInt64 = 0          // bytes
     var memoryTotal: UInt64 = 0
@@ -22,45 +22,129 @@ struct SystemSnapshot: Equatable {
 
 /// Samples CPU, memory, power and network throughput.
 ///
-/// Sampling runs on a background queue; only the published snapshot crosses
-/// back to the main actor.
+/// Power-source transitions (`startPowerMonitoring`) are purely event-driven via
+/// `IOPSNotificationCreateRunLoopSource` — zero polling wakeups — so battery HUD
+/// alerts and Smart Profile power rules never force periodic CPU/memory/network
+/// sampling while the System gauges are off screen.
 @MainActor
 final class SystemMetricsService: ObservableObject {
 
     @Published private(set) var snapshot = SystemSnapshot()
 
+    var isPollingMetrics: Bool { timer != nil }
+    var isMonitoringPower: Bool { powerRunLoopSource != nil }
+
     private var timer: Timer?
+    private var warmupWorkItem: DispatchWorkItem?
+    private var powerRunLoopSource: CFRunLoopSource?
     private let sampler = MetricsSampler()
+    private let queue = DispatchQueue(label: "com.bondex.notch.metrics", qos: .utility)
     private let events: EventCenter
     private var didWarnLowBattery = false
+    private var metricsGeneration = 0
+    private var powerGeneration = 0
 
     init(events: EventCenter) {
         self.events = events
     }
 
+    // MARK: Event-driven power monitoring
+
+    /// Watches AC power / battery state changes via IOKit notifications with
+    /// zero timer wakeups. Safe to keep running all day for System HUD battery
+    /// transitions and Smart Profile power rules.
+    func startPowerMonitoring() {
+        guard powerRunLoopSource == nil else { return }
+        powerGeneration &+= 1
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        if let source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            let service = Unmanaged<SystemMetricsService>
+                .fromOpaque(context)
+                .takeUnretainedValue()
+            onMainActor { service.samplePowerOnly() }
+        }, context)?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            powerRunLoopSource = source
+        }
+        samplePowerOnly()
+    }
+
+    func stopPowerMonitoring() {
+        powerGeneration &+= 1
+        if let source = powerRunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            powerRunLoopSource = nil
+        }
+    }
+
+    private func samplePowerOnly() {
+        let generation = powerGeneration
+        let sampler = self.sampler
+        queue.async { [weak self] in
+            let power = sampler.samplePower()
+            onMainActor {
+                guard let self, self.powerGeneration == generation else { return }
+                var next = self.snapshot
+                next.batteryLevel = power.batteryLevel
+                next.isCharging = power.isCharging
+                next.isPluggedIn = power.isPluggedIn
+                next.minutesRemaining = power.minutesRemaining
+                if next != self.snapshot {
+                    self.apply(next)
+                }
+            }
+        }
+    }
+
+    // MARK: Full metrics polling (only when visible)
+
     /// Idempotent: an extra sample moments after the last one measures CPU and
     /// network over a sliver of time and reports noise.
     func start(interval: TimeInterval = 2.0) {
         guard timer == nil else { return }
+        metricsGeneration &+= 1
         sample()
+
+        // CPU and network throughput are deltas between two readings. When
+        // polling starts as the user opens the System tab, take one quick
+        // second sample so live numbers appear right away instead of sitting
+        // at 0% for the first full interval.
+        if interval >= 1.0 {
+            let work = DispatchWorkItem { [weak self] in
+                self?.warmupWorkItem = nil
+                self?.sample()
+            }
+            warmupWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        }
+
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             onMainActor { self?.sample() }
         }
+        timer.tolerance = interval * 0.2
         // `.common` keeps sampling alive while a menu or drag tracking loop runs.
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
 
     func stop() {
+        metricsGeneration &+= 1
+        warmupWorkItem?.cancel()
+        warmupWorkItem = nil
         timer?.invalidate()
         timer = nil
     }
 
     private func sample() {
         let sampler = self.sampler
-        Task.detached(priority: .utility) {
+        let generation = metricsGeneration
+        queue.async { [weak self] in
             let next = sampler.sample()
-            await MainActor.run { self.apply(next) }
+            onMainActor {
+                guard let self, self.metricsGeneration == generation else { return }
+                self.apply(next)
+            }
         }
     }
 
@@ -109,6 +193,12 @@ private final class MetricsSampler: @unchecked Sendable {
     private var previousCPUTicks: [UInt32] = []
     private var previousNetBytes: (input: UInt64, output: UInt64)?
     private var previousNetSampleAt: Date?
+
+    func samplePower() -> SystemSnapshot {
+        var snapshot = SystemSnapshot()
+        applyPower(to: &snapshot)
+        return snapshot
+    }
 
     func sample() -> SystemSnapshot {
         lock.lock()
@@ -194,7 +284,10 @@ private final class MetricsSampler: @unchecked Sendable {
         }
         guard result == KERN_SUCCESS else { return (0, total, 0) }
 
-        let pageSize = UInt64(vm_kernel_page_size)
+        var rawPageSize: vm_size_t = 0
+        let pageSize: UInt64 = host_page_size(mach_host_self(), &rawPageSize) == KERN_SUCCESS
+            ? UInt64(rawPageSize)
+            : UInt64(getpagesize())
         // Matches how Activity Monitor reports "Memory Used".
         let used = (UInt64(stats.active_count)
                     + UInt64(stats.wire_count)

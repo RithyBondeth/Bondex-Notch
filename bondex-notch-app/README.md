@@ -1,9 +1,10 @@
 # Bondex Notch
 
 A native macOS utility that turns the display notch into a live view of what
-your Mac is doing — music, downloads, system status, and a drag-and-drop shelf.
+your Mac is doing — music, downloads, system status, AI coding agents, a
+wellness buddy, and a drag-and-drop shelf.
 
-Swift 6 · SwiftUI · AppKit · one dependency, [Sparkle](https://sparkle-project.org), for updates.
+Swift 6 (strict concurrency) · SwiftUI · AppKit · one dependency, [Sparkle](https://sparkle-project.org), for updates.
 
 ## Build and run
 
@@ -95,8 +96,18 @@ Then, from an up-to-date `main`:
 It refuses to run on a dirty tree, an existing or older version, failing
 tests, an ad-hoc signature, or a keychain key that doesn't match the committed
 one. Then it builds the universal DMG into `build/release/` (never touching
-`build/Bondex Notch.app`), signs it and the appcast, tags `v1.1.0` and creates
+`build/Bondex Notch.app`), signs it and the appcast, renders a matching
+Homebrew Cask via `scripts/generate-cask.sh`, tags `v1.1.0` and creates
 the GitHub release. `--dry-run` does everything but the tag and the release.
+To update the repository's tap after releasing, copy
+`build/release/bondex-notch.rb` to `../Casks/bondex-notch.rb`.
+
+Macs with Homebrew can install directly from this repository:
+
+```bash
+brew tap rithybondeth/bondex-notch https://github.com/RithyBondeth/Bondex-Notch
+brew install --cask rithybondeth/bondex-notch/bondex-notch
+```
 
 The certificate is not an Apple Developer ID, so a first install still needs
 **Open Anyway** in Privacy & Security. With a Developer ID, set
@@ -224,8 +235,11 @@ open is listed in the expanded panel, labelled `Open` with a still mark, and
 nowhere else: the Claude and ChatGPT desktop apps each carry an agent binary, so
 "open" is true all day, and a strip saying so over the menu bar told you nothing.
 
-Several agents at once is an ordinary case, not a corner one — a Claude Code
-session and a Codex session on the same machine signal independently. Each gets
+Several agents at once — including multiple concurrent sessions of the *same*
+agent — is an ordinary case, not a corner one. Hook payloads carrying a
+`session_id` write isolated `<agent>.<session>` signal files and extract the
+project name from `cwd`, so two parallel Claude Code or Codex sessions appear
+as independent rows without clobbering each other when one finishes. Each gets
 its own mark and its own name, tinted to match so the pairing needs no
 explaining, and the peek widens as agents join. The card lists three and then
 counts, because the panel is measured from its content and an unbounded list
@@ -343,8 +357,10 @@ hook `timeout` is in milliseconds, where the others use seconds:
 Claude Code's CLI and desktop app read the same file, so wiring it once covers
 both.
 
-Those write and remove `~/.bondex-notch/agents/<agent>`, which the app watches
-with a dispatch source. Process presence is sampled every five seconds to cover
+Those write and remove `~/.bondex-notch/agents/<agent>` (or
+`~/.bondex-notch/agents/<agent>.<session>` when a hook supplies `session_id`),
+which the app watches with a dispatch source. Process presence is sampled every
+five seconds (and paused while the display is asleep or locked) to cover
 desktop hosts that do not forward user hooks. The file's modification date is a
 heartbeat and its first line is the status to show. A 90-second staleness
 backstop covers an agent killed mid-run without its idle hook firing; it is
@@ -543,8 +559,31 @@ from the menu-bar menu. Scripts and Shortcuts can control the running app:
 
 Upcoming meetings are opt-in and use EventKit's full calendar authorization.
 The next event appears on Home within two hours and in the compact notch within
-ten minutes, with a Join action for supported web meeting links. Compact meeting
-titles are hidden by default so screen sharing does not expose calendar details.
+ten minutes, with a Join action for supported meeting links (Zoom, ZoomGov,
+Google Meet, Microsoft Teams, Webex, FaceTime, Whereby, Jitsi, Cal.com, Around,
+Gather, and Slack Huddles). Compact meeting titles are hidden by default so
+screen sharing does not expose calendar details.
+
+### Wellness Buddy
+
+An optional companion in the notch that nudges you to drink water, rest your
+eyes, and take breaks after sustained keyboard/mouse activity. It tracks daily
+water and break goals locally, resets at midnight, respects idle time, and lets
+you log water, take a break, or snooze nudges directly from the Buddy widget or
+Home. When idle in the peek, the mascot renders statically rather than running a
+continuous frame timer.
+
+### Clickable notifications
+
+Bondex notifications (long agent finishes, "Needs you" prompts, completed
+downloads, and Wellness Buddy nudges) encode a target tab so clicking a macOS
+banner opens the notch directly to the relevant widget.
+
+### Menu bar diagnostics
+
+The menu bar menu includes **Copy Diagnostics** (app version, macOS build,
+display count, active tab, and enabled feature flags — no private content) and
+**Report Issue on GitHub…** for quick bug reports.
 
 ### Clipboard history
 
@@ -572,6 +611,9 @@ path; one that is deleted or moved to the Trash shows as missing and is dropped
 at the next launch. Image data with no file of its own — the floating
 screenshot thumbnail, an image dragged from a browser — is copied into
 `~/Library/Application Support/<bundle id>/Shelf` and deleted with its tile.
+Shelf tiles support **Quick Look** preview (`QLPreviewPanel`), direct **AirDrop**,
+the macOS **Share Sheet** (`NSSharingServicePicker`), **Reveal in Finder**, and
+**Copy Path**.
 
 ### Quick Capture
 
@@ -579,13 +621,15 @@ Quick Capture is a restart-persistent local inbox for short notes and links.
 Press `⌃⌥ C` by default to open the notch directly into the capture field, type,
 and press Return to save. A paste button pulls copied selected text into the
 draft without saving it automatically. Captures can be searched, copied again,
-pinned, opened when they are links, removed individually, or cleared together.
+pinned, opened when they are valid `http`/`https` links, removed individually,
+or cleared together.
 The shortcut is permission-free and configurable in Settings; captures remain
 in Bondex Notch's local preferences and are never transmitted. On supported
 Macs, the optional sparkle action uses Apple Intelligence's on-device model to
-suggest a concise title, summary, explicit action items, and tags. Enhancement
-is always user-triggered, can be disabled in Settings, and never saves until the
-user confirms the capture.
+suggest a concise title, summary, explicit action items, and tags — saved
+captures render their `#tags` and expandable, copyable action items directly in
+the list. Enhancement is always user-triggered, can be disabled in Settings, and
+never saves until the user confirms the capture.
 
 ### Siri and Shortcuts actions
 
@@ -645,10 +689,10 @@ Both are handled with the supported alternative rather than a private API:
   `NowPlayingService` reads the apps themselves instead, which is supported and
   App Store safe. It costs an Automation consent prompt per app on first use.
   - Music and Spotify expose a scripting dictionary that names the current
-    track directly.
+    track directly and supports interactive timeline scrubbing.
   - Browsers do not, so `BrowserMediaReader` asks the *tab* instead: it locates
     the tab holding audio and evaluates a small script in it, reading the
-    `<video>`/`<audio>` element for transport state and
+    `<video>`/`<audio>` element for transport state, scrubbing, and
     `navigator.mediaSession.metadata` for title, artist and artwork. That is
     what makes YouTube, YouTube Music, SoundCloud, Twitch and the rest visible.
     Safari and every Chromium browser ship with **"Allow JavaScript from Apple
@@ -715,16 +759,30 @@ Every feature is available with no trial, account, or licence key.
 
 ## Keeping it cheap
 
-This is an agent that runs all day, so two costs are load-bearing and easy to
-reintroduce. Both were measured on the running app, not guessed.
+This is an agent that runs all day, so idle wakeups, main-thread blocking, and
+animation cost are treated as first-class invariants:
 
-- **Continuous animation must belong to Core Animation, not to SwiftUI.** The
-  peek is on screen for as long as anything is playing. Driving its equaliser
-  from a `TimelineView`, or from a `repeatForever` `scaleEffect`, keeps the
-  animation on the display cycle and costs **5–10% CPU continuously** — a tick
-  re-enters the transaction machinery and re-renders the panel. `AudioBarView`
-  installs a `CABasicAnimation` per bar instead and the render server takes it
-  from there, for ~0 app CPU. Measured end to end: **12–14% → 3%**.
+- **Continuous animation belongs to Core Animation, not SwiftUI.** The peek is
+  on screen for as long as anything is playing. Driving its equaliser from a
+  `TimelineView`, or from a `repeatForever` `scaleEffect`, keeps the animation
+  on the display cycle and costs **5–10% CPU continuously** — a tick re-enters
+  the transaction machinery and re-renders the panel. `AudioBarView` installs a
+  `CABasicAnimation` per bar instead and the render server takes it from there,
+  for ~0 app CPU. Measured end to end: **12–14% → 3%**. Idle mascots (like
+  Wellness Buddy in the peek) render statically with no `TimelineView`.
+- **Event-driven hardware monitoring instead of timers.** Volume/mute uses
+  CoreAudio property listeners (`AudioObjectAddPropertyListenerBlock`), camera
+  and microphone activity uses CoreAudio/CoreMediaIO property listeners on a
+  utility queue, and battery/charging changes use `IOPSNotificationCreateRunLoopSource`.
+  High-frequency CPU/memory/network and accessory-battery sampling runs only
+  while the expanded panel is actually showing a metrics surface, and media,
+  agent presence, clipboard, and buddy timers pause while the display is asleep
+  or the screen is locked. All repeating timers set explicit `tolerance` so
+  macOS can coalesce wakeups.
+- **Blocking IPC stays off Swift Concurrency's cooperative pool.** AppleScript
+  probes and browser media scripts run on a dedicated serial `DispatchQueue`
+  (`NowPlayingService`), and IORegistry reads run on a utility queue
+  (`DeviceBatteryService`).
 - **Apple Events are charged per property, not per script.** Asking each tab for
   its URL and title one at a time is a separate round trip every time; on a
   browser with a handful of windows open that measured **1.1s per call**, once a
@@ -763,13 +821,12 @@ rasterised, and `ScrollView` renders empty — `NotchRootView` and
 - Codex's `PermissionRequest` and `PostToolUse` hooks come from its build's own
   event list but have not yet been seen firing; its approval payload is assumed
   to match Claude Code's, and falls back to "Needs your approval" if it does not.
-- The opencode mark is a placeholder — a block cursor standing in until the real
-  artwork is to hand.
 - Downloads without a sidecar file report bytes received and live rate, not a
   percentage — no public API exposes a transfer's expected total size.
 - Preferences are `UserDefaults`-backed. The proposal called for Core Data /
   SQLite; nothing yet stores enough history to need it.
-- Tests cover the file watcher, the event feed, geometry and
-  formatting. The AppleScript bridge and the mach/IOKit samplers are exercised
-  only by running the app — neither is practical to fake without first putting
-  a protocol in front of it.
+- Both `BondexNotch` and `BondexNotchTests` compile in strict Swift 6 language
+  mode and run on macOS CI (`.github/workflows/app-ci.yml`). Unit tests cover
+  the services, state machines, geometry, privacy/power scheduling, and
+  formatting; the live AppleScript bridge and mach/IOKit samplers are exercised
+  on a running Mac.

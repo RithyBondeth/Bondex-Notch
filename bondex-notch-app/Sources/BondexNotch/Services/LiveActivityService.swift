@@ -105,6 +105,7 @@ final class LiveActivityService: ObservableObject {
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             onMainActor { self?.refresh() }
         }
+        timer.tolerance = 10
         RunLoop.main.add(timer, forMode: .common)
         expiryTimer = timer
     }

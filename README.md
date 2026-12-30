@@ -43,19 +43,21 @@ This repository contains both the native app and its website:
 | --------------------------------------- | ----------------------------------------------------------------------------------- |
 | [`bondex-notch-app`](bondex-notch-app/) | The macOS app: Swift 6, SwiftUI, AppKit, with Sparkle for updates                   |
 | [`bondex-notch-web`](bondex-notch-web/) | The website and download page: Next.js 16, React 19, TypeScript, deployed on Vercel |
+| [`Casks`](Casks/)                       | Homebrew Cask formula for installing Bondex Notch via `brew`                        |
 | [`docs`](docs/)                         | The original project proposal                                                       |
 
 ## Features
 
-- **Now playing:** controls for Music, Spotify, and browser audio tabs.
-- **Live activities:** downloads and file activity, focus timers, upcoming calendar meetings, and device battery levels.
-- **System metrics** and a custom system HUD.
-- **Drag-and-drop shelf** for holding files temporarily.
-- **Clipboard history** and quick capture.
-- **Command palette** with global hotkeys and custom AppleScript actions.
-- **AI agent activity:** live status and usage tracking for AI coding agents.
-- **Privacy indicators** for camera and microphone activity.
-- **Smart profiles,** App Intents and Shortcuts support, and an onboarding flow.
+- **Now playing:** controls and interactive timeline scrubbing for Music, Spotify, and browser audio tabs.
+- **Live activities:** downloads and file activity, focus timers, upcoming calendar meetings (with join links across major providers), and device battery levels.
+- **Wellness Buddy:** gentle posture, hydration, and break reminders with a notch mascot and daily goals.
+- **System metrics** and an event-driven custom system HUD.
+- **Drag-and-drop shelf** for holding files temporarily, with Quick Look preview, direct AirDrop, macOS Share Sheet, and copy-path actions.
+- **Clipboard history** and **Quick Capture** with optional on-device Apple Intelligence tags and action items.
+- **Command palette** with global hotkeys and custom quick actions.
+- **AI agent activity:** multi-session live status, "Needs you" alerts, and local token/spend tracking for Claude Code, Codex, Gemini CLI, and other agents.
+- **Privacy indicators** for camera and microphone activity (event-driven, no camera/mic permissions required).
+- **Smart profiles,** App Intents and Shortcuts support, clickable notifications, and an onboarding flow.
 - **Signed automatic updates** through Sparkle (EdDSA-verified, opt-in).
 - **Universal build** that runs natively on Apple Silicon and Intel Macs.
 
@@ -77,6 +79,13 @@ This repository contains both the native app and its website:
 - Xcode 16 or later
 - Node.js and npm (for the website)
 
+### Install with Homebrew
+
+```bash
+brew tap rithybondeth/bondex-notch https://github.com/RithyBondeth/Bondex-Notch
+brew install --cask rithybondeth/bondex-notch/bondex-notch
+```
+
 ### Build the App
 
 ```bash
@@ -86,12 +95,12 @@ cd Bondex-Notch/bondex-notch-app
 open "build/Bondex Notch.app"
 ```
 
-| Command                                           | Description                           |
-| ------------------------------------------------- | ------------------------------------- |
-| `./scripts/build-app.sh debug`                    | Faster build for the current Mac only |
-| `./scripts/build-dmg.sh`                          | Package a universal `.dmg` installer  |
-| `swift test`                                      | Run the test suite                    |
-| `./scripts/release.sh <version> --notes notes.md` | Sign, tag, and publish a release      |
+| Command                                           | Description                                                   |
+| ------------------------------------------------- | ------------------------------------------------------------- |
+| `./scripts/build-app.sh debug`                    | Faster build for the current Mac only                         |
+| `./scripts/build-dmg.sh`                          | Package a universal `.dmg` installer                          |
+| `swift test`                                      | Run the Swift 6 test suite                                    |
+| `./scripts/release.sh <version> --notes notes.md` | Sign, tag, generate the Homebrew Cask, and publish a release  |
 
 ### Run the Website
 
@@ -116,16 +125,18 @@ See the [app README](bondex-notch-app/README.md) for architecture details, relea
 
 ```text
 Bondex-Notch/
+├── .github/workflows/  # App CI (macOS Swift 6) and Web CI (Next.js + Playwright)
+├── Casks/              # Homebrew Cask formula (bondex-notch.rb)
 ├── bondex-notch-app/
 │   ├── Sources/BondexNotch/
 │   │   ├── App/        # Entry point, delegate, composition root, menu bar
 │   │   ├── Window/     # NSPanel, geometry, pointer tracking, panel state machine
-│   │   ├── Model/      # Preferences, events, state
-│   │   ├── Services/   # Now playing, metrics, files, shelf, clipboard, agents, calendar
+│   │   ├── Model/      # Preferences, events, wellness buddy, state
+│   │   ├── Services/   # Now playing, metrics, files, shelf, clipboard, agents, calendar, buddy
 │   │   ├── Views/      # Notch silhouette, widgets, settings, command palette
 │   │   └── Support/    # Theme, motion, logging, preview renderer
 │   ├── Resources/      # Info.plist, entitlements, Sparkle keys, app icon
-│   └── scripts/        # Build, DMG, and release scripts
+│   └── scripts/        # Build, DMG, Cask generator, and release scripts
 ├── bondex-notch-web/   # Next.js website and download page
 └── docs/               # Project proposal
 ```

@@ -30,9 +30,22 @@ struct QuickCaptureItem: Codable, Identifiable, Equatable {
             .joined(separator: " ")
     }
 
-    var isLink: Bool {
-        URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))?.scheme != nil
+    /// A validated web link (`http` or `https` with a host). Plain notes that
+    /// happen to contain a colon (such as `"todo: call Alex"`) are not links
+    /// and must never be handed to `NSWorkspace.open`.
+    var linkURL: URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains(where: \.isWhitespace),
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty
+        else { return nil }
+        return url
     }
+
+    var isLink: Bool { linkURL != nil }
 
     var detail: String {
         if let summary = enhancement?.summary, !summary.isEmpty { return summary }
@@ -45,6 +58,9 @@ struct QuickCaptureItem: Codable, Identifiable, Equatable {
             || text.localizedCaseInsensitiveContains(needle)
             || enhancement?.title.localizedCaseInsensitiveContains(needle) == true
             || enhancement?.summary.localizedCaseInsensitiveContains(needle) == true
+            || enhancement?.actionItems.contains(where: {
+                $0.localizedCaseInsensitiveContains(needle)
+            }) == true
             || enhancement?.tags.contains(where: {
                 $0.localizedCaseInsensitiveContains(needle)
             }) == true
@@ -151,6 +167,12 @@ final class QuickCaptureService: ObservableObject {
         pasteboard.clearContents()
         pasteboard.setString(item.text, forType: .string)
         touch(item.id)
+    }
+
+    func copyText(_ value: String) {
+        guard !value.isEmpty else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(value, forType: .string)
     }
 
     func togglePinned(_ item: QuickCaptureItem) {

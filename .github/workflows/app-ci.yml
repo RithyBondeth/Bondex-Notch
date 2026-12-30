@@ -1,0 +1,64 @@
+name: App CI
+
+on:
+  pull_request:
+    paths:
+      - 'bondex-notch-app/**'
+      - 'Casks/**'
+      - '.github/workflows/app-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'bondex-notch-app/**'
+      - 'Casks/**'
+      - '.github/workflows/app-ci.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: app-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: bondex-notch-app
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Cache SwiftPM downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: ${{ runner.os }}-swiftpm-${{ hashFiles('bondex-notch-app/Package.swift', 'bondex-notch-app/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-swiftpm-
+
+      - name: Run Swift 6 test suite
+        run: swift test
+
+      - name: Verify app bundle and App Intents metadata
+        env:
+          BUILD_DIR: ${{ runner.temp }}/bondex-build
+          SIGN_IDENTITY: "-"
+        run: |
+          ./scripts/build-app.sh debug
+          test -f "$BUILD_DIR/Bondex Notch.app/Contents/MacOS/BondexNotch"
+          test -f "$BUILD_DIR/Bondex Notch.app/Contents/Resources/Metadata.appintents/extract.actionsdata"
+
+      - name: Validate Homebrew Cask syntax
+        working-directory: .
+        run: ruby -c Casks/bondex-notch.rb

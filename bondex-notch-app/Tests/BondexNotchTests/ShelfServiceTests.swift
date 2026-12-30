@@ -9,17 +9,15 @@ final class ShelfServiceTests: XCTestCase {
 
     private var sourceURL: URL!
 
-    override func setUpWithError() throws {
-        try super.setUpWithError()
+    override func setUp() async throws {
         sourceURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("Bondex-Shelf-Test-\(UUID().uuidString).png")
         try Data([0x89, 0x50, 0x4E, 0x47]).write(to: sourceURL)
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         if let sourceURL { try? FileManager.default.removeItem(at: sourceURL) }
         sourceURL = nil
-        try super.tearDownWithError()
     }
 
     func testFinderFileURLResolvesWithoutCopying() async throws {
@@ -73,6 +71,26 @@ final class ShelfServiceTests: XCTestCase {
         XCTAssertEqual(service.items.count, 1)
         XCTAssertEqual(service.items.first?.url, sourceURL)
     }
+
+    func testCopyPathAndExistingURLsFilterMissingItems() throws {
+        let service = ShelfService(events: EventCenter())
+        let tempFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Bondex-Shelf-Path-\(UUID().uuidString).txt")
+        try "hello".write(to: tempFile, atomically: true, encoding: .utf8)
+
+        XCTAssertEqual(service.add(urls: [sourceURL, tempFile]), 2)
+        XCTAssertEqual(service.existingURLs.count, 2)
+
+        let pasteboard = NSPasteboard(name: .init("BondexShelfPathTest-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        let item = try XCTUnwrap(service.items.first(where: { $0.url == tempFile }))
+        service.copyPath(item, pasteboard: pasteboard)
+        XCTAssertEqual(pasteboard.string(forType: .string), tempFile.path)
+
+        try FileManager.default.removeItem(at: tempFile)
+        XCTAssertEqual(service.existingURLs, [sourceURL])
+        XCTAssertFalse(service.airDrop(urls: [tempFile]))
+    }
 }
 
 /// The shelf survives a restart, and follows files that move.
@@ -83,7 +101,7 @@ final class ShelfPersistenceTests: XCTestCase {
     private var defaults: UserDefaults!
     private var folder: URL!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         suite = "com.bondex.notch.tests.shelf.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)
         folder = FileManager.default.temporaryDirectory
@@ -91,7 +109,7 @@ final class ShelfPersistenceTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
     }

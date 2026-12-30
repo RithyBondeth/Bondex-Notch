@@ -1,8 +1,8 @@
 import Foundation
 import IOKit
 
-struct DeviceBattery: Identifiable, Equatable {
-    enum Kind: Equatable {
+struct DeviceBattery: Identifiable, Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
         case headphones
         case keyboard
         case mouse
@@ -34,38 +34,80 @@ struct DeviceBattery: Identifiable, Equatable {
 /// Reads battery levels that connected HID accessories publish to IORegistry.
 /// This does not pair with devices, open Bluetooth connections, or require a
 /// privacy permission. Devices that do not publish a level are simply omitted.
+///
+/// Production IORegistry traversal runs on a utility queue rather than on the
+/// main thread.
 @MainActor
 final class DeviceBatteryService: ObservableObject {
     @Published private(set) var devices: [DeviceBattery] = []
 
     typealias BatteryReader = () -> [DeviceBattery]
 
-    private let readBatteries: BatteryReader
-    private var timer: Timer?
+    var isRunning: Bool { timer != nil }
 
-    init(readBatteries: @escaping BatteryReader = DeviceBatteryService.readAccessories) {
+    private let readBatteries: BatteryReader
+    private let usesSystemReader: Bool
+    private let queue = DispatchQueue(label: "com.bondex.notch.device-batteries", qos: .utility)
+    private var timer: Timer?
+    private var generation = 0
+
+    convenience init() {
+        self.init(readBatteries: DeviceBatteryService.readAccessories, usesSystemReader: true)
+    }
+
+    init(readBatteries: @escaping BatteryReader) {
         self.readBatteries = readBatteries
+        self.usesSystemReader = false
+    }
+
+    private init(readBatteries: @escaping BatteryReader, usesSystemReader: Bool) {
+        self.readBatteries = readBatteries
+        self.usesSystemReader = usesSystemReader
     }
 
     func start(interval: TimeInterval = 30) {
         guard timer == nil else { return }
-        refresh()
+        generation &+= 1
+        triggerRefresh()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            onMainActor { self?.refresh() }
+            onMainActor { self?.triggerRefresh() }
         }
+        timer.tolerance = interval * 0.25
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
 
-    func stop() {
+    /// Pauses polling while keeping the last known readings cached for the next
+    /// time the System tab is opened.
+    func suspend() {
+        generation &+= 1
         timer?.invalidate()
         timer = nil
+    }
+
+    func stop() {
+        suspend()
         devices = []
     }
 
     func refresh() {
         let next = readBatteries()
         if next != devices { devices = next }
+    }
+
+    private func triggerRefresh() {
+        if usesSystemReader {
+            let currentGeneration = generation
+            queue.async { [weak self] in
+                let next = Self.readAccessories()
+                onMainActor {
+                    guard let self, self.generation == currentGeneration else { return }
+                    if next != self.devices { self.devices = next }
+                }
+            }
+        } else {
+            refresh()
+        }
     }
 
     func seedForPreview(_ devices: [DeviceBattery]) {

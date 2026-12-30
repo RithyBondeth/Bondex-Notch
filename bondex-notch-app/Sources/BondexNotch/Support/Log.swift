@@ -13,17 +13,10 @@ enum Log {
     static let app = Logger(subsystem: subsystem, category: "app")
 }
 
-extension Formatter {
-    static let byteCount: ByteCountFormatter = {
-        let f = ByteCountFormatter()
-        f.countStyle = .file
-        f.allowedUnits = [.useKB, .useMB, .useGB]
-        return f
-    }()
-}
-
 extension Int64 {
-    var formattedBytes: String { Formatter.byteCount.string(fromByteCount: self) }
+    var formattedBytes: String {
+        formatted(.byteCount(style: .file, allowedUnits: [.kb, .mb, .gb]))
+    }
 }
 
 extension TimeInterval {

@@ -88,14 +88,23 @@ enum AgentSignalCommand: Equatable {
                 // Codex PreToolUse command. Keep those already-trusted hooks
                 // useful by enriching that placeholder from the JSON Codex
                 // supplies on stdin, without forcing the user to change the
-                // command and re-approve its hook trust hash.
-                switch enrichedAction(kind: kind, fallback: status) {
+                // command and re-approve its hook trust hash. Keep these legacy
+                // commands on the sessionless file so `--agent-idle codex`
+                // still clears them.
+                let enriched = enrichedPayload(kind: kind, fallback: status)
+                switch enriched.action {
                 case .attention(let message):
-                    try AgentActivityService.markNeedsAttention(kind, message: message)
+                    try AgentActivityService.markNeedsAttention(
+                        kind, message: message, project: enriched.project
+                    )
                 case .busy(let resolved):
-                    try AgentActivityService.markBusy(kind, status: resolved)
+                    try AgentActivityService.markBusy(
+                        kind, status: resolved, project: enriched.project
+                    )
                 case .idle, .ignore:
-                    try AgentActivityService.markBusy(kind, status: status)
+                    try AgentActivityService.markBusy(
+                        kind, status: status, project: enriched.project
+                    )
                 }
             case .idle(let kind):
                 try AgentActivityService.markIdle(kind)
@@ -103,13 +112,24 @@ enum AgentSignalCommand: Equatable {
                 try AgentActivityService.markNeedsAttention(kind, message: message)
             case .hook(let kind):
                 let data = FileHandle.standardInput.readDataToEndOfFile()
-                switch AgentHookInput.action(from: data) {
+                let payload = AgentHookInput.parse(from: data)
+                switch payload.action {
                 case .busy(let status):
-                    try AgentActivityService.markBusy(kind, status: status)
+                    try AgentActivityService.markBusy(
+                        kind,
+                        status: status,
+                        sessionID: payload.sessionID,
+                        project: payload.project
+                    )
                 case .attention(let message):
-                    try AgentActivityService.markNeedsAttention(kind, message: message)
+                    try AgentActivityService.markNeedsAttention(
+                        kind,
+                        message: message,
+                        sessionID: payload.sessionID,
+                        project: payload.project
+                    )
                 case .idle:
-                    try AgentActivityService.markIdle(kind)
+                    try AgentActivityService.markIdle(kind, sessionID: payload.sessionID)
                 case .ignore:
                     break
                 }
@@ -124,17 +144,33 @@ enum AgentSignalCommand: Equatable {
         }
     }
 
-    private func enrichedAction(kind: AgentKind, fallback: String?) -> AgentHookAction {
+    private func enrichedPayload(kind: AgentKind, fallback: String?) -> AgentHookPayload {
         guard kind.id == AgentKind.codex.id,
               fallback == nil || fallback?.caseInsensitiveCompare("Working") == .orderedSame,
               isatty(STDIN_FILENO) == 0
-        else { return .busy(status: fallback) }
+        else { return AgentHookPayload(action: .busy(status: fallback)) }
 
         let data = FileHandle.standardInput.readDataToEndOfFile()
-        switch AgentHookInput.action(from: data) {
-        case .busy(let status): return .busy(status: status ?? fallback)
-        case .attention(let message): return .attention(message: message)
-        case .idle, .ignore: return .busy(status: fallback)
+        let parsed = AgentHookInput.parse(from: data)
+        switch parsed.action {
+        case .busy(let status):
+            return AgentHookPayload(
+                action: .busy(status: status ?? fallback),
+                sessionID: parsed.sessionID,
+                project: parsed.project
+            )
+        case .attention(let message):
+            return AgentHookPayload(
+                action: .attention(message: message),
+                sessionID: parsed.sessionID,
+                project: parsed.project
+            )
+        case .idle, .ignore:
+            return AgentHookPayload(
+                action: .busy(status: fallback),
+                sessionID: parsed.sessionID,
+                project: parsed.project
+            )
         }
     }
 }
@@ -147,6 +183,16 @@ enum AgentHookAction: Equatable {
     case ignore
 }
 
+/// Everything extracted from one agent hook's JSON payload.
+struct AgentHookPayload: Equatable {
+    var action: AgentHookAction
+    /// Identifies the session so concurrent instances of the same agent do not
+    /// overwrite or clear each other's signals.
+    var sessionID: String? = nil
+    /// Repository/folder name derived from the hook's `cwd`.
+    var project: String? = nil
+}
+
 /// Turns an agent's hook JSON into a short, glanceable activity line.
 ///
 /// Claude Code, Codex and Gemini CLI all send `hook_event_name` on stdin, so
@@ -157,43 +203,61 @@ enum AgentHookAction: Equatable {
 /// Unknown tools still get a readable fallback.
 enum AgentHookInput {
     static func action(from data: Data) -> AgentHookAction {
+        parse(from: data).action
+    }
+
+    static func parse(from data: Data) -> AgentHookPayload {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let event = object["hook_event_name"] as? String
-        else { return .ignore }
+        else { return AgentHookPayload(action: .ignore) }
 
+        let rawSessionID = (object["session_id"] as? String)
+            ?? (object["sessionId"] as? String)
+            ?? (object["thread_id"] as? String)
+        let sessionID = AgentActivityService.sanitizeSessionID(rawSessionID)
+        let project = (object["cwd"] as? String).flatMap(AgentProjectName.name(fromPath:))
+
+        let resolved: AgentHookAction
         switch event {
         case "PreToolUse", "BeforeTool":
-            guard let tool = object["tool_name"] as? String else {
-                return .busy(status: nil)
+            if let tool = object["tool_name"] as? String {
+                let input = object["tool_input"] as? [String: Any] ?? [:]
+                // Tools whose whole purpose is to hand the turn back to the user.
+                if let waiting = waitingMessage(tool: tool) {
+                    resolved = .attention(message: waiting)
+                } else {
+                    resolved = .busy(status: status(tool: tool, input: input))
+                }
+            } else {
+                resolved = .busy(status: nil)
             }
-            let input = object["tool_input"] as? [String: Any] ?? [:]
-            // Tools whose whole purpose is to hand the turn back to the user.
-            if let waiting = waitingMessage(tool: tool) { return .attention(message: waiting) }
-            return .busy(status: status(tool: tool, input: input))
         case "PostToolUse", "AfterTool":
-            guard let tool = object["tool_name"] as? String else {
-                return .busy(status: nil)
+            if let tool = object["tool_name"] as? String {
+                let input = object["tool_input"] as? [String: Any] ?? [:]
+                resolved = .busy(status: status(tool: tool, input: input))
+            } else {
+                resolved = .busy(status: nil)
             }
-            let input = object["tool_input"] as? [String: Any] ?? [:]
-            return .busy(status: status(tool: tool, input: input))
         case "UserPromptSubmit", "BeforeAgent":
-            return .busy(status: "Thinking")
+            resolved = .busy(status: "Thinking")
         case "PermissionRequest":
             // Claude Code is showing an approval dialog for this tool.
-            guard let tool = object["tool_name"] as? String else {
-                return .attention(message: "Needs your approval")
+            if let tool = object["tool_name"] as? String {
+                let input = object["tool_input"] as? [String: Any] ?? [:]
+                resolved = .attention(message: "Approve: \(status(tool: tool, input: input))")
+            } else {
+                resolved = .attention(message: "Needs your approval")
             }
-            let input = object["tool_input"] as? [String: Any] ?? [:]
-            return .attention(message: "Approve: \(status(tool: tool, input: input))")
         case "Notification":
-            return notificationAction(object)
+            resolved = notificationAction(object)
         // StopFailure: the turn ended on an API error, which sends no Stop.
         // AfterAgent is Gemini's end of a turn.
         case "Stop", "StopFailure", "AfterAgent", "SessionEnd":
-            return .idle
+            resolved = .idle
         default:
-            return .ignore
+            resolved = .ignore
         }
+        return AgentHookPayload(action: resolved, sessionID: sessionID, project: project)
     }
 
     /// Claude Code's `Notification` hook covers several things, only some of

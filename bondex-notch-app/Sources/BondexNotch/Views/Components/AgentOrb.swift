@@ -267,7 +267,7 @@ final class AgentOrbView: NSView {
     /// Row 0 is the *top* row, while layer geometry has its origin at the
     /// bottom — so rows are laid out upwards from the far edge, or the mark
     /// comes out upside down.
-    static func path(for mark: [String], in box: CGRect) -> CGPath {
+    nonisolated static func path(for mark: [String], in box: CGRect) -> CGPath {
         let columns = mark.map(\.count).max() ?? 0
         guard columns > 0, !mark.isEmpty, box.width > 0 else { return CGMutablePath() }
 

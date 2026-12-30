@@ -47,6 +47,7 @@ final class UpcomingMeetingService: ObservableObject {
         let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
             onMainActor { self?.refresh() }
         }
+        timer.tolerance = 5
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -58,14 +59,15 @@ final class UpcomingMeetingService: ObservableObject {
     }
 
     func requestAuthorization() {
-        Task {
-            do {
-                _ = try await store.requestFullAccessToEvents()
-            } catch {
+        store.requestFullAccessToEvents { [weak self] _, error in
+            if let error {
                 Log.app.error("Calendar authorization failed: \(error.localizedDescription)")
             }
-            authorizationStatus = EKEventStore.authorizationStatus(for: .event)
-            refresh()
+            onMainActor {
+                guard let self else { return }
+                self.authorizationStatus = EKEventStore.authorizationStatus(for: .event)
+                self.refresh()
+            }
         }
     }
 
@@ -134,15 +136,33 @@ final class UpcomingMeetingService: ObservableObject {
         return ordered.first { events[$0].start >= recentCutoff } ?? ordered.first
     }
 
+    /// Cached once rather than rebuilt inside every 30-second calendar refresh.
+    private static let linkDetector: NSDataDetector? = try? NSDataDetector(
+        types: NSTextCheckingResult.CheckingType.link.rawValue
+    )
+
+    private static let meetingHosts: [String] = [
+        "zoom.us",
+        "zoomgov.com",
+        "meet.google.com",
+        "teams.microsoft.com",
+        "teams.live.com",
+        "webex.com",
+        "facetime.apple.com",
+        "whereby.com",
+        "meet.jit.si",
+        "cal.com",
+        "around.co",
+        "gather.town"
+    ]
+
     /// Internal so meeting-link extraction can be verified without requesting
     /// access to the user's real calendar in tests.
     static func joinURL(for event: EKEvent) -> URL? {
         if let url = event.url, isWebURL(url) { return url }
 
+        guard let detector = linkDetector else { return nil }
         for text in [event.location, event.notes].compactMap({ $0 }) {
-            guard let detector = try? NSDataDetector(
-                types: NSTextCheckingResult.CheckingType.link.rawValue
-            ) else { continue }
             let range = NSRange(text.startIndex..., in: text)
             let urls = detector.matches(in: text, range: range).compactMap(\.url)
             if let url = urls.first(where: isMeetingURL) { return url }
@@ -154,10 +174,16 @@ final class UpcomingMeetingService: ObservableObject {
         url.scheme == "https" || url.scheme == "http"
     }
 
-    private static func isMeetingURL(_ url: URL) -> Bool {
+    static func isMeetingURL(_ url: URL) -> Bool {
         guard isWebURL(url), let host = url.host?.lowercased() else { return false }
-        return ["zoom.us", "meet.google.com", "teams.microsoft.com", "webex.com"]
-            .contains { host == $0 || host.hasSuffix(".\($0)") }
+        if meetingHosts.contains(where: { host == $0 || host.hasSuffix(".\($0)") }) {
+            return true
+        }
+        if (host == "app.slack.com" || host.hasSuffix(".slack.com")),
+           url.path.lowercased().hasPrefix("/huddle") {
+            return true
+        }
+        return false
     }
 }
 
