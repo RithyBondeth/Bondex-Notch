@@ -47,18 +47,18 @@ export const features: Feature[] = [
     icon: 'agent',
     title: 'Agent activity',
     body:
-      'Know when Codex, Claude Code, Gemini, Ollama or another CLI agent is ' +
+      'Know when Codex, Claude Code, Antigravity, Ollama or another coding agent is ' +
       'working, how long it has been running, and which project and model it is on. ' +
       'The notch turns amber when one stops for your approval, and Claude Code, ' +
-      'Codex and Gemini CLI are set up with one click.',
+      'Codex and Antigravity are set up with one click.',
   },
   {
     icon: 'agent',
     title: 'Agent usage',
     body:
-      'An Agents tab for Claude Code and Codex: plan limits with reset countdowns, ' +
-      'API-equivalent spend over 1, 7 or 30 days, recent sessions and a trend by ' +
-      'project or model — read from local logs, with no sign-in.',
+      'An Agents tab for Claude Code, Codex and Antigravity: plan limits with reset ' +
+      'countdowns, API-equivalent spend over 1, 7 or 30 days, recent sessions and a ' +
+      'trend by project or model — read from local logs, with no sign-in.',
   },
   {
     icon: 'capture',
@@ -250,8 +250,8 @@ export const plans: Plan[] = [
     badge: 'Open source',
     items: [
       'Music and supported browser playback',
-      'Agent activity for Codex, Claude, Gemini, Ollama and custom agents',
-      'Claude Code and Codex usage: plan limits, spend and sessions',
+      'Agent activity for Codex, Claude, Antigravity, Ollama and custom agents',
+      'Claude Code, Codex and Antigravity usage: plan limits, spend and sessions',
       'Custom live activities from scripts and Shortcuts',
       'Quick Capture and session-only clipboard history',
       'Focus timer and optional upcoming meetings',

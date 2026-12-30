@@ -59,6 +59,8 @@ struct Preferences: Codable, Equatable {
     var focusTimerEnabled = true
     var defaultFocusMinutes = 25
     var upcomingMeetingsEnabled = false
+    /// Calendar identifiers excluded from upcoming meetings and today's agenda.
+    var excludedCalendarIDs: [String] = []
     /// The wellness buddy: a plant that wilts through long unbroken stretches
     /// at the Mac, with water and break goals. Off until chosen, like the other
     /// widgets outside the everyday set.

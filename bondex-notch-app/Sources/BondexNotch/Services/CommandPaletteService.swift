@@ -5,6 +5,9 @@ struct CommandPaletteCommand: Identifiable, Equatable {
     enum Action: Equatable {
         case createCapture
         case toggleFocus
+        case toggleKeepAwake
+        case toggleMute
+        case selectAudioOutput(UInt32)
         case logWater
         case logBreak
         case customAction(UUID)

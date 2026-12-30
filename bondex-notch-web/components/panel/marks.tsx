@@ -83,8 +83,12 @@ export function PixelMark({ id, width, style }: { id: AgentId; width: number; st
       </svg>
     );
   }
-  if (id === 'gemini') {
-    return <svg viewBox="0 0 1 1" {...common}><path d="M.5 0Q.5 .5 1 .5Q.5 .5 .5 1Q.5 .5 0 .5Q.5 .5 .5 0Z" /></svg>;
+  if (id === 'antigravity') {
+    return (
+      <svg viewBox="0 0 100 100" {...common}>
+        <path d="M50 8 C69 8 76 68 90 87 C93 91 86 94 80 91 C68 80 62 56 50 56 C38 56 32 80 20 91 C14 94 7 91 10 87 C24 68 31 8 50 8 Z" />
+      </svg>
+    );
   }
   return <svg viewBox="0 0 100 100" fillRule="evenodd" {...common}><path d={ollamaPath} /></svg>;
 }

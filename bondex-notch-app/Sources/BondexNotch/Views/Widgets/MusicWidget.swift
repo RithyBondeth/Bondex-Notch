@@ -4,6 +4,7 @@ struct MusicWidget: View {
 
     @ObservedObject var environment: AppEnvironment
     @ObservedObject private var service: NowPlayingService
+    @ObservedObject private var audio: AudioRoutingService
     @ObservedObject private var settings: SettingsStore
     @Environment(\.isRenderingOffscreen) private var isRenderingOffscreen
     @State private var scrubFraction: Double?
@@ -11,31 +12,47 @@ struct MusicWidget: View {
     init(environment: AppEnvironment) {
         self.environment = environment
         self.service = environment.nowPlaying
+        self.audio = environment.audioRouting
         self.settings = environment.settings
     }
 
     private var accent: Color { settings.effectiveAccentColor }
 
     var body: some View {
-        if let track = service.nowPlaying {
-            player(track)
-        } else if service.automationDenied {
-            EmptyStateView(
-                systemImage: "hand.raised.fill",
-                title: "Automation access needed",
-                subtitle: "System Settings › Privacy & Security › Automation,\nthen enable the players you use for Bondex Notch."
-            )
-        } else if let browser = service.blockedBrowser {
-            // The one thing the user has to do by hand for web media to appear.
-            // Saying nothing here is what "YouTube shows nothing" feels like,
-            // and explaining without a way to act on it is barely better.
-            BrowserAccessFixView(nowPlaying: service, browser: browser, accent: accent)
-        } else {
-            EmptyStateView(
-                systemImage: "music.note",
-                title: "Nothing playing",
-                subtitle: "Start something in Music, Spotify, or a browser tab."
-            )
+        VStack(spacing: 8) {
+            if let track = service.nowPlaying {
+                player(track)
+            } else if service.automationDenied {
+                EmptyStateView(
+                    systemImage: "hand.raised.fill",
+                    title: "Automation access needed",
+                    subtitle: "System Settings › Privacy & Security › Automation,\nthen enable the players you use for Bondex Notch."
+                )
+            } else if let browser = service.blockedBrowser {
+                // The one thing the user has to do by hand for web media to appear.
+                // Saying nothing here is what "YouTube shows nothing" feels like,
+                // and explaining without a way to act on it is barely better.
+                BrowserAccessFixView(
+                    nowPlaying: service,
+                    browser: browser,
+                    accent: accent,
+                    onOpenExtensionSetup: {
+                        environment.notch.collapse()
+                        environment.requestSettingsPage?(.widgets)
+                    }
+                )
+            } else {
+                EmptyStateView(
+                    systemImage: "music.note",
+                    title: "Nothing playing",
+                    subtitle: "Start something in Music, Spotify, or a browser tab."
+                )
+            }
+
+            if !audio.devices.isEmpty {
+                AudioOutputStrip(audio: audio, accent: accent)
+                    .notchCard(padding: Theme.compactCardPadding)
+            }
         }
     }
 
@@ -90,10 +107,20 @@ struct MusicWidget: View {
                     }
                     .accessibilityLabel("Next")
                 } else {
-                    Text("Playing in \(track.source.displayName)")
-                        .font(.system(size: Theme.TextSize.footnote))
-                        .foregroundStyle(Theme.tertiaryText)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text("Playing in \(track.source.displayName)")
+                            .font(.system(size: Theme.TextSize.footnote))
+                            .foregroundStyle(Theme.tertiaryText)
+                            .lineLimit(1)
+                        if service.blockedBrowser == track.source,
+                           track.source.mediaAccessFix != nil || track.source.supportsCompanionExtension {
+                            NotchTextButton("Enable controls", tint: accent) {
+                                environment.notch.collapse()
+                                environment.requestSettingsPage?(.widgets)
+                            }
+                            .help("Enable full playback controls and scrubbing in Settings › Widgets › Media")
+                        }
+                    }
                 }
 
                 Spacer()

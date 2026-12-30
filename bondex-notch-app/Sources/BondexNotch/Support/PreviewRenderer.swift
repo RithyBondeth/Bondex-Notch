@@ -298,7 +298,7 @@ enum PreviewRenderer {
         environment.agents.seedForPreview([
             AgentActivity(kind: .claude, startedAt: Date().addingTimeInterval(-374), status: "Editing PeekView.swift"),
             AgentActivity(kind: .codex, startedAt: Date().addingTimeInterval(-52), status: "Running tests"),
-            AgentActivity(kind: .gemini, startedAt: Date().addingTimeInterval(-3_725), status: "Reading files")
+            AgentActivity(kind: .antigravity, startedAt: Date().addingTimeInterval(-3_725), status: "Reading files")
         ])
         environment.notch.collapse()
         if !render(environment, named: "peek-agents-three", into: directory) { failures += 1 }
@@ -448,6 +448,7 @@ enum PreviewRenderer {
         // afternoon, Codex picking up a share in the evening.
         let claudeByHour = [0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 6, 5, 2, 4, 7, 6, 3, 2, 1, 0, 0, 0, 0, 0]
         let codexByHour = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 2, 1, 1, 3, 2, 1, 0, 0, 0, 0]
+        let antigravityByHour = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 4, 3, 2, 5, 4, 6, 3, 2, 1, 0, 0, 0, 0, 0]
 
         func tally(_ millions: Int, cost: Double) -> UsageTally {
             let total = millions * 1_000_000
@@ -474,20 +475,25 @@ enum PreviewRenderer {
                 bar.tokens[.codex] = codexByHour[hour] * 1_000_000
                 bar.cost[.codex] = Double(codexByHour[hour]) * 0.32
             }
+            if antigravityByHour[hour] > 0 {
+                bar.tokens[.antigravity] = antigravityByHour[hour] * 1_000_000
+                bar.cost[.antigravity] = Double(antigravityByHour[hour]) * 0.31
+            }
             today24.trend.append(bar)
         }
         today24.byProvider[.claude] = tally(claudeByHour.reduce(0, +), cost: 8.61)
         today24.byProvider[.codex] = tally(codexByHour.reduce(0, +), cost: 3.55)
+        today24.byProvider[.antigravity] = tally(antigravityByHour.reduce(0, +), cost: 9.92)
         today24.byProject = [
-            UsageBreakdownItem(name: "Bondex-Notch", provider: .claude, tally: tally(28, cost: 6.12)),
+            UsageBreakdownItem(name: "Bondex-Notch", provider: .antigravity, tally: tally(32, cost: 9.92)),
+            UsageBreakdownItem(name: "Apsara Talent", provider: .claude, tally: tally(28, cost: 6.12)),
             UsageBreakdownItem(name: "Portfolio", provider: .codex, tally: tally(13, cost: 3.55)),
-            UsageBreakdownItem(name: "Apsara Talent", provider: .claude, tally: tally(9, cost: 1.98)),
-            UsageBreakdownItem(name: "Scratch", provider: .claude, tally: tally(2, cost: 0.51))
+            UsageBreakdownItem(name: "Scratch", provider: .claude, tally: tally(12, cost: 2.49))
         ]
         today24.byModel = [
+            UsageBreakdownItem(name: "Gemini 4 Neon", provider: .antigravity, tally: tally(32, cost: 9.92)),
             UsageBreakdownItem(name: "Opus 5.5", provider: .claude, tally: tally(35, cost: 7.94)),
-            UsageBreakdownItem(name: "GPT-6.1 Sol", provider: .codex, tally: tally(13, cost: 3.55)),
-            UsageBreakdownItem(name: "Sonnet 5.5", provider: .claude, tally: tally(4, cost: 0.67))
+            UsageBreakdownItem(name: "GPT-6.1 Sol", provider: .codex, tally: tally(13, cost: 3.55))
         ]
 
         func days(_ range: UsageRange) -> UsageRangeSummary {
@@ -499,14 +505,18 @@ enum PreviewRenderer {
                 var bar = UsageTrendBar(start: start)
                 bar.tokens[.claude] = weight * 9_000_000
                 bar.tokens[.codex] = weight * 2_000_000
+                bar.tokens[.antigravity] = weight * 6_000_000
                 bar.cost[.claude] = Double(weight) * 1.9
                 bar.cost[.codex] = Double(weight) * 0.6
+                bar.cost[.antigravity] = Double(weight) * 1.8
                 summary.trend.append(bar)
             }
             let claude = summary.trend.compactMap { $0.tokens[.claude] }.reduce(0, +) / 1_000_000
             let codex = summary.trend.compactMap { $0.tokens[.codex] }.reduce(0, +) / 1_000_000
+            let antigravity = summary.trend.compactMap { $0.tokens[.antigravity] }.reduce(0, +) / 1_000_000
             summary.byProvider[.claude] = tally(claude, cost: summary.trend.compactMap { $0.cost[.claude] }.reduce(0, +))
             summary.byProvider[.codex] = tally(codex, cost: summary.trend.compactMap { $0.cost[.codex] }.reduce(0, +))
+            summary.byProvider[.antigravity] = tally(antigravity, cost: summary.trend.compactMap { $0.cost[.antigravity] }.reduce(0, +))
             return summary
         }
 
@@ -536,27 +546,46 @@ enum PreviewRenderer {
                     limits: ProviderLimits(
                         windows: [
                             UsageLimitWindow(
-                                id: "codex.secondary", minutes: 10_080, usedPercent: 5,
-                                resetsAt: now.addingTimeInterval(5 * 86_400)
+                                id: "codex.primary", minutes: 300, usedPercent: 72,
+                                resetsAt: now.addingTimeInterval(2 * 3_600 + 42 * 60)
+                            ),
+                            UsageLimitWindow(
+                                id: "codex.secondary", minutes: 10_080, usedPercent: 16,
+                                resetsAt: now.addingTimeInterval(6 * 86_400 + 21 * 3_600)
                             )
                         ],
-                        observedAt: now.addingTimeInterval(-2 * 3_600),
+                        observedAt: now.addingTimeInterval(-3_600),
                         source: .codexLog
                     ),
                     plan: "Plus",
                     model: "gpt-6.1-sol",
-                    lastActivity: now.addingTimeInterval(-2 * 3_600),
+                    lastActivity: now.addingTimeInterval(-3_600),
+                    hasLogs: true
+                ),
+                .antigravity: ProviderStatus(
+                    activity: ProviderActivity(
+                        fiveHourTokens: 113_000_000,
+                        peakFiveHourTokens: 185_000_000,
+                        fiveHourResetsAt: now.addingTimeInterval(2 * 3_600 + 18 * 60),
+                        weekTokens: 1_210_000_000,
+                        monthTokens: 3_010_000_000,
+                        sessionsWeek: 18,
+                        cacheShare: 0.97
+                    ),
+                    plan: "Credits",
+                    model: "gemini-4-neon-xhigh",
+                    lastActivity: now.addingTimeInterval(-15),
                     hasLogs: true
                 )
             ],
             summaries: [.today: today24, .week: days(.week), .month: days(.month)],
             sessions: [
-                AgentSession(id: "claude:1", provider: .claude, project: "Bondex-Notch",
-                             model: "claude-opus-5-5", lastActivity: now.addingTimeInterval(-20)),
+                AgentSession(id: "antigravity:1", provider: .antigravity, project: "Bondex-Notch",
+                             model: "gemini-4-neon-xhigh", lastActivity: now.addingTimeInterval(-15)),
+                AgentSession(id: "claude:1", provider: .claude, project: "Apsara Talent",
+                             model: "claude-opus-5-5", lastActivity: now.addingTimeInterval(-240)),
                 AgentSession(id: "codex:1", provider: .codex, project: "Portfolio",
-                             model: "gpt-6.1-sol", lastActivity: now.addingTimeInterval(-2 * 3_600)),
-                AgentSession(id: "claude:2", provider: .claude, project: "Apsara Talent",
-                             model: "claude-sonnet-5-5", lastActivity: now.addingTimeInterval(-4 * 3_600))
+                             model: "gpt-6.1-sol", lastActivity: now.addingTimeInterval(-3_600))
             ],
             scannedAt: now
         )

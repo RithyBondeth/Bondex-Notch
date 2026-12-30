@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Bondex Notch Media Bridge",
+  "short_name": "Bondex Notch",
+  "version": "1.0.0",
+  "description": "Connects browser audio and video playback directly to Bondex Notch on macOS — with artwork, scrubbing, and controls across restarts.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuVHc5VH7VT5am5wYF2VsEu2QbRCwvu2cne0zQHEmkvZ2zjXpdL9S+23UX6aQqFtIcCN3HsaYvnZ8pDeYq+FrzgLNWvl7b2WdZ11GZg/ZH8uNi3s4QhvXTLWj9KJyOzojecwATOyz63wleGip+pCnqwtL1obeAJj+U96+S/2I/Pr/TT1dGkizXNEaLD56JKfM0kwWPS416STd/RWQQT1rmvI9Sg61eaVV82FKnZp6pLdgS7CG6qz7AyY6ZkCq2vL29fFMMvhdwCwMpN6XW0Gzrm5U07BW43iX9kjLRDz7uod03k2atceuXAZVkTB6qaP001GUvD9cWTRD8OKuZcu1GQIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "tabs"
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Bondex Notch Media Bridge",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

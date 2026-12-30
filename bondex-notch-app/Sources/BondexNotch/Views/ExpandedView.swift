@@ -19,12 +19,14 @@ struct ExpandedView: View {
     @ObservedObject private var notch: NotchViewModel
     @ObservedObject private var settings: SettingsStore
     @ObservedObject private var commandPalette: CommandPaletteService
+    @ObservedObject private var keepAwake: KeepAwakeService
 
     init(environment: AppEnvironment) {
         self.environment = environment
         self.notch = environment.notch
         self.settings = environment.settings
         self.commandPalette = environment.commandPalette
+        self.keepAwake = environment.keepAwake
     }
 
     private var accent: Color { settings.effectiveAccentColor }
@@ -128,6 +130,15 @@ struct ExpandedView: View {
                         .help(environment.privacyActivity.state.accessibilityValue)
                         .transition(.scale.combined(with: .opacity))
                 }
+
+                if keepAwake.isActive {
+                    NotchButton(systemImage: "cup.and.saucer.fill", size: 8.5, tint: Theme.attention) {
+                        _ = environment.toggleKeepAwake()
+                    }
+                    .help("Keep Awake active (\(keepAwake.statusLabel())) — click to turn off")
+                    .accessibilityLabel("Keep Awake active, turn off")
+                    .transition(.scale.combined(with: .opacity))
+                }
             }
             .frame(width: wingWidth, alignment: .leading)
 
@@ -165,6 +176,7 @@ struct ExpandedView: View {
             Motion.content(settings.motion),
             value: environment.privacyActivity.state.isActive
         )
+        .animation(Motion.content(settings.motion), value: keepAwake.isActive)
     }
 
     // MARK: Tabs

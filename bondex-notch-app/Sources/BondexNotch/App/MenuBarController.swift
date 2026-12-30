@@ -90,6 +90,39 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             }
         }
 
+        let keepAwakeItem = NSMenuItem(
+            title: environment.keepAwake.isActive
+                ? "Keep Awake (\(environment.keepAwake.statusLabel()))"
+                : "Keep Awake",
+            action: #selector(toggleKeepAwake),
+            keyEquivalent: ""
+        )
+        keepAwakeItem.target = self
+        keepAwakeItem.state = environment.keepAwake.isActive ? .on : .off
+        let keepAwakeMenu = NSMenu()
+        if environment.keepAwake.isActive {
+            let turnOff = NSMenuItem(
+                title: "Turn Off",
+                action: #selector(disableKeepAwake),
+                keyEquivalent: ""
+            )
+            turnOff.target = self
+            keepAwakeMenu.addItem(turnOff)
+            keepAwakeMenu.addItem(.separator())
+        }
+        for preset in KeepAwakeDuration.allCases {
+            let item = NSMenuItem(
+                title: preset.title,
+                action: #selector(enableKeepAwakePreset(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = preset.seconds
+            keepAwakeMenu.addItem(item)
+        }
+        keepAwakeItem.submenu = keepAwakeMenu
+        menu.addItem(keepAwakeItem)
+
         menu.addItem(.separator())
 
         // An update a scheduled check found waits here instead of popping up
@@ -294,6 +327,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func cancelFocusTimer() {
         environment.focusTimer.cancel()
+    }
+
+    @objc private func toggleKeepAwake() {
+        _ = environment.toggleKeepAwake()
+    }
+
+    @objc private func disableKeepAwake() {
+        environment.keepAwake.disable()
+    }
+
+    @objc private func enableKeepAwakePreset(_ sender: NSMenuItem) {
+        let duration = sender.representedObject as? TimeInterval
+        _ = environment.keepAwake.enable(duration: duration)
     }
 
     @objc private func quit() {

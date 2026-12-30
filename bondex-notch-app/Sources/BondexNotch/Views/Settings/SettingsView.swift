@@ -531,11 +531,13 @@ private struct WidgetSettings: View {
     /// Observed directly so the browser hint appears the moment a poll finds a
     /// browser with JavaScript still switched off.
     @ObservedObject private var nowPlaying: NowPlayingService
+    @ObservedObject private var meetings: UpcomingMeetingService
 
     init(environment: AppEnvironment, settings: SettingsStore) {
         self.environment = environment
         self.settings = settings
         self.nowPlaying = environment.nowPlaying
+        self.meetings = environment.meetings
     }
 
     var body: some View {
@@ -584,6 +586,28 @@ private struct WidgetSettings: View {
                     isOn: binding(\.showMeetingTitlesInPeek)
                 )
                 .disabled(!settings.preferences.upcomingMeetingsEnabled)
+                if settings.preferences.upcomingMeetingsEnabled,
+                   !meetings.availableCalendars.isEmpty {
+                    let excluded = Set(settings.preferences.excludedCalendarIDs)
+                    let includedCount = meetings.availableCalendars.filter { !excluded.contains($0.id) }.count
+                    DisclosureGroup("Calendars (\(includedCount) of \(meetings.availableCalendars.count))") {
+                        ForEach(meetings.availableCalendars) { calendar in
+                            Toggle(isOn: calendarIncludedBinding(calendar.id)) {
+                                HStack(spacing: 7) {
+                                    Circle()
+                                        .fill(calendar.colorHex.flatMap(Color.init(hexRGB:)) ?? .accentColor)
+                                        .frame(width: 8, height: 8)
+                                    Text(calendar.title)
+                                    if !calendar.sourceTitle.isEmpty {
+                                        Text(calendar.sourceTitle)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 Toggle("Activity feed", isOn: binding(\.activityFeedEnabled))
                 Toggle("Clipboard history", isOn: binding(\.clipboardHistoryEnabled))
                 Toggle("Quick Capture", isOn: binding(\.quickCaptureEnabled))
@@ -718,7 +742,7 @@ private struct WidgetSettings: View {
             } footer: {
                 Text("""
                 Shows a mark beside the notch while Claude Code, Codex or \
-                Gemini CLI is working, with what it is doing and how long it \
+                Antigravity is working, with what it is doing and how long it \
                 has been at it.
                 """)
                 .font(.caption)
@@ -726,12 +750,12 @@ private struct WidgetSettings: View {
 
             Section {
                 Text("""
-                Tokens, spend, projects and models come from Claude Code's and \
-                Codex's own session logs. Codex records its plan and limits in \
-                the same logs; Claude's limits come from the Claude desktop app, \
-                which keeps them while it runs, and its plan from the account \
-                profile Claude Code caches. Spend is what the tokens would cost \
-                at public API prices.
+                Tokens, spend, projects and models come from Claude Code's, \
+                Codex's and Antigravity's own local transcripts. Codex records \
+                its plan and limits in the same logs; Claude's limits come from \
+                the Claude desktop app, which keeps them while it runs, and its \
+                plan from the account profile Claude Code caches. Spend is what \
+                the tokens would cost at public API prices.
                 """)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -746,6 +770,9 @@ private struct WidgetSettings: View {
                 Toggle("Include browser tabs", isOn: binding(\.browserMediaEnabled))
                     .disabled(!settings.preferences.musicWidgetEnabled)
 
+                BrowserExtensionSetupRow(nowPlaying: nowPlaying)
+                    .disabled(!settings.preferences.musicWidgetEnabled || !settings.preferences.browserMediaEnabled)
+
                 if let browser = nowPlaying.blockedBrowser {
                     Text(browser.javaScriptHint)
                         .font(.caption)
@@ -756,34 +783,64 @@ private struct WidgetSettings: View {
                 Text("Media")
             } footer: {
                 Text("""
-                Music and Spotify report what they are playing directly. Browsers \
-                do not, so Bondex asks the tab that owns the audio — which is what \
-                makes YouTube, YouTube Music, SoundCloud and the rest show up. Each \
-                browser needs "Allow JavaScript from Apple Events" turned on once.
+                Music and Spotify report playback directly. For browsers, Bondex \
+                automatically detects playing tabs with zero setup, and the optional \
+                Companion Extension adds permanent full scrubbing and transport controls \
+                across Dia, Chrome, Arc, Brave, Edge, and Firefox with no launch flags.
                 """)
                 .font(.caption)
             }
 
             Section {
                 LabeledContent("Watching") {
-                    Text(downloadsPath)
+                    Text(watchedFolderPath)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                HStack(spacing: 8) {
+                    Button("Choose Folder…") { chooseWatchedFolder() }
+                    if hasCustomWatchedFolder {
+                        Button("Reset to Downloads") {
+                            settings.preferences.downloadsFolderBookmark = nil
+                        }
+                    }
                 }
             } header: {
                 Text("File Activity")
             } footer: {
-                Text("Bondex reports transfers landing in your Downloads folder.")
+                Text("Bondex reports transfers landing in this folder.")
                     .font(.caption)
             }
         }
         .modernSettingsForm()
     }
 
-    private var downloadsPath: String {
-        FileManager.default
-            .urls(for: .downloadsDirectory, in: .userDomainMask)
-            .first?.path(percentEncoded: false) ?? "—"
+    private var watchedFolderPath: String {
+        FileActivityService.resolveDirectory(from: settings.preferences.downloadsFolderBookmark)
+            .url.path(percentEncoded: false)
+    }
+
+    private var hasCustomWatchedFolder: Bool {
+        FileActivityService.resolveDirectory(from: settings.preferences.downloadsFolderBookmark)
+            .isCustom
+    }
+
+    private func chooseWatchedFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a folder to watch"
+        panel.prompt = "Watch Folder"
+        panel.directoryURL = FileActivityService.resolveDirectory(
+            from: settings.preferences.downloadsFolderBookmark
+        ).url
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url,
+              let bookmark = FileActivityService.bookmark(for: url)
+        else { return }
+        settings.preferences.downloadsFolderBookmark = bookmark
     }
 
     private func binding<T>(_ keyPath: WritableKeyPath<Preferences, T>) -> Binding<T> {
@@ -801,6 +858,21 @@ private struct WidgetSettings: View {
                 if enabled, environment.meetings.authorizationStatus != .fullAccess {
                     environment.meetings.requestAuthorization()
                 }
+            }
+        )
+    }
+
+    private func calendarIncludedBinding(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { !settings.preferences.excludedCalendarIDs.contains(id) },
+            set: { included in
+                var excluded = Set(settings.preferences.excludedCalendarIDs)
+                if included {
+                    excluded.remove(id)
+                } else {
+                    excluded.insert(id)
+                }
+                settings.preferences.excludedCalendarIDs = Array(excluded).sorted()
             }
         )
     }
@@ -838,6 +910,8 @@ private struct ShortcutSettings: View {
     @ObservedObject var settings: SettingsStore
 
     @State private var shortcutName = ""
+    @State private var websiteTitle = ""
+    @State private var websiteURL = ""
     @State private var selectedWidget: NotchTab = .system
 
     private var actions: [CustomAction] { settings.preferences.customActions }
@@ -845,12 +919,15 @@ private struct ShortcutSettings: View {
     private var toggleableTabs: [NotchTab] {
         NotchTab.allCases.filter { $0 != .home && $0 != .shortcuts }
     }
+    private var parsedWebsiteURL: URL? {
+        CustomActionService.validatedWebURL(from: websiteURL)
+    }
 
     var body: some View {
         Form {
             Section {
                 if actions.isEmpty {
-                    Text("No actions yet. Add an application, Apple Shortcut, or widget toggle below.")
+                    Text("No actions yet. Add an application, website, Apple Shortcut, Keep Awake toggle, or widget toggle below.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -873,6 +950,16 @@ private struct ShortcutSettings: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("Open a website") {
+                TextField("Address (e.g. github.com)", text: $websiteURL)
+                TextField("Label (optional)", text: $websiteTitle)
+                Button("Add Website") { addWebsite() }
+                    .disabled(!canAdd || parsedWebsiteURL == nil)
+                Text("Opens in your default browser. Only http and https links are allowed.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("Run an Apple Shortcut") {
                 TextField("Exact Shortcut name", text: $shortcutName)
                 Button("Add Apple Shortcut") { addAppleShortcut() }
@@ -883,6 +970,14 @@ private struct ShortcutSettings: View {
                             ).isEmpty
                     )
                 Text("Runs with the macOS shortcuts command using the saved name as a single argument.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("System utility") {
+                Button("Add Keep Awake Toggle") { addKeepAwake() }
+                    .disabled(!canAdd || actions.contains(where: { $0.target == .keepAwake }))
+                Text("Prevents your display from sleeping with one click.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -986,6 +1081,21 @@ private struct ShortcutSettings: View {
         guard !name.isEmpty else { return }
         add(CustomAction(title: name, target: .appleShortcut(name: name)))
         shortcutName = ""
+    }
+
+    private func addWebsite() {
+        guard let url = parsedWebsiteURL else { return }
+        let customLabel = websiteTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = customLabel.isEmpty
+            ? (CustomActionService.displayHost(for: url.absoluteString) ?? "Website")
+            : String(customLabel.prefix(40))
+        add(CustomAction(title: title, target: .openURL(url.absoluteString)))
+        websiteTitle = ""
+        websiteURL = ""
+    }
+
+    private func addKeepAwake() {
+        add(CustomAction(title: "Keep Awake", target: .keepAwake))
     }
 
     private func addWidgetToggle() {
@@ -1146,6 +1256,144 @@ private struct AppearanceSettings: View {
     }
 }
 
+// MARK: - Browser extension setup
+
+private struct BrowserExtensionSetupRow: View {
+    @ObservedObject var nowPlaying: NowPlayingService
+    @State private var bridgeStatus: BrowserExtensionSetup.Status = BrowserExtensionSetup.status()
+    @State private var feedback: String?
+    @State private var isError = false
+
+    private var connectedNames: [String] {
+        nowPlaying.connectedExtensionBrowsers
+            .map { MediaApp.matching(bundleIdentifier: $0)?.displayName ?? $0 }
+            .sorted()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Companion Browser Extension")
+                        .fontWeight(.medium)
+                    statusCaption
+                }
+                Spacer()
+                primaryAction
+            }
+
+            HStack(spacing: 8) {
+                if let folder = BrowserExtensionSetup.extensionFolderURL() {
+                    Button("Open Extension Folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([folder])
+                    }
+                    .controlSize(.small)
+                }
+
+                if case .installed = bridgeStatus {
+                    Button("Remove Bridge", role: .destructive) {
+                        removeBridge()
+                    }
+                    .controlSize(.small)
+                } else if case .staleBinary = bridgeStatus {
+                    Button("Remove Bridge", role: .destructive) {
+                        removeBridge()
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            if let feedback {
+                Text(feedback)
+                    .font(.caption)
+                    .foregroundStyle(isError ? .orange : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("""
+                1. Click Enable Bridge. 2. Click Open Extension Folder, then load it in \
+                Dia/Chrome (chrome://extensions › Developer Mode › Load unpacked) once. \
+                After that, playback and controls work permanently across restarts.
+                """)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 4)
+        .onAppear { bridgeStatus = BrowserExtensionSetup.status() }
+    }
+
+    @ViewBuilder
+    private var statusCaption: some View {
+        if !connectedNames.isEmpty {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 7, height: 7)
+                Text("Connected: \(connectedNames.joined(separator: ", "))")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            }
+        } else {
+            switch bridgeStatus {
+            case .notInstalled:
+                Text("Not set up yet — works with Dia, Chrome, Arc, Brave, Edge & Firefox")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case let .installed(count):
+                Text("Native bridge ready for \(count) browser\(count == 1 ? "" : "s") · waiting for extension")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .staleBinary:
+                Text("Bridge points to an older copy of Bondex Notch")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var primaryAction: some View {
+        switch bridgeStatus {
+        case .notInstalled:
+            Button("Enable Bridge") { installBridge() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        case .staleBinary:
+            Button("Update Bridge") { installBridge() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        case .installed:
+            Button("Reinstall Bridge") { installBridge() }
+                .controlSize(.small)
+        }
+    }
+
+    private func installBridge() {
+        do {
+            let count = try BrowserExtensionSetup.install()
+            bridgeStatus = BrowserExtensionSetup.status()
+            isError = false
+            feedback = "Bridge installed for \(count) browser\(count == 1 ? "" : "s"). Now load the extension folder in your browser once."
+        } catch {
+            isError = true
+            feedback = "Could not install bridge: \(error.localizedDescription)"
+        }
+    }
+
+    private func removeBridge() {
+        do {
+            try BrowserExtensionSetup.uninstall()
+            bridgeStatus = BrowserExtensionSetup.status()
+            isError = false
+            feedback = "Removed Bondex browser bridge files."
+        } catch {
+            isError = true
+            feedback = "Could not remove bridge: \(error.localizedDescription)"
+        }
+    }
+}
+
 // MARK: - Permissions
 
 /// The blocked browser's fix, as a native button for the Settings window.
@@ -1244,7 +1492,7 @@ private struct PermissionsSettings: View {
 
                 permissionRow(
                     title: "Files and Folders",
-                    detail: "Lets Bondex watch your Downloads folder.",
+                    detail: "Lets Bondex watch your chosen transfers folder.",
                     isGranted: !environment.files.accessDenied,
                     settingsPane: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
                 )

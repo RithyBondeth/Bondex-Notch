@@ -12,6 +12,7 @@ struct HomeWidget: View {
     @ObservedObject private var liveActivities: LiveActivityService
     @ObservedObject private var meetings: UpcomingMeetingService
     @ObservedObject private var focusTimer: FocusTimerService
+    @ObservedObject private var keepAwake: KeepAwakeService
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -21,6 +22,7 @@ struct HomeWidget: View {
         self.liveActivities = environment.liveActivities
         self.meetings = environment.meetings
         self.focusTimer = environment.focusTimer
+        self.keepAwake = environment.keepAwake
     }
 
     private var accent: Color { settings.effectiveAccentColor }
@@ -47,7 +49,7 @@ struct HomeWidget: View {
 
     private var showsMeeting: Bool {
         settings.preferences.upcomingMeetingsEnabled
-            && meetings.meeting?.isRelevantToHome() == true
+            && (meetings.meeting?.isRelevantToHome() == true || !meetings.upcomingToday.isEmpty)
     }
 
     private var showsLive: Bool {
@@ -79,15 +81,18 @@ struct HomeWidget: View {
             if showsSystemSummary {
                 SystemWidget(environment: environment, compact: true)
             }
-            if showsFocusChip {
-                HStack {
-                    FocusStartChip(environment: environment)
+            if showsFocusChip || keepAwake.isActive || settings.isTabEnabled(.music) || showsSystemSummary {
+                HStack(spacing: 6) {
+                    if showsFocusChip {
+                        FocusStartChip(environment: environment)
+                    }
+                    KeepAwakeChip(environment: environment)
                     Spacer()
                 }
                 .transition(.opacity)
             }
             if !showsFocusCard, !showsFocusChip, !showsMeeting, !showsLive, !showsAgents,
-               !settings.isTabEnabled(.music), !showsSystemSummary {
+               !settings.isTabEnabled(.music), !showsSystemSummary, !keepAwake.isActive {
                 EmptyStateView(
                     systemImage: "square.grid.2x2",
                     title: "No widgets enabled",

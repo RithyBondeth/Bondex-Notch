@@ -7,6 +7,7 @@ struct SystemWidget: View {
     @ObservedObject var environment: AppEnvironment
     @ObservedObject private var service: SystemMetricsService
     @ObservedObject private var deviceBatteries: DeviceBatteryService
+    @ObservedObject private var audio: AudioRoutingService
     @ObservedObject private var settings: SettingsStore
 
     var compact = false
@@ -15,6 +16,7 @@ struct SystemWidget: View {
         self.environment = environment
         self.service = environment.metrics
         self.deviceBatteries = environment.deviceBatteries
+        self.audio = environment.audioRouting
         self.settings = environment.settings
         self.compact = compact
     }
@@ -48,6 +50,10 @@ struct SystemWidget: View {
 
             if !compact {
                 deviceBatteryPanel
+                if !audio.devices.isEmpty {
+                    AudioOutputStrip(audio: audio, accent: accent)
+                        .notchCard(padding: 9)
+                }
             }
         }
         .animation(Motion.value(settings.motion), value: batteryDisplays)

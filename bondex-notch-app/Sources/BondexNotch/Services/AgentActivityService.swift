@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import SwiftUI
@@ -37,13 +38,13 @@ struct AgentKind: Hashable, Identifiable, Sendable {
 
     static let claude = AgentKind(known: "claude")
     static let codex = AgentKind(known: "codex")
-    static let gemini = AgentKind(known: "gemini")
+    static let antigravity = AgentKind(known: "antigravity")
     static let opencode = AgentKind(known: "opencode")
     static let ollama = AgentKind(known: "ollama")
 
     /// The agents Bondex ships artwork and setup instructions for. Anything else
     /// still works; it just arrives without either.
-    static let known: [AgentKind] = [.claude, .codex, .gemini, .opencode, .ollama]
+    static let known: [AgentKind] = [.claude, .codex, .antigravity, .opencode, .ollama]
 
     var isKnown: Bool { Self.known.contains(self) }
 
@@ -51,7 +52,7 @@ struct AgentKind: Hashable, Identifiable, Sendable {
         switch id {
         case Self.claude.id: return "Claude"
         case Self.codex.id: return "Codex"
-        case Self.gemini.id: return "Gemini"
+        case Self.antigravity.id: return "Antigravity"
         // Lowercase is the project's own styling, not a typo.
         case Self.opencode.id: return "opencode"
         case Self.ollama.id: return "Ollama"
@@ -89,7 +90,7 @@ struct AgentKind: Hashable, Identifiable, Sendable {
         // a recoloured copy of itself.
         case Self.claude.id: return Color(red: 0.851, green: 0.467, blue: 0.341)
         case Self.codex.id: return Color(red: 0.42, green: 0.45, blue: 0.98)
-        case Self.gemini.id: return Color(red: 0.36, green: 0.55, blue: 0.98)
+        case Self.antigravity.id: return Color(red: 0.30, green: 0.56, blue: 0.98)
         case Self.opencode.id: return Color(red: 0.94, green: 0.94, blue: 0.96)
         case Self.ollama.id: return Color(red: 0.86, green: 0.86, blue: 0.88)
         // Unknown agents borrow the generic mark, so they borrow its colour too.
@@ -103,7 +104,19 @@ struct AgentKind: Hashable, Identifiable, Sendable {
     /// Case matters: Claude Code's binary is `claude`, while the Claude desktop
     /// app's is `Claude`. Matching case-insensitively would report the desktop
     /// app as a coding agent.
-    var executableName: String { id }
+    var executableName: String {
+        switch id {
+        case Self.antigravity.id: return "Antigravity"
+        default: return id
+        }
+    }
+
+    var alternateExecutableNames: [String] {
+        switch id {
+        case Self.antigravity.id: return ["agy"]
+        default: return []
+        }
+    }
 
 }
 
@@ -118,6 +131,10 @@ struct AgentActivity: Identifiable, Equatable {
     var status: String?
     /// Project name from the hook's working directory, when available.
     var project: String? = nil
+    /// Working directory reported by the hook, when available.
+    var cwd: String? = nil
+    /// Bundle identifier of the terminal or IDE hosting the agent process.
+    var hostBundleIdentifier: String? = nil
     /// True when a lifecycle hook reported real work. False means Bondex only
     /// knows that the process is open, which must not be presented as thinking.
     var isHookReported = true
@@ -194,6 +211,8 @@ final class AgentActivityService: ObservableObject {
         let status: String?
         let needsAttention: Bool
         let project: String?
+        var cwd: String? = nil
+        var hostBundleIdentifier: String? = nil
     }
 
     struct SignalReference: Hashable, Sendable {
@@ -204,8 +223,11 @@ final class AgentActivityService: ObservableObject {
         var filename: String { id }
     }
 
+    typealias AppActivator = @MainActor (_ bundleIdentifier: String) -> Bool
+
     private let events: EventCenter
     private let directory: URL
+    private let activateApplication: AppActivator
     private var source: DispatchSourceFileSystemObject?
     private var descriptor: CInt = -1
     /// Runs only while something is active, to expire a stale signal. There is
@@ -222,9 +244,14 @@ final class AgentActivityService: ObservableObject {
     /// Activity IDs already reported as waiting, so each wait is announced once.
     private var waitingAgents: Set<String> = []
 
-    init(events: EventCenter, signalDirectory: URL = AgentActivityService.signalDirectory) {
+    init(
+        events: EventCenter,
+        signalDirectory: URL = AgentActivityService.signalDirectory,
+        activateApplication: @escaping AppActivator = AgentActivityService.activateRunningApplication
+    ) {
         self.events = events
         self.directory = signalDirectory
+        self.activateApplication = activateApplication
     }
 
     var isWorking: Bool { !active.isEmpty }
@@ -348,6 +375,8 @@ final class AgentActivityService: ObservableObject {
                 startedAt: started,
                 status: signal.status,
                 project: signal.project,
+                cwd: signal.cwd,
+                hostBundleIdentifier: signal.hostBundleIdentifier,
                 needsAttention: signal.needsAttention
             ))
         }
@@ -536,13 +565,24 @@ final class AgentActivityService: ObservableObject {
 
         // Line 1: status. Line 2: exact `attention` marker (empty for busy).
         // Line 3 (optional): project name from the hook's working directory.
+        // Line 4 (optional): working directory (`cwd`).
+        // Line 5 (optional): host terminal/IDE bundle identifier.
         let lines = ((try? String(contentsOf: url, encoding: .utf8)) ?? "")
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
         let status = lines.first.flatMap { $0.isEmpty ? nil : String($0.prefix(60)) }
         let needsAttention = lines.count > 1 && lines[1] == attentionMarker
         let project = lines.count > 2 ? (lines[2].isEmpty ? nil : String(lines[2].prefix(80))) : nil
-        return Signal(date: date, status: status, needsAttention: needsAttention, project: project)
+        let cwd = lines.count > 3 ? (lines[3].isEmpty ? nil : String(lines[3].prefix(512))) : nil
+        let host = lines.count > 4 ? (lines[4].isEmpty ? nil : String(lines[4].prefix(128))) : nil
+        return Signal(
+            date: date,
+            status: status,
+            needsAttention: needsAttention,
+            project: project,
+            cwd: cwd,
+            hostBundleIdentifier: host
+        )
     }
 
     private nonisolated static let attentionMarker = "attention"
@@ -555,22 +595,21 @@ final class AgentActivityService: ObservableObject {
         status: String?,
         sessionID: String? = nil,
         project: String? = nil,
+        cwd: String? = nil,
+        hostBundleIdentifier: String? = nil,
         directory: URL = signalDirectory
     ) throws {
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true
         )
         let url = signalURL(for: kind, sessionID: sessionID, directory: directory)
-        // Line 1 is status, line 2 is reserved exclusively for `attention` so
-        // arbitrary status text can never pose as a wait, and line 3 carries
-        // the optional project name.
-        let firstLine = singleLine(status) ?? ""
-        let payload: String
-        if let cleanProject = singleLine(project), !cleanProject.isEmpty {
-            payload = "\(firstLine)\n\n\(cleanProject)"
-        } else {
-            payload = firstLine
-        }
+        let payload = encodedSignal(
+            status: singleLine(status) ?? "",
+            attention: false,
+            project: singleLine(project),
+            cwd: singleLine(cwd),
+            hostBundleIdentifier: singleLine(hostBundleIdentifier)
+        )
         try payload.write(to: url, atomically: true, encoding: .utf8)
         // An atomic write replaces the file, so its modification date is now —
         // which is exactly the heartbeat the watcher reads.
@@ -584,20 +623,45 @@ final class AgentActivityService: ObservableObject {
         message: String?,
         sessionID: String? = nil,
         project: String? = nil,
+        cwd: String? = nil,
+        hostBundleIdentifier: String? = nil,
         directory: URL = signalDirectory
     ) throws {
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true
         )
         let url = signalURL(for: kind, sessionID: sessionID, directory: directory)
-        let firstLine = singleLine(message) ?? "Needs you"
-        let payload: String
-        if let cleanProject = singleLine(project), !cleanProject.isEmpty {
-            payload = "\(firstLine)\n\(attentionMarker)\n\(cleanProject)"
-        } else {
-            payload = "\(firstLine)\n\(attentionMarker)"
-        }
+        let payload = encodedSignal(
+            status: singleLine(message) ?? "Needs you",
+            attention: true,
+            project: singleLine(project),
+            cwd: singleLine(cwd),
+            hostBundleIdentifier: singleLine(hostBundleIdentifier)
+        )
         try payload.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    /// Line 1 is status, line 2 is reserved exclusively for `attention` so
+    /// arbitrary status text can never pose as a wait, line 3 is project,
+    /// line 4 is `cwd`, and line 5 is host app bundle identifier.
+    private nonisolated static func encodedSignal(
+        status: String,
+        attention: Bool,
+        project: String?,
+        cwd: String?,
+        hostBundleIdentifier: String?
+    ) -> String {
+        var lines = [
+            status,
+            attention ? attentionMarker : "",
+            project ?? "",
+            cwd ?? "",
+            hostBundleIdentifier ?? ""
+        ]
+        while lines.count > 1, lines.last?.isEmpty == true {
+            lines.removeLast()
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// Marks an agent (or one specific session of it) idle. Called by
@@ -673,6 +737,132 @@ final class AgentActivityService: ObservableObject {
     /// an agent having to be running.
     nonisolated static func agentKind(forExecutablePath path: String) -> AgentKind? {
         let name = (path as NSString).lastPathComponent
-        return AgentKind.known.first { $0.executableName == name }
+        return AgentKind.known.first {
+            $0.executableName == name || $0.alternateExecutableNames.contains(name)
+        }
+    }
+
+    // MARK: Focus host app
+
+    /// Brings the terminal, IDE, or desktop app running `activity` to the front.
+    ///
+    /// Prefers the host app captured at hook time from the process ancestry,
+    /// then inspects running processes for `activity.kind`, and finally checks
+    /// known desktop hosts. Needs no Automation or Accessibility permission.
+    @discardableResult
+    func focus(_ activity: AgentActivity) -> Bool {
+        if let bundleID = activity.hostBundleIdentifier,
+           activateApplication(bundleID) {
+            return true
+        }
+        if let discovered = Self.runningHostBundleIdentifier(for: activity.kind),
+           activateApplication(discovered) {
+            return true
+        }
+        for fallback in Self.fallbackDesktopBundleIdentifiers(for: activity.kind) {
+            if activateApplication(fallback) { return true }
+        }
+        return false
+    }
+
+    /// Friendly display name of the terminal or IDE hosting `activity`, when
+    /// known (used for hover tooltips and VoiceOver hints).
+    func hostAppName(for activity: AgentActivity) -> String? {
+        guard let bundleID = activity.hostBundleIdentifier else { return nil }
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
+           let name = running.localizedName, !name.isEmpty {
+            return name
+        }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            return url.deletingPathExtension().lastPathComponent
+        }
+        return nil
+    }
+
+    private static func activateRunningApplication(_ bundleIdentifier: String) -> Bool {
+        guard let app = NSRunningApplication
+            .runningApplications(withBundleIdentifier: bundleIdentifier)
+            .first(where: { !$0.isTerminated })
+        else { return false }
+        return app.activate()
+    }
+
+    /// Walks the parent-PID chain starting at `pid` to find the enclosing GUI
+    /// `.app` bundle (terminal, IDE, or desktop host), skipping Bondex itself.
+    nonisolated static func hostAppBundleIdentifier(
+        startingFrom pid: pid_t = getpid(),
+        excludedBundleID: String = Bundle.main.bundleIdentifier ?? "com.bondex.notch"
+    ) -> String? {
+        var current = pid
+        var visited = Set<pid_t>()
+        for _ in 0..<16 {
+            guard current > 1, visited.insert(current).inserted else { break }
+            if let path = executablePath(of: current),
+               let appURL = enclosingAppBundleURL(forExecutablePath: path),
+               let bundleID = Bundle(url: appURL)?.bundleIdentifier,
+               bundleID != excludedBundleID {
+                return bundleID
+            }
+            guard let parent = parentPID(of: current), parent > 1 else { break }
+            current = parent
+        }
+        return nil
+    }
+
+    /// Looks up the enclosing GUI app for any currently running process of `kind`.
+    nonisolated static func runningHostBundleIdentifier(for kind: AgentKind) -> String? {
+        for pid in runningPIDs() where agentKind(of: pid) == kind {
+            if let bundleID = hostAppBundleIdentifier(startingFrom: pid) {
+                return bundleID
+            }
+        }
+        return nil
+    }
+
+    /// Returns the outermost `.app` bundle URL that owns `path`, ignoring nested
+    /// helper `.app` bundles inside `Contents/Frameworks` (such as Electron
+    /// helper processes in VS Code, Cursor, or Claude Desktop).
+    nonisolated static func enclosingAppBundleURL(forExecutablePath path: String) -> URL? {
+        guard !path.isEmpty else { return nil }
+        let components = URL(fileURLWithPath: path).standardizedFileURL.pathComponents
+        var built = ""
+        for component in components {
+            if component == "/" {
+                built = "/"
+                continue
+            }
+            built = built == "/" ? "/\(component)" : "\(built)/\(component)"
+            if component.hasSuffix(".app") {
+                return URL(fileURLWithPath: built, isDirectory: true)
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func executablePath(of pid: pid_t) -> String? {
+        var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        return String(decoding: buffer.prefix(Int(length)), as: UTF8.self)
+    }
+
+    private nonisolated static func parentPID(of pid: pid_t) -> pid_t? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return pid_t(info.pbi_ppid)
+    }
+
+    private nonisolated static func fallbackDesktopBundleIdentifiers(for kind: AgentKind) -> [String] {
+        switch kind.id {
+        case AgentKind.claude.id:
+            return ["com.anthropic.claudefordesktop"]
+        case AgentKind.codex.id:
+            return ["com.openai.codex", "com.openai.chat"]
+        case AgentKind.antigravity.id:
+            return ["com.google.antigravity"]
+        default:
+            return []
+        }
     }
 }

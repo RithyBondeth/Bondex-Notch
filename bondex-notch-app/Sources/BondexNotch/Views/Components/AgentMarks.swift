@@ -55,7 +55,7 @@ enum AgentMarks {
         }
         switch kind {
         case .codex: return codex(in: box)
-        case .gemini: return gemini(in: box)
+        case .antigravity: return antigravity(in: box)
         case .opencode: return opencode(in: box)
         default: return ollama(in: box)
         }
@@ -106,20 +106,48 @@ enum AgentMarks {
         return cloud.subtracting(strokes)
     }
 
-    /// Gemini: a four-pointed star with concave sides.
-    ///
-    /// Each side is one quadratic curve whose control point is the centre, which
-    /// is what pulls the waist in to about a third of the radius and gives the
-    /// points their taper. Straight lines here would make a plain diamond.
-    private static func gemini(in box: CGRect) -> CGPath {
+    /// Antigravity: the symmetrical floating arch / A-delta silhouette from
+    /// the Antigravity app icon, drawn as one smooth closed cubic spline.
+    private static func antigravity(in box: CGRect) -> CGPath {
         let path = CGMutablePath()
-        let centre = unit(0.5, 0.5, box)
-        let tips = [unit(0.5, 0.0, box), unit(1.0, 0.5, box), unit(0.5, 1.0, box), unit(0.0, 0.5, box)]
-
-        path.move(to: tips[0])
-        for index in 1...4 {
-            path.addQuadCurve(to: tips[index % 4], control: centre)
-        }
+        // Apex at top centre.
+        path.move(to: unit(0.50, 0.08, box))
+        // Outer right flank sweeping down to the flared right foot.
+        path.addCurve(
+            to: unit(0.90, 0.87, box),
+            control1: unit(0.69, 0.08, box),
+            control2: unit(0.76, 0.68, box)
+        )
+        // Rounded right foot tip.
+        path.addCurve(
+            to: unit(0.80, 0.91, box),
+            control1: unit(0.93, 0.91, box),
+            control2: unit(0.86, 0.94, box)
+        )
+        // Inner right arch rising to the centre hollow.
+        path.addCurve(
+            to: unit(0.50, 0.56, box),
+            control1: unit(0.68, 0.80, box),
+            control2: unit(0.62, 0.56, box)
+        )
+        // Inner left arch descending to the left foot.
+        path.addCurve(
+            to: unit(0.20, 0.91, box),
+            control1: unit(0.38, 0.56, box),
+            control2: unit(0.32, 0.80, box)
+        )
+        // Rounded left foot tip.
+        path.addCurve(
+            to: unit(0.10, 0.87, box),
+            control1: unit(0.14, 0.94, box),
+            control2: unit(0.07, 0.91, box)
+        )
+        // Outer left flank rising back to the apex.
+        path.addCurve(
+            to: unit(0.50, 0.08, box),
+            control1: unit(0.24, 0.68, box),
+            control2: unit(0.31, 0.08, box)
+        )
         path.closeSubpath()
         return path
     }

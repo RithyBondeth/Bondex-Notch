@@ -5,11 +5,13 @@ struct CustomShortcutsWidget: View {
     @ObservedObject var environment: AppEnvironment
     @ObservedObject private var settings: SettingsStore
     @ObservedObject private var service: CustomActionService
+    @ObservedObject private var keepAwake: KeepAwakeService
 
     init(environment: AppEnvironment) {
         self.environment = environment
         self.settings = environment.settings
         self.service = environment.customActions
+        self.keepAwake = environment.keepAwake
     }
 
     private var actions: [CustomAction] {
@@ -31,7 +33,7 @@ struct CustomShortcutsWidget: View {
                         .foregroundStyle(accent)
                     Text("No custom shortcuts yet")
                         .font(.system(size: Theme.TextSize.title, weight: .semibold))
-                    Text("Add apps, Apple Shortcuts, or widget toggles in Settings.")
+                    Text("Add apps, websites, Apple Shortcuts, or Keep Awake in Settings.")
                         .font(.system(size: Theme.TextSize.caption))
                         .foregroundStyle(Theme.secondaryText)
                 }
@@ -66,11 +68,20 @@ struct CustomShortcutsWidget: View {
     }
 
     private func actionButton(_ action: CustomAction) -> some View {
-        Button {
-            service.perform(action) { environment.toggleWidget($0) }
+        let isActiveKeepAwake = action.target == .keepAwake && keepAwake.isActive
+        let subtitleText = isActiveKeepAwake
+            ? "Active · \(keepAwake.statusLabel())"
+            : action.subtitle
+        let tileTint = isActiveKeepAwake ? Theme.attention : accent
+        return Button {
+            service.perform(
+                action,
+                toggleWidget: { environment.toggleWidget($0) },
+                toggleKeepAwake: { environment.toggleKeepAwake() }
+            )
         } label: {
             HStack(spacing: 7) {
-                actionIcon(action)
+                actionIcon(action, tint: tileTint)
                     .frame(width: 26, height: 26)
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -79,9 +90,9 @@ struct CustomShortcutsWidget: View {
                         .foregroundStyle(Theme.primaryText)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                    Text(action.subtitle)
+                    Text(subtitleText)
                         .font(.system(size: Theme.TextSize.micro))
-                        .foregroundStyle(Theme.tertiaryText)
+                        .foregroundStyle(isActiveKeepAwake ? Theme.attention : Theme.tertiaryText)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -90,22 +101,25 @@ struct CustomShortcutsWidget: View {
             .frame(maxWidth: .infinity, minHeight: 50)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color.white.opacity(0.055))
+                    .fill(isActiveKeepAwake ? Theme.attention.opacity(0.11) : Color.white.opacity(0.055))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.075), lineWidth: 0.7)
+                    .strokeBorder(
+                        isActiveKeepAwake ? Theme.attention.opacity(0.32) : Color.white.opacity(0.075),
+                        lineWidth: 0.7
+                    )
             )
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(action.title)
-        .accessibilityHint(action.subtitle)
-        .help("\(action.title) · \(action.subtitle)")
+        .accessibilityHint(subtitleText)
+        .help("\(action.title) · \(subtitleText)")
     }
 
     @ViewBuilder
-    private func actionIcon(_ action: CustomAction) -> some View {
+    private func actionIcon(_ action: CustomAction, tint: Color) -> some View {
         if case let .application(_, path) = action.target, !path.isEmpty {
             Image(nsImage: NSWorkspace.shared.icon(forFile: path))
                 .resizable()
@@ -113,9 +127,9 @@ struct CustomShortcutsWidget: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         } else {
             SymbolIcon(name: action.systemImage, size: 12, weight: .semibold)
-                .foregroundStyle(accent)
+                .foregroundStyle(tint)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(accent.opacity(0.13), in: RoundedRectangle(
+                .background(tint.opacity(0.13), in: RoundedRectangle(
                     cornerRadius: 7, style: .continuous
                 ))
         }

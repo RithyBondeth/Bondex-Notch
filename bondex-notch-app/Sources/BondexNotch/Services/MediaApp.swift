@@ -20,6 +20,9 @@ struct MediaApp: Equatable, Hashable, Sendable, Identifiable {
         case chromium
         /// Dia: `execute tab n of window m javascript …`.
         case dia
+        /// Browsers without an AppleScript dictionary (such as Firefox), read
+        /// via the Bondex companion extension or CoreAudio output detection.
+        case external
     }
 
     let bundleIdentifier: String
@@ -44,11 +47,22 @@ struct MediaApp: Equatable, Hashable, Sendable, Identifiable {
     var id: String { bundleIdentifier }
 
     var isBrowser: Bool {
-        engine == .webkit || engine == .chromium || engine == .dia
+        engine == .webkit || engine == .chromium || engine == .dia || engine == .external
     }
 
-    /// True when the only way to read this browser is the window-title marker.
+    /// True when the only way to read this browser over AppleScript is the window-title marker.
     var readsByWindowTitleOnly: Bool { !canEnableJavaScript && audibleWindowMarker != nil }
+
+    /// True when this browser supports the Bondex companion browser extension
+    /// over Native Messaging (Chromium family + Firefox).
+    var supportsCompanionExtension: Bool {
+        switch engine {
+        case .chromium, .dia, .external:
+            return canEnableJavaScript || engine == .external
+        case .webkit, .music, .spotify:
+            return false
+        }
+    }
 
     var isRunning: Bool {
         !NSRunningApplication
@@ -87,7 +101,7 @@ struct MediaApp: Equatable, Hashable, Sendable, Identifiable {
         switch engine {
         case .dia: return .relaunch(arguments: ["--enable-applescript-javascript"])
         case .webkit, .chromium: return .browserSetting
-        case .music, .spotify: return nil
+        case .music, .spotify, .external: return nil
         }
     }
 
@@ -117,7 +131,7 @@ struct MediaApp: Equatable, Hashable, Sendable, Identifiable {
             special switch. Bondex can reopen it that way for you. Dia forgets \
             the switch when it quits, so this comes back after a restart.
             """
-        case .music, .spotify:
+        case .music, .spotify, .external:
             return ""
         }
     }
@@ -224,15 +238,29 @@ extension MediaApp {
         audibleWindowMarker: "🔊"
     )
 
-    /// Firefox is deliberately absent: it ships no scripting dictionary, so there
-    /// is no supported way to read a tab's media state out of it.
+    /// Firefox ships no AppleScript dictionary, so playback is read via the
+    /// Bondex companion extension (full controls) or CoreAudio audio detection.
+    static let firefox = MediaApp(
+        bundleIdentifier: "org.mozilla.firefox",
+        scriptName: "Firefox",
+        displayName: "Firefox",
+        engine: .external,
+        canEnableJavaScript: false
+    )
+
     static let browsers: [MediaApp] = [
-        .safari, .chrome, .brave, .edge, .arc, .dia, .atlas, .vivaldi, .opera, .chromium
+        .safari, .chrome, .brave, .edge, .arc, .dia, .atlas, .vivaldi, .opera, .chromium, .firefox
     ]
 
     static let players: [MediaApp] = [.music, .spotify]
 
     static let all: [MediaApp] = players + browsers
+
+    static func matching(bundleIdentifier: String?) -> MediaApp? {
+        guard let bundleIdentifier else { return nil }
+        let lower = bundleIdentifier.lowercased()
+        return all.first { $0.bundleIdentifier.lowercased() == lower }
+    }
 
     /// Running browsers, with the front-most one first so the window the user is
     /// actually looking at is probed before the ones behind it.

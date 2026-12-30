@@ -23,62 +23,77 @@ final class AgentAttentionHookTests: XCTestCase {
         XCTAssertEqual(try action(["hook_event_name": "StopFailure"]), .idle)
     }
 
-    // MARK: Gemini CLI
+    // MARK: Antigravity
 
-    /// The base fields Gemini CLI 0.55 sent, as captured from a real run.
-    private func gemini(_ event: String, _ fields: [String: Any] = [:]) throws -> AgentHookAction {
+    /// CamelCase protojson sent by Antigravity hooks.
+    private func antigravityPayload(_ event: String, _ fields: [String: Any] = [:]) throws -> AgentHookPayload {
         var object: [String: Any] = [
-            "session_id": "3f1c", "cwd": "/tmp/work", "transcript_path": "/tmp/t.json",
-            "timestamp": "2026-10-07T01:35:31.789Z", "hook_event_name": event
+            "hookEventName": event,
+            "conversationId": "conv-42",
+            "workspacePaths": ["/Users/me/Projects/Bondex-Notch"]
         ]
         object.merge(fields) { _, new in new }
-        return try action(object)
+        return AgentHookInput.parse(from: try JSONSerialization.data(withJSONObject: object))
     }
 
-    /// Gemini names the same moments differently.
-    func testAGeminiTurnReadsLikeAnyOther() throws {
-        XCTAssertEqual(try gemini("BeforeAgent", ["prompt": "fix the build"]), .busy(status: "Thinking"))
-        XCTAssertEqual(try gemini("BeforeTool", [
-            "tool_name": "run_shell_command",
-            "tool_input": ["command": "npm test", "description": "Running the test suite"]
-        ]), .busy(status: "Running the test suite"))
-        XCTAssertEqual(try gemini("BeforeTool", [
-            "tool_name": "run_shell_command", "tool_input": ["command": "npm test"]
-        ]), .busy(status: "Running npm test"))
-        XCTAssertEqual(try gemini("AfterTool", [
-            "tool_name": "replace", "tool_input": ["file_path": "/tmp/work/main.ts"]
-        ]), .busy(status: "Editing main.ts"))
-        XCTAssertEqual(try gemini("BeforeTool", ["tool_name": "grep_search", "tool_input": [:]]),
-                       .busy(status: "Searching the code"))
-        XCTAssertEqual(try gemini("AfterAgent", ["prompt_response": "Done."]), .idle)
-        XCTAssertEqual(try gemini("SessionEnd", ["reason": "exit"]), .idle)
-        XCTAssertEqual(try gemini("SessionStart", ["source": "startup"]), .ignore)
+    func testAnAntigravityTurnReadsLikeAnyOther() throws {
+        let pre = try antigravityPayload("PreInvocation")
+        XCTAssertEqual(pre.action, .busy(status: "Thinking"))
+        XCTAssertEqual(pre.sessionID, "conv-42")
+        XCTAssertEqual(pre.project, "Bondex-Notch")
+        XCTAssertEqual(pre.cwd, "/Users/me/Projects/Bondex-Notch")
+
+        XCTAssertEqual(try antigravityPayload("PreToolUse", [
+            "toolCall": [
+                "id": "call-1",
+                "name": "run_command",
+                "args": ["CommandLine": "swift test", "toolSummary": "Running unit tests"]
+            ]
+        ]).action, .busy(status: "Running unit tests"))
+        XCTAssertEqual(try antigravityPayload("PreToolUse", [
+            "toolCall": [
+                "id": "call-2",
+                "name": "run_command",
+                "args": ["CommandLine": "swift test"]
+            ]
+        ]).action, .busy(status: "Running swift test"))
+        XCTAssertEqual(try antigravityPayload("PreToolUse", [
+            "toolCall": [
+                "id": "call-3",
+                "name": "update_focus",
+                "args": ["focus": "Inspecting auth refresh"]
+            ]
+        ]).action, .busy(status: "Inspecting auth refresh"))
+        XCTAssertEqual(try antigravityPayload("PostToolUse", [
+            "toolCall": [
+                "id": "call-4",
+                "name": "edit_file",
+                "args": ["Path": "/tmp/work/main.swift"]
+            ]
+        ]).action, .busy(status: "Editing main.swift"))
+        XCTAssertEqual(try antigravityPayload("PreToolUse", [
+            "toolCall": ["id": "call-5", "name": "read_file", "args": ["Path": "/tmp/work/README.md"]]
+        ]).action, .busy(status: "Reading README.md"))
+        XCTAssertEqual(try antigravityPayload("PreToolUse", [
+            "toolCall": ["id": "call-6", "name": "search_web", "args": ["query": "swift"]]
+        ]).action, .busy(status: "Searching the web"))
+        XCTAssertEqual(try antigravityPayload("PreToolUse", [
+            "toolCall": ["id": "call-7", "name": "invoke_subagent", "args": [:]]
+        ]).action, .busy(status: "Delegating work"))
+        XCTAssertEqual(try antigravityPayload("PostInvocation").action, .busy(status: "Thinking"))
+        XCTAssertEqual(try antigravityPayload("Stop").action, .idle)
+        XCTAssertEqual(try antigravityPayload("SessionStart").action, .ignore)
     }
 
-    /// Gemini's approval prompt arrives as a Notification. Its own message
-    /// ("Tool Shell requires execution") is replaced by what the tool will do.
-    func testAGeminiApprovalNeedsYou() throws {
-        XCTAssertEqual(try gemini("Notification", [
-            "notification_type": "ToolPermission",
-            "message": "Tool Shell requires execution",
-            "details": ["type": "exec", "title": "Shell", "command": "rm -rf build", "rootCommand": "rm"]
-        ]), .attention(message: "Approve: Running rm -rf build"))
-        XCTAssertEqual(try gemini("Notification", [
-            "notification_type": "ToolPermission",
-            "message": "Tool Edit requires editing",
-            "details": ["type": "edit", "title": "Edit", "fileName": "main.ts"]
-        ]), .attention(message: "Approve: Editing main.ts"))
-        XCTAssertEqual(try gemini("Notification", [
-            "notification_type": "ToolPermission",
-            "message": "Tool requires confirmation"
-        ]), .attention(message: "Needs your approval"))
-    }
-
-    func testAGeminiQuestionOrPlanNeedsYou() throws {
-        XCTAssertEqual(try gemini("BeforeTool", ["tool_name": "ask_user", "tool_input": [:]]),
-                       .attention(message: "Has a question for you"))
-        XCTAssertEqual(try gemini("BeforeTool", ["tool_name": "exit_plan_mode", "tool_input": [:]]),
-                       .attention(message: "Plan ready for review"))
+    func testAnAntigravityQuestionNeedsYou() throws {
+        XCTAssertEqual(try antigravityPayload("PreToolUse", [
+            "toolCall": ["id": "call-q", "name": "ask_question", "args": [:]]
+        ]).action, .attention(message: "Has a question for you"))
+        guard case .busy = try antigravityPayload("PostToolUse", [
+            "toolCall": ["id": "call-q", "name": "ask_question", "args": [:]]
+        ]).action else {
+            return XCTFail("an answered Antigravity question should resume as busy")
+        }
     }
 
     func testAPermissionPromptNotificationNeedsYou() throws {
@@ -145,9 +160,9 @@ final class AgentAttentionHookTests: XCTestCase {
 
     func testTheAttentionFlagParses() {
         guard case .command(.attention(let kind, let message)) = AgentSignalCommand.parse(
-            ["bondex", "--agent-attention", "gemini", "Approve", "the", "edit"]
+            ["bondex", "--agent-attention", "antigravity", "Approve", "the", "edit"]
         ) else { return XCTFail("--agent-attention should parse") }
-        XCTAssertEqual(kind, .gemini)
+        XCTAssertEqual(kind, .antigravity)
         XCTAssertEqual(message, "Approve the edit")
     }
 }

@@ -56,7 +56,7 @@ export const TRACKS = [
 ];
 
 /** Elapsed seconds the renderer gives each agent's run. */
-const RUN_SO_FAR: Record<AgentId, number> = { claude: 374, codex: 52, gemini: 3725, ollama: 20 };
+const RUN_SO_FAR: Record<AgentId, number> = { claude: 374, codex: 52, antigravity: 3725, ollama: 20 };
 
 const ATTENTION_STATUS = 'Approve: Running swift test';
 const FOCUS_MINUTES = 25;
@@ -564,7 +564,7 @@ export type Demo = Omit<ReturnType<typeof useDemo>, 'setRoot'>;
 const AGENT_STATUS: Record<AgentId, string> = {
   claude: 'Editing PeekView.swift',
   codex: 'Running tests',
-  gemini: 'Reading files',
+  antigravity: 'Reading files',
   ollama: 'Summarising local changes',
 };
 

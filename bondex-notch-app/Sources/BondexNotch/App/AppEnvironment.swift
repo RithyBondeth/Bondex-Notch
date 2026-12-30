@@ -11,9 +11,11 @@ final class AppEnvironment: ObservableObject {
     let nowPlaying: NowPlayingService
     let metrics: SystemMetricsService
     let systemHUD: SystemHUDService
+    let audioRouting: AudioRoutingService
     let deviceBatteries: DeviceBatteryService
     let privacyActivity: PrivacyActivityService
     let focusTimer: FocusTimerService
+    let keepAwake: KeepAwakeService
     let buddy: WellnessBuddyService
     let meetings: UpcomingMeetingService
     let smartProfiles: SmartProfileService
@@ -51,9 +53,11 @@ final class AppEnvironment: ObservableObject {
         self.nowPlaying = NowPlayingService(events: events)
         self.metrics = SystemMetricsService(events: events)
         self.systemHUD = SystemHUDService()
+        self.audioRouting = AudioRoutingService()
         self.deviceBatteries = DeviceBatteryService()
         self.privacyActivity = PrivacyActivityService()
         self.focusTimer = FocusTimerService(defaults: defaults, events: events)
+        self.keepAwake = KeepAwakeService(events: events)
         self.buddy = WellnessBuddyService(defaults: defaults)
         self.meetings = UpcomingMeetingService()
         self.smartProfiles = SmartProfileService(settings: settings)
@@ -299,6 +303,12 @@ final class AppEnvironment: ObservableObject {
         // Inert unless this is a release build that carries a feed and a key;
         // even then it checks nothing until the person has agreed to it.
         updates.start()
+        // If the user previously installed the browser extension bridge and
+        // later moved or updated Bondex Notch.app, keep the wrapper pointing at
+        // this copy automatically so the extension never silently breaks.
+        if case .staleBinary = BrowserExtensionSetup.status() {
+            _ = try? BrowserExtensionSetup.install()
+        }
         applyWidgetActivation(settings.preferences)
     }
 
@@ -319,6 +329,7 @@ final class AppEnvironment: ObservableObject {
         agentUsage.suspend()
         liveActivities.stop()
         systemHUD.stop()
+        audioRouting.stop()
         deviceBatteries.stop()
         privacyActivity.stop()
         meetings.stop()
@@ -329,6 +340,7 @@ final class AppEnvironment: ObservableObject {
         // survives quitting and relaunching, and cancelling it here, on the way
         // out, erased exactly what the restore path reads back.
         focusTimer.suspend()
+        keepAwake.disable(silent: true)
     }
 
     @discardableResult
@@ -374,7 +386,18 @@ final class AppEnvironment: ObservableObject {
             buddy.logWater()
             accessibilityAnnouncements.announce("Logged a glass of water")
             return true
+
+        case .toggleKeepAwake:
+            _ = toggleKeepAwake()
+            return true
         }
+    }
+
+    @discardableResult
+    func toggleKeepAwake(duration: TimeInterval? = nil) -> Bool {
+        let active = keepAwake.toggle(duration: duration)
+        accessibilityAnnouncements.announce(active ? "Keep Awake enabled" : "Keep Awake disabled")
+        return active
     }
 
     private func showFromAppIntent(_ tab: NotchTab) {
@@ -382,6 +405,18 @@ final class AppEnvironment: ObservableObject {
         notch.tab = tab
         notch.setPinned(true)
         notch.expand()
+    }
+
+    /// Brings the terminal, IDE, or desktop app running `activity` to the front
+    /// and collapses the notch so it stays out of the way.
+    @discardableResult
+    func focusAgent(_ activity: AgentActivity) -> Bool {
+        let focused = agents.focus(activity)
+        if focused {
+            commandPalette.dismiss()
+            notch.collapse()
+        }
+        return focused
     }
 
     private var isPlaying = false
@@ -532,6 +567,15 @@ final class AppEnvironment: ObservableObject {
         } else {
             deviceBatteries.suspend()
         }
+
+        let showsAudioControls = isDisplayActive
+            && expanded
+            && (currentTab == .music || currentTab == .system || commandPalette.isPresented)
+        if showsAudioControls {
+            audioRouting.start()
+        } else {
+            audioRouting.stop()
+        }
     }
 
     /// Brings every service in line with the current preferences.
@@ -604,6 +648,7 @@ final class AppEnvironment: ObservableObject {
             }
         }
 
+        meetings.excludedCalendarIDs = Set(preferences.excludedCalendarIDs)
         if displayActive, mayAskForPermissions,
            preferences.upcomingMeetingsEnabled || smartProfiles.needsMeetingContext {
             meetings.start()
@@ -652,7 +697,14 @@ final class AppEnvironment: ObservableObject {
         }
 
         if mayAskForPermissions, settings.isTabEnabled(.files) {
-            files.start()
+            let resolved = FileActivityService.resolveDirectory(
+                from: preferences.downloadsFolderBookmark
+            )
+            if let refreshed = resolved.refreshedBookmark,
+               refreshed != preferences.downloadsFolderBookmark {
+                settings.preferences.downloadsFolderBookmark = refreshed
+            }
+            files.start(directory: resolved.url)
         } else {
             files.stop()
         }
@@ -690,6 +742,7 @@ final class AppEnvironment: ObservableObject {
     }
 
     func presentCommandPalette() {
+        audioRouting.start()
         commandPalette.present()
         notch.setPinned(true)
         notch.expand()
@@ -722,6 +775,24 @@ final class AppEnvironment: ObservableObject {
             }
             commandPalette.dismiss()
 
+        case .toggleKeepAwake:
+            _ = toggleKeepAwake()
+            commandPalette.dismiss()
+
+        case .toggleMute:
+            audioRouting.toggleMute()
+            accessibilityAnnouncements.announce(
+                audioRouting.isMuted ? "Audio muted" : "Audio unmuted"
+            )
+            commandPalette.dismiss()
+
+        case let .selectAudioOutput(deviceID):
+            if let device = audioRouting.devices.first(where: { $0.id == deviceID }),
+               audioRouting.selectDevice(deviceID) {
+                accessibilityAnnouncements.announce("Audio output switched to \(device.name)")
+            }
+            commandPalette.dismiss()
+
         case .logWater:
             buddy.logWater()
             accessibilityAnnouncements.announce("Logged a glass of water")
@@ -736,7 +807,11 @@ final class AppEnvironment: ObservableObject {
             guard let action = settings.preferences.customActions.first(where: { $0.id == id }) else {
                 return
             }
-            customActions.perform(action, toggleWidget: toggleWidget)
+            customActions.perform(
+                action,
+                toggleWidget: toggleWidget,
+                toggleKeepAwake: { [weak self] in self?.toggleKeepAwake() ?? false }
+            )
             commandPalette.dismiss()
 
         case let .clipboard(id):
@@ -852,6 +927,45 @@ final class AppEnvironment: ObservableObject {
             ))
         }
 
+        commands.append(CommandPaletteCommand(
+            id: "keep-awake-toggle",
+            title: keepAwake.isActive ? "Turn Keep Awake off" : "Turn Keep Awake on",
+            subtitle: keepAwake.isActive
+                ? "Restore normal display sleep"
+                : "Prevent display from sleeping",
+            systemImage: keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer",
+            category: "Action",
+            keywords: ["caffeine", "sleep", "awake", "display", "screen"],
+            priority: 4,
+            action: .toggleKeepAwake
+        ))
+
+        if audioRouting.canSetMute || audioRouting.canSetVolume {
+            commands.append(CommandPaletteCommand(
+                id: "audio-mute-toggle",
+                title: audioRouting.isMuted ? "Unmute audio" : "Mute audio",
+                subtitle: audioRouting.currentDevice?.name ?? "System output",
+                systemImage: audioRouting.isMuted ? "speaker.wave.2.fill" : "speaker.slash.fill",
+                category: "Audio",
+                keywords: ["volume", "sound", "silence", "speaker"],
+                priority: 5,
+                action: .toggleMute
+            ))
+        }
+
+        commands += audioRouting.devices.enumerated().map { index, device in
+            CommandPaletteCommand(
+                id: "audio-output-\(device.id)",
+                title: "Audio: \(device.name)",
+                subtitle: device.isDefault ? "Current output device" : "Switch audio output",
+                systemImage: device.systemImage,
+                category: "Audio",
+                keywords: ["sound", "speaker", "output", "headphones", "airpods", device.name],
+                priority: 20 + index,
+                action: .selectAudioOutput(device.id)
+            )
+        }
+
         if settings.isTabEnabled(.shortcuts) {
             commands += settings.preferences.customActions.enumerated().map { index, action in
                 CommandPaletteCommand(
@@ -860,7 +974,7 @@ final class AppEnvironment: ObservableObject {
                     subtitle: action.subtitle,
                     systemImage: action.systemImage,
                     category: "Shortcut",
-                    keywords: ["app", "shortcut", "run", "open", "toggle"],
+                    keywords: ["app", "shortcut", "run", "open", "toggle", "url", "website", "awake"],
                     priority: 10 + index,
                     action: .customAction(action.id)
                 )

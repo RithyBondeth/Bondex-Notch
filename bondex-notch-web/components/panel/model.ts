@@ -84,13 +84,13 @@ export const accentHex = (id: AccentId) => ACCENTS.find((accent) => accent.id ==
 
 /* ── Agents · AgentKind ──────────────────────────────────── */
 
-export type AgentId = 'claude' | 'codex' | 'gemini' | 'ollama';
+export type AgentId = 'claude' | 'codex' | 'antigravity' | 'ollama';
 
 /** Display names and tints from AgentKind; statuses from the preview renderer. */
 export const AGENTS: Array<{ id: AgentId; name: string; tint: string; status: string }> = [
   { id: 'claude', name: 'Claude', tint: '#d97757', status: 'Editing PeekView.swift' },
   { id: 'codex', name: 'Codex', tint: '#6b73fa', status: 'Running tests' },
-  { id: 'gemini', name: 'Gemini', tint: '#5c8cfa', status: 'Reading files' },
+  { id: 'antigravity', name: 'Antigravity', tint: '#4d8ffa', status: 'Reading files' },
   { id: 'ollama', name: 'Ollama', tint: '#dbdbe0', status: 'Summarising local changes' },
 ];
 

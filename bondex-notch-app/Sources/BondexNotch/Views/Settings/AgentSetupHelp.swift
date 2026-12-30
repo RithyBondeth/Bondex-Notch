@@ -4,7 +4,7 @@ import SwiftUI
 /// Hook setup for the agent indicator.
 ///
 /// Process presence works without setup. Hooks add the exact live state and
-/// "Needs you". For Claude Code, Codex and Gemini, Bondex writes the hook
+/// "Needs you". For Claude Code, Codex and Antigravity, Bondex writes the hook
 /// itself and checks it each time this opens, because a setup from an older
 /// version, or one left pointing at a copy of the app that has since moved,
 /// fails silently. Other agents get the explicit commands to wire by hand.
@@ -288,7 +288,12 @@ struct AgentSetupHelp: View {
     // MARK: Text
 
     private func hint(for target: AgentHookSetup.Target) -> String {
-        "\(target.displayPath) → hooks.\(target.events.joined(separator: " / "))"
+        switch target.format {
+        case .standard:
+            return "\(target.displayPath) → hooks.\(target.events.joined(separator: " / "))"
+        case let .antigravityNamedGroup(groupName, _):
+            return "\(target.displayPath) → \(groupName).\(target.events.joined(separator: " / "))"
+        }
     }
 
     /// The explicit busy/attention/idle calls, for agents that do not pass

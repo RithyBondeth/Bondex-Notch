@@ -237,11 +237,13 @@ final class MediaAppTests: XCTestCase {
     }
 
     func testEveryBrowserIsReadableSomeHow() {
-        // A browser that can neither run JavaScript nor mark its audible window
-        // is unreadable, and listing it only costs Apple Events every poll.
+        // A browser that can neither run JavaScript, mark its audible window,
+        // nor connect via the companion extension is unreadable.
         for app in MediaApp.browsers {
             XCTAssertTrue(
-                app.canEnableJavaScript || app.audibleWindowMarker != nil,
+                app.canEnableJavaScript
+                    || app.audibleWindowMarker != nil
+                    || app.supportsCompanionExtension,
                 "\(app.displayName) has no way to be read at all"
             )
         }
@@ -680,6 +682,13 @@ final class ScriptErrorClassificationTests: XCTestCase {
 
 /// Every browser that can be fixed offers the fix the user can actually take.
 final class BrowserMediaAccessTests: XCTestCase {
+
+    func testDiaTabListUsesActiveTabWithFocusedFallback() {
+        let reader = BrowserMediaReader(engine: AppleScriptEngine())
+        let script = reader.tabListScript(for: .dia)
+        XCTAssertTrue(script.contains("id of active tab of window wi"))
+        XCTAssertTrue(script.contains("isFocused of every tab of window wi"))
+    }
 
     func testDiaIsReopenedWithItsLaunchSwitch() {
         XCTAssertEqual(MediaApp.dia.mediaAccessFix, .relaunch(arguments: ["--enable-applescript-javascript"]))
