@@ -132,10 +132,12 @@ code {
   transition: transform .9s var(--ease);
 }
 
-/* Luminous depth layers. The canvas supplies the bold wallpaper ribbons;
-   these transparent overlays give the quieter colour fields a sense of
-   atmosphere without introducing another bitmap or obscuring the product. */
+/* Luminous depth layers. The WebGL canvas drives the flowing liquid silk
+   ribbons; these compositor-only overlays add volumetric aurora drift,
+   diagonal satin shimmer, rotating specular orbital arcs, and parallax
+   micro-starlight without extra repaints. */
 .field__aurora,
+.field__shimmer,
 .field__orbit,
 .field__starlight {
   position: absolute;
@@ -143,19 +145,49 @@ code {
 }
 
 .field__aurora {
-  inset: -18%;
+  inset: -20%;
   z-index: 1;
-  background:
-    radial-gradient(circle 29% at 18% 18%, rgba(117, 220, 255, .40), transparent 72%),
-    radial-gradient(circle 31% at 82% 77%, rgba(68, 232, 202, .28), transparent 72%),
-    radial-gradient(circle 24% at 71% 18%, rgba(166, 124, 255, .22), transparent 74%),
-    radial-gradient(circle 23% at 26% 82%, rgba(231, 143, 218, .16), transparent 76%);
-  filter: blur(44px) saturate(125%);
+  filter: blur(48px) saturate(130%);
   mix-blend-mode: screen;
-  opacity: .76;
-  transform: translate3d(var(--aurora-x), var(--aurora-y), 0) scale(1.02);
-  transition: transform 1.4s var(--ease);
-  animation: fieldAuroraPulse 10s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+.field__aurora--a {
+  background:
+    radial-gradient(circle 28% at 20% 22%, rgba(117, 224, 255, .42), transparent 72%),
+    radial-gradient(circle 30% at 80% 74%, rgba(68, 232, 206, .30), transparent 72%);
+  opacity: .72;
+  translate: var(--aurora-x) var(--aurora-y);
+  transition: translate 1.4s var(--ease);
+  animation: fieldAuroraDriftA 18s ease-in-out infinite alternate;
+}
+
+.field__aurora--b {
+  background:
+    radial-gradient(circle 25% at 74% 20%, rgba(166, 132, 255, .28), transparent 74%),
+    radial-gradient(circle 26% at 28% 80%, rgba(214, 152, 240, .20), transparent 75%),
+    radial-gradient(circle 22% at 52% 48%, rgba(84, 204, 255, .18), transparent 72%);
+  opacity: .64;
+  translate: calc(var(--aurora-x) * -0.75) calc(var(--aurora-y) * -0.75);
+  transition: translate 1.8s var(--ease);
+  animation: fieldAuroraDriftB 24s ease-in-out infinite alternate;
+}
+
+/* Soft diagonal silk light sweep echoing the 135° ribbon flow */
+.field__shimmer {
+  inset: -35%;
+  z-index: 2;
+  background: linear-gradient(
+    135deg,
+    transparent 34%,
+    rgba(195, 226, 255, .06) 44%,
+    rgba(255, 255, 255, .11) 50%,
+    rgba(110, 212, 255, .06) 56%,
+    transparent 66%
+  );
+  mix-blend-mode: soft-light;
+  opacity: .7;
+  animation: fieldShimmerSweep 20s ease-in-out infinite alternate;
   will-change: transform, opacity;
 }
 
@@ -170,18 +202,40 @@ code {
   box-shadow:
     inset 0 0 90px rgba(108, 203, 255, .055),
     0 0 90px rgba(34, 115, 236, .06);
-  opacity: .72;
+  opacity: .74;
+  will-change: transform;
 }
 
-.field__orbit::before,
+/* Traveling specular highlight arc gliding silently around each orbital ring */
+.field__orbit::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.2px;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(195, 234, 255, .04) 240deg,
+    rgba(140, 224, 255, .36) 295deg,
+    rgba(255, 255, 255, .52) 322deg,
+    rgba(195, 207, 234, .18) 344deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: fieldOrbitSpin 32s linear infinite;
+  will-change: transform;
+}
+
 .field__orbit::after {
   content: "";
   position: absolute;
+  inset: 12%;
   border: 1px solid rgba(228, 244, 255, .08);
   border-radius: inherit;
 }
-.field__orbit::before { inset: 8%; }
-.field__orbit::after { inset: 17%; border-color: rgba(92, 218, 255, .07); }
 
 .field__orbit--one {
   top: max(-49vmax, -560px);
@@ -192,32 +246,74 @@ code {
   right: -30vmax;
   bottom: max(-53vmax, -620px);
   width: min(88vmax, 1280px);
-  opacity: .45;
+  opacity: .48;
   animation: fieldOrbitDrift 34s ease-in-out -8s infinite alternate-reverse;
+}
+.field__orbit--two::before {
+  animation-duration: 46s;
+  animation-direction: reverse;
 }
 
 .field__starlight {
-  inset: 0;
+  inset: -6%;
   z-index: 3;
-  background-image:
-    radial-gradient(circle, rgba(255,255,255,.58) 0 .7px, transparent .9px),
-    radial-gradient(circle, rgba(152,225,255,.45) 0 .6px, transparent .85px);
-  background-position: 0 0, 37px 53px;
-  background-size: 89px 89px, 137px 137px;
   mix-blend-mode: soft-light;
-  opacity: .18;
   -webkit-mask-image: radial-gradient(ellipse 86% 72% at 50% 36%, #000 0 42%, transparent 82%);
   mask-image: radial-gradient(ellipse 86% 72% at 50% 36%, #000 0 42%, transparent 82%);
+  will-change: transform, opacity;
+}
+.field__starlight--a {
+  background-image: radial-gradient(circle, rgba(255,255,255,.64) 0 .75px, transparent .95px);
+  background-size: 92px 92px;
+  opacity: .20;
+  animation: fieldStarlightA 14s ease-in-out infinite alternate;
+}
+.field__starlight--b {
+  background-image: radial-gradient(circle, rgba(152,225,255,.55) 0 .65px, transparent .9px);
+  background-position: 37px 53px;
+  background-size: 142px 142px;
+  opacity: .16;
+  animation: fieldStarlightB 19s ease-in-out infinite alternate;
 }
 
-@keyframes fieldAuroraPulse {
-  from { opacity: .60; }
-  to { opacity: .84; }
+@keyframes fieldAuroraDriftA {
+  0%   { transform: translate3d(-3%, -2%, 0) scale(1.00) rotate(0deg); opacity: .58; }
+  50%  { transform: translate3d(2.5%, 3%, 0) scale(1.07) rotate(5deg); opacity: .82; }
+  100% { transform: translate3d(4%, -2.5%, 0) scale(1.02) rotate(-4deg); opacity: .68; }
+}
+
+@keyframes fieldAuroraDriftB {
+  0%   { transform: translate3d(3%, 2.5%, 0) scale(1.03) rotate(0deg); opacity: .54; }
+  50%  { transform: translate3d(-3.5%, -1.5%, 0) scale(1.09) rotate(-6deg); opacity: .78; }
+  100% { transform: translate3d(-1.5%, 3.5%, 0) scale(0.99) rotate(4deg); opacity: .62; }
+}
+
+@keyframes fieldShimmerSweep {
+  0%   { transform: translate3d(-14%, -10%, 0); opacity: .35; }
+  50%  { transform: translate3d(6%, 4%, 0); opacity: .78; }
+  100% { transform: translate3d(16%, 12%, 0); opacity: .42; }
+}
+
+@keyframes fieldOrbitSpin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
 }
 
 @keyframes fieldOrbitDrift {
-  from { transform: translate3d(-1.5%, -1%, 0) rotate(-2deg) scale(.98); }
-  to { transform: translate3d(2%, 1.5%, 0) rotate(3deg) scale(1.035); }
+  from { transform: translate3d(-1.8%, -1.2%, 0) rotate(-2.5deg) scale(.98); }
+  to   { transform: translate3d(2.2%, 1.8%, 0) rotate(3.5deg) scale(1.04); }
+}
+
+@keyframes fieldStarlightA {
+  0%   { transform: translate3d(0, 0, 0); opacity: .12; }
+  50%  { transform: translate3d(8px, -10px, 0); opacity: .24; }
+  100% { transform: translate3d(-6px, -18px, 0); opacity: .15; }
+}
+
+@keyframes fieldStarlightB {
+  0%   { transform: translate3d(0, 0, 0); opacity: .18; }
+  50%  { transform: translate3d(-10px, 8px, 0); opacity: .10; }
+  100% { transform: translate3d(10px, 16px, 0); opacity: .22; }
 }
 
 /* Grain — the exact bitmap texture from the source gradient, held back to a
@@ -253,7 +349,12 @@ code {
   z-index: 5;
   width: 64vw;
   height: 64vw;
-  background: radial-gradient(circle closest-side, rgba(255,255,255,.08), transparent 68%);
+  background: radial-gradient(
+    circle closest-side,
+    rgba(198, 232, 255, .11),
+    rgba(60, 193, 246, .04) 38%,
+    transparent 68%
+  );
   transform: translate3d(calc(var(--spot-x) - 32vw), calc(var(--spot-y) - 32vw), 0);
   will-change: transform;
   pointer-events: none;
@@ -2599,11 +2700,11 @@ html[data-motion-ready="true"] .state.is-visible .mini-wrap {
 
 @media (max-width: 900px) {
   .field__aurora {
-    filter: blur(34px) saturate(122%);
-    animation: none;
+    filter: blur(32px) saturate(122%);
   }
-  .field__orbit { animation: none; }
-  .field__starlight { opacity: .12; }
+  .field__aurora--b { display: none; }
+  .field__orbit::before { animation-duration: 48s; }
+  .field__starlight { opacity: .11; }
 
   .notchbar__links { display: none; }
   .notchbar__lens { display: none; }
@@ -3121,9 +3222,30 @@ html[data-motion-ready="true"] .state.is-visible .mini-wrap {
 .real-stage--appearance {
   min-height: 290px;
   background:
-    radial-gradient(circle at 22% 20%, rgba(126, 215, 255, .28), transparent 46%),
-    radial-gradient(circle at 80% 78%, rgba(173, 120, 250, .22), transparent 46%),
-    linear-gradient(160deg, rgba(30, 82, 180, .55), rgba(12, 28, 72, .52));
+    radial-gradient(circle at 22% 20%, rgba(126, 215, 255, .30), transparent 46%),
+    radial-gradient(circle at 80% 78%, rgba(173, 120, 250, .24), transparent 46%),
+    linear-gradient(160deg, rgba(30, 82, 180, .58), rgba(12, 28, 72, .54));
+}
+.real-stage--appearance::before {
+  content: "";
+  position: absolute;
+  inset: -30%;
+  background:
+    radial-gradient(circle 42% at 30% 35%, rgba(86, 206, 255, .34), transparent 68%),
+    radial-gradient(circle 38% at 72% 66%, rgba(195, 207, 234, .26), transparent 68%),
+    radial-gradient(circle 36% at 62% 22%, rgba(154, 120, 255, .24), transparent 70%);
+  filter: blur(28px);
+  animation: appearanceWallpaperDrift 14s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+.real-stage--appearance > * {
+  position: relative;
+  z-index: 1;
+}
+@keyframes appearanceWallpaperDrift {
+  0%   { transform: translate3d(-6%, -4%, 0) rotate(-3deg) scale(1); }
+  50%  { transform: translate3d(5%, 4%, 0) rotate(4deg) scale(1.06); }
+  100% { transform: translate3d(7%, -3%, 0) rotate(-2deg) scale(1.02); }
 }
 
 .real-agent-toggles--seven {

@@ -32,8 +32,11 @@ export default function DownloadPage() {
           </a>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '20px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', marginBottom: '20px' }}>
           <BrewInstallPill />
+          <p style={{ margin: 0, fontSize: '11.5px', color: 'rgba(255, 255, 255, 0.56)' }}>
+            Copies both <code>brew tap</code> and <code>brew install --cask</code> for one-paste setup.
+          </p>
         </div>
 
         <div style={{
