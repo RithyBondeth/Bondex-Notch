@@ -20,6 +20,7 @@ struct ExpandedView: View {
     @ObservedObject private var settings: SettingsStore
     @ObservedObject private var commandPalette: CommandPaletteService
     @ObservedObject private var keepAwake: KeepAwakeService
+    @ObservedObject private var focusMode: FocusModeService
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -27,6 +28,7 @@ struct ExpandedView: View {
         self.settings = environment.settings
         self.commandPalette = environment.commandPalette
         self.keepAwake = environment.keepAwake
+        self.focusMode = environment.focusMode
     }
 
     private var accent: Color { settings.effectiveAccentColor }
@@ -139,6 +141,15 @@ struct ExpandedView: View {
                     .accessibilityLabel("Keep Awake active, turn off")
                     .transition(.scale.combined(with: .opacity))
                 }
+
+                if focusMode.isDoNotDisturbActive {
+                    NotchButton(systemImage: "moon.fill", size: 8.5, tint: Theme.focusModeTint) {
+                        focusMode.toggle()
+                    }
+                    .help("\(focusMode.activeModeName ?? "Do Not Disturb") active — click to toggle or open Focus settings")
+                    .accessibilityLabel("Do Not Disturb active")
+                    .transition(.scale.combined(with: .opacity))
+                }
             }
             .frame(width: wingWidth, alignment: .leading)
 
@@ -177,6 +188,7 @@ struct ExpandedView: View {
             value: environment.privacyActivity.state.isActive
         )
         .animation(Motion.content(settings.motion), value: keepAwake.isActive)
+        .animation(Motion.content(settings.motion), value: focusMode.isDoNotDisturbActive)
     }
 
     // MARK: Tabs
@@ -187,10 +199,13 @@ struct ExpandedView: View {
     /// drawn, before the direction of this change was known.
     private var tabTransition: AnyTransition {
         guard !reduceMotion else { return .opacity }
-        let shift: CGFloat = notch.tabAdvances ? 16 : -16
+        let shift: CGFloat = notch.tabAdvances ? 20 : -20
         return .asymmetric(
-            insertion: .offset(x: shift).combined(with: .opacity),
-            removal: .opacity
+            insertion: .offset(x: shift)
+                .combined(with: .scale(scale: 0.985, anchor: .top))
+                .combined(with: .opacity),
+            removal: .scale(scale: 0.99, anchor: .top)
+                .combined(with: .opacity)
         )
     }
 
@@ -203,15 +218,25 @@ struct ExpandedView: View {
                     accent: accent,
                     selection: tabSelection
                 ) {
-                    withAnimation(Motion.content(settings.motion)) { notch.tab = tab }
+                    withAnimation(Motion.tabPill(settings.motion)) { notch.tab = tab }
                 }
             }
         }
         .padding(3)
-        .background(Color.white.opacity(0.045), in: Capsule(style: .continuous))
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.white.opacity(0.05))
+        )
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.7)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.14), Color.white.opacity(0.05)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
         )
         .frame(maxWidth: .infinity)
     }
@@ -258,14 +283,21 @@ private struct TabChip: View {
     let selection: Namespace.ID
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
     @FocusState private var isFocused: Bool
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                SymbolIcon(name: tab.systemImage, size: 9, weight: .semibold)
-                    .foregroundStyle(isSelected ? accent : Theme.secondaryText)
+                SymbolIcon(
+                    name: tab.systemImage,
+                    size: 9.5,
+                    weight: .semibold,
+                    bounceTrigger: !reduceMotion && isSelected
+                )
+                .foregroundStyle(isSelected ? accent : (isHovering ? Theme.primaryText : Theme.secondaryText))
+                .frame(width: 12, height: 12)
                 if isSelected {
                     Text(tab.title)
                         .font(.system(size: Theme.TextSize.footnote, weight: .semibold))
@@ -275,30 +307,43 @@ private struct TabChip: View {
                         // jumps a whole label's width in one frame.
                         .transition(
                             .asymmetric(
-                                insertion: .opacity.animation(Motion.hover.delay(0.06)),
+                                insertion: .opacity.animation(Motion.hover.delay(0.05)),
                                 removal: .opacity.animation(.linear(duration: 0.05))
                             )
                         )
                 }
             }
             .foregroundStyle(isSelected ? Theme.primaryText : Theme.secondaryText)
-            .padding(.horizontal, isSelected ? 8 : 6)
+            .padding(.horizontal, isSelected ? 9 : 6.5)
             .padding(.vertical, 4.5)
             .background {
                 if isSelected {
                     // One pill, handed from chip to chip, so it slides to the
                     // new tab instead of vanishing here and appearing there.
                     Capsule(style: .continuous)
-                        .fill(accent.opacity(0.17))
+                        .fill(
+                            LinearGradient(
+                                colors: [accent.opacity(0.24), accent.opacity(0.13)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
                         .overlay(
                             Capsule(style: .continuous)
-                                .strokeBorder(accent.opacity(0.32), lineWidth: 0.7)
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [accent.opacity(0.5), accent.opacity(0.2)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.8
+                                )
                         )
-                        .shadow(color: accent.opacity(0.13), radius: 7)
+                        .shadow(color: accent.opacity(0.22), radius: 8, y: 1)
                         .matchedGeometryEffect(id: "selection", in: selection)
                 } else {
                     Capsule(style: .continuous)
-                        .fill(Color.white.opacity(isHovering ? 0.09 : 0))
+                        .fill(Color.white.opacity(isHovering ? 0.11 : 0))
                 }
             }
             .overlay(
@@ -310,7 +355,7 @@ private struct TabChip: View {
             .contentShape(Capsule())
             .animation(Motion.hover, value: isHovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.94))
         .focused($isFocused)
         .onHover { isHovering = $0 }
         // The chips are icons until selected; the name is a hover away.

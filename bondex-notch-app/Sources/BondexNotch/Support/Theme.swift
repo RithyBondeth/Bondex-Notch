@@ -79,6 +79,31 @@ enum Theme {
     /// the menu bar, without the alarm of red, and distinct from every agent's
     /// own tint.
     static let attention = Color(red: 1.0, green: 0.72, blue: 0.22)
+    static let bluetoothTint = Color(red: 0.30, green: 0.62, blue: 1.0)
+    static let focusModeTint = Color(red: 0.58, green: 0.45, blue: 0.98)
+    static let chargingTint = Color(red: 0.30, green: 0.84, blue: 0.54)
+    static let brightnessTint = Color(red: 1.0, green: 0.76, blue: 0.28)
+
+    static func systemHUDTint(for hud: SystemHUDPresentation) -> Color {
+        switch hud.kind {
+        case .battery where hud.clampedLevel < 0.15 && !hud.isActive:
+            return Color(red: 0.98, green: 0.35, blue: 0.35)
+        case .battery:
+            return hud.isActive ? chargingTint : Color(red: 0.32, green: 0.80, blue: 0.55)
+        case .brightness, .keyboardBrightness:
+            return brightnessTint
+        case .volume:
+            return hud.isMuted ? secondaryText : primaryText
+        case .bluetooth:
+            return hud.isActive ? bluetoothTint : secondaryText
+        case .focusMode:
+            return hud.isActive ? focusModeTint : secondaryText
+        case .capsLock:
+            return hud.isActive ? primaryText : secondaryText
+        case .keepAwake:
+            return hud.isActive ? attention : secondaryText
+        }
+    }
     static var secondaryText: Color {
         Color.white.opacity(
             NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.86 : 0.68
@@ -130,14 +155,17 @@ enum Theme {
     }
 
     /// Rim light along the panel's edge. Brightest at the bottom corners, where a
-    /// real object would catch the light coming off the display.
-    static func panelRim(strength: Double) -> AnyShapeStyle {
+    /// real object would catch the light coming off the display, with an optional
+    /// ambient tint whisper (e.g. album art or attention amber).
+    static func panelRim(strength: Double, tint: Color? = nil) -> AnyShapeStyle {
         let strength = min(max(strength, 0), 1)
+        let highlight = tint ?? Color.white
         return AnyShapeStyle(LinearGradient(
             stops: [
                 .init(color: .white.opacity(0.05 * strength), location: 0),
-                .init(color: .white.opacity(0.06 * strength), location: 0.5),
-                .init(color: .white.opacity(0.14 * strength), location: 1)
+                .init(color: highlight.opacity(0.09 * strength), location: 0.48),
+                .init(color: Color.white.opacity(0.16 * strength), location: 0.88),
+                .init(color: highlight.opacity(0.22 * strength), location: 1)
             ],
             startPoint: .top,
             endPoint: .bottom
@@ -149,10 +177,14 @@ enum Theme {
     /// accent-coloured slab.
     static func panelGlow(accent: Color) -> AnyShapeStyle {
         AnyShapeStyle(RadialGradient(
-            colors: [accent.opacity(0.14), accent.opacity(0.035), .clear],
+            stops: [
+                .init(color: accent.opacity(0.19), location: 0),
+                .init(color: accent.opacity(0.065), location: 0.42),
+                .init(color: .clear, location: 1)
+            ],
             center: UnitPoint(x: 0.5, y: 0.02),
             startRadius: 0,
-            endRadius: 260
+            endRadius: 290
         ))
     }
 
@@ -241,32 +273,62 @@ extension View {
 }
 
 extension View {
-    /// Standard row treatment used inside the expanded panel.
+    /// Standard card treatment inside the expanded panel: obsidian depth fill,
+    /// optional ambient tint wash (for active media, alerts, or highlighted cards),
+    /// and a crisp top-edge specular rim highlight.
     ///
-    /// - Parameter padding: tightened on the Home tab, which has to fit two rows
-    ///   of cards into the same panel every other tab fills with one.
-    func notchCard(padding: CGFloat = 10) -> some View {
-        self.padding(padding)
-            .background(
-                LinearGradient(
-                    colors: [Theme.surfaceRaised.opacity(0.72), Theme.surfaceElevated],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                    .strokeBorder(
+    /// - Parameters:
+    ///   - padding: tightened on the Home tab, which has to fit two rows
+    ///     of cards into the same panel every other tab fills with one.
+    ///   - tint: subtle luminous aura blended into the top-leading corner and
+    ///     rim of the card.
+    func notchCard(padding: CGFloat = 10, tint: Color? = nil) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        return self.padding(padding)
+            .background {
+                ZStack {
+                    shape.fill(
                         LinearGradient(
-                            colors: [Color.white.opacity(0.20), Theme.hairline.opacity(0.7)],
+                            stops: [
+                                .init(color: Theme.surfaceRaised.opacity(0.76), location: 0),
+                                .init(color: Theme.surfaceElevated.opacity(0.96), location: 0.52),
+                                .init(color: Color(white: 0.065), location: 1)
+                            ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.8
+                        )
                     )
+                    if let tint {
+                        shape.fill(
+                            RadialGradient(
+                                stops: [
+                                    .init(color: tint.opacity(0.16), location: 0),
+                                    .init(color: tint.opacity(0.045), location: 0.55),
+                                    .init(color: .clear, location: 1)
+                                ],
+                                center: UnitPoint(x: 0.14, y: 0.15),
+                                startRadius: 4,
+                                endRadius: 220
+                            )
+                        )
+                    }
+                }
+            }
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: (tint ?? Color.white).opacity(tint == nil ? 0.24 : 0.34), location: 0),
+                            .init(color: Color.white.opacity(0.11), location: 0.36),
+                            .init(color: Theme.hairline.opacity(0.45), location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
             )
-            .shadow(color: .black.opacity(0.18), radius: 7, y: 3)
+            .shadow(color: .black.opacity(0.24), radius: 10, y: 4)
     }
 }
 

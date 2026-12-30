@@ -160,8 +160,12 @@ struct PeekView: View {
             .transition(.scale.combined(with: .opacity))
         case .media:
             if let track = nowPlaying.nowPlaying {
-                ArtworkView(image: track.artwork, cornerRadius: 5, tint: accent)
+                let mediaTint = ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
+                ArtworkView(image: track.artwork, cornerRadius: 5, tint: mediaTint)
                     .frame(width: 21, height: 21)
+                    .shadow(color: mediaTint.opacity(track.isPlaying ? 0.45 : 0.12), radius: 5)
+                    .scaleEffect(track.isPlaying || reduceMotion ? 1 : 0.90)
+                    .animation(Motion.interactive, value: track.isPlaying)
                     .transition(.scale.combined(with: .opacity))
             }
         }
@@ -207,6 +211,8 @@ struct PeekView: View {
             Text(focusTimer.snapshot.timeString)
                 .font(.system(size: Theme.TextSize.body, weight: .semibold).monospacedDigit())
                 .foregroundStyle(Theme.primaryText)
+                .contentTransition(.numericText(countsDown: true))
+                .animation(Motion.value(settings.motion), value: focusTimer.snapshot.timeString)
                 .accessibilityLabel("Focus timer")
                 .accessibilityValue(focusTimer.snapshot.timeString + " remaining")
                 .transition(.opacity)
@@ -271,7 +277,8 @@ struct PeekView: View {
             // expanded panel; putting it here too made the peek a wide slab of
             // text sitting over the menu bar all day.
             if let track = nowPlaying.nowPlaying {
-                AudioBars(isAnimating: track.isPlaying, tint: accent)
+                let mediaTint = ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
+                AudioBars(isAnimating: track.isPlaying, tint: mediaTint)
                     .transition(.opacity)
             }
         }
@@ -292,45 +299,140 @@ struct PeekView: View {
     }
 
     private func systemHUDIcon(_ hud: SystemHUDPresentation) -> some View {
-        ZStack {
-            Image(systemName: systemHUDSymbol(hud))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(systemHUDTint(hud))
-                .contentTransition(.symbolEffect(.replace))
-                .shadow(color: systemHUDTint(hud).opacity(0.28), radius: 4)
+        let tint = systemHUDTint(hud)
+        return HStack(spacing: 5) {
+            ZStack {
+                Circle()
+                    .fill(tint.opacity(0.16))
+                    .overlay(Circle().strokeBorder(tint.opacity(0.32), lineWidth: 0.7))
+                Image(systemName: systemHUDSymbol(hud))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .frame(width: 22, height: 22)
+            .shadow(color: tint.opacity(0.32), radius: 5)
+
+            Text(systemHUDShortTitle(hud))
+                .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
-        .frame(width: 22, height: 22)
         .accessibilityHidden(true)
     }
 
+    @ViewBuilder
     private func systemHUDMeter(_ hud: SystemHUDPresentation) -> some View {
-        HStack(spacing: 6) {
-            SystemHUDLevelRail(
-                value: hud.isMuted ? 0 : hud.clampedLevel,
-                tint: systemHUDTint(hud)
-            )
+        let tint = systemHUDTint(hud)
+        if hud.showsLevelRail {
+            HStack(spacing: 6) {
+                SystemHUDLevelRail(
+                    value: hud.isMuted ? 0 : hud.clampedLevel,
+                    tint: tint
+                )
 
-            if hud.isMuted {
-                Text("MUTED")
-                    .font(.system(size: Theme.TextSize.micro, weight: .bold))
-                    .tracking(0.6)
-                    .foregroundStyle(Theme.secondaryText)
-                    .frame(width: 36, alignment: .trailing)
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 1) {
-                    Text("\(hud.percentage)")
-                        .font(.system(size: Theme.TextSize.body, weight: .semibold).monospacedDigit())
-                    Text("%")
+                if hud.isMuted {
+                    Text("MUTED")
                         .font(.system(size: Theme.TextSize.micro, weight: .bold))
+                        .tracking(0.6)
                         .foregroundStyle(Theme.secondaryText)
+                        .frame(width: 36, alignment: .trailing)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 1) {
+                        Text("\(hud.percentage)")
+                            .font(.system(size: Theme.TextSize.body, weight: .semibold).monospacedDigit())
+                            .contentTransition(.numericText())
+                        Text("%")
+                            .font(.system(size: Theme.TextSize.micro, weight: .bold))
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                    .foregroundStyle(hud.kind == .battery && hud.isActive ? tint : Theme.primaryText)
+                    .frame(width: 36, alignment: .trailing)
+                    .animation(Motion.hover, value: hud.percentage)
                 }
-                .foregroundStyle(Theme.primaryText)
-                .frame(width: 36, alignment: .trailing)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(systemHUDAccessibilityLabel(hud))
+            .accessibilityValue(hud.isMuted ? "Muted" : "\(hud.percentage) percent")
+        } else if hud.kind == .capsLock || hud.kind == .keepAwake {
+            let badgeText: String = {
+                if hud.kind == .capsLock { return hud.isActive ? "ON" : "OFF" }
+                return hud.isActive ? (hud.detail ?? "ON") : "OFF"
+            }()
+            Text(badgeText)
+                .font(.system(size: Theme.TextSize.caption, weight: .bold).monospacedDigit())
+                .tracking(hud.kind == .capsLock ? 0.6 : 0.2)
+                .foregroundStyle(hud.isActive ? tint : Theme.tertiaryText)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(hud.isActive ? tint.opacity(0.18) : Color.white.opacity(0.08))
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            hud.isActive ? tint.opacity(0.38) : Color.white.opacity(0.12),
+                            lineWidth: 0.7
+                        )
+                )
+                .shadow(color: hud.isActive ? tint.opacity(0.28) : .clear, radius: 4)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(systemHUDAccessibilityLabel(hud))
+                .accessibilityValue(badgeText)
+        } else {
+            let status = systemHUDStatusLines(hud)
+            VStack(alignment: .trailing, spacing: 0.5) {
+                Text(status.title)
+                    .font(.system(size: Theme.TextSize.footnote, weight: .semibold))
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(status.subtitle)
+                    .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                    .foregroundStyle(hud.isActive ? tint : Theme.tertiaryText)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: 106, alignment: .trailing)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(status.title)
+            .accessibilityValue(status.subtitle)
+        }
+    }
+
+    private func systemHUDShortTitle(_ hud: SystemHUDPresentation) -> String {
+        switch hud.kind {
+        case .volume: return hud.isMuted ? "Muted" : "Volume"
+        case .brightness: return "Brightness"
+        case .keyboardBrightness: return "Keys"
+        case .battery: return hud.detail ?? (hud.isActive ? "Charging" : "Battery")
+        case .bluetooth: return "Bluetooth"
+        case .focusMode: return "Focus"
+        case .capsLock: return "Caps Lock"
+        case .keepAwake: return "Keep Awake"
+        }
+    }
+
+    private func systemHUDStatusLines(_ hud: SystemHUDPresentation) -> (title: String, subtitle: String) {
+        if let detail = hud.detail, detail.contains("\n") {
+            let parts = detail.split(separator: "\n", maxSplits: 1).map(String.init)
+            if parts.count == 2 {
+                return (parts[0], parts[1])
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(systemHUDAccessibilityLabel(hud))
-        .accessibilityValue(hud.isMuted ? "Muted" : "\(hud.percentage) percent")
+        switch hud.kind {
+        case .bluetooth:
+            return (hud.detail ?? "Bluetooth", hud.isActive ? "Connected" : "Disconnected")
+        case .focusMode:
+            return (hud.detail ?? "Do Not Disturb", hud.isActive ? "On" : "Off")
+        case .capsLock:
+            return ("Caps Lock", hud.isActive ? "On" : "Off")
+        case .keepAwake:
+            return ("Keep Awake", hud.isActive ? (hud.detail ?? "On") : "Off")
+        case .volume, .brightness, .keyboardBrightness, .battery:
+            return (systemHUDShortTitle(hud), "\(hud.percentage)%")
+        }
     }
 
     private func systemHUDAccessibilityLabel(_ hud: SystemHUDPresentation) -> String {
@@ -340,34 +442,39 @@ struct PeekView: View {
         case .brightness: return "Display brightness"
         case .keyboardBrightness: return "Keyboard brightness"
         case .battery: return "Battery"
+        case .bluetooth: return "Bluetooth"
+        case .focusMode: return "Do Not Disturb"
+        case .capsLock: return "Caps Lock"
+        case .keepAwake: return "Keep Awake"
         }
     }
 
     private func systemHUDSymbol(_ hud: SystemHUDPresentation) -> String {
+        if let override = hud.symbolName, !override.isEmpty { return override }
         switch hud.kind {
         case .volume:
             if hud.isMuted || hud.clampedLevel == 0 { return "speaker.slash.fill" }
             if hud.clampedLevel < 0.34 { return "speaker.wave.1.fill" }
             if hud.clampedLevel < 0.67 { return "speaker.wave.2.fill" }
             return "speaker.wave.3.fill"
-        case .brightness: return "sun.max.fill"
+        case .brightness:
+            return hud.clampedLevel < 0.35 ? "sun.min.fill" : "sun.max.fill"
         case .keyboardBrightness: return "keyboard.fill"
         case .battery:
-            return hud.detail == "Charging" ? "bolt.fill" : "battery.100percent"
+            return hud.isActive ? "bolt.fill" : "battery.100percent"
+        case .bluetooth:
+            return "dot.radiowaves.left.and.right"
+        case .focusMode:
+            return hud.isActive ? "moon.fill" : "moon"
+        case .capsLock:
+            return hud.isActive ? "capslock.fill" : "capslock"
+        case .keepAwake:
+            return hud.isActive ? "cup.and.saucer.fill" : "cup.and.saucer"
         }
     }
 
     private func systemHUDTint(_ hud: SystemHUDPresentation) -> Color {
-        switch hud.kind {
-        case .battery where hud.clampedLevel < 0.15:
-            return Color(red: 0.98, green: 0.35, blue: 0.35)
-        case .battery:
-            return Color(red: 0.32, green: 0.80, blue: 0.55)
-        case .brightness, .keyboardBrightness:
-            return Color(red: 0.99, green: 0.72, blue: 0.25)
-        case .volume:
-            return Theme.primaryText
-        }
+        Theme.systemHUDTint(for: hud)
     }
 
     /// How long each working agent has been at it.

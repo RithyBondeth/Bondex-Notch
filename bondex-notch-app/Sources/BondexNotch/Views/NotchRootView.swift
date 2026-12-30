@@ -19,6 +19,7 @@ struct NotchRootView: View {
     @ObservedObject var environment: AppEnvironment
     @ObservedObject private var notch: NotchViewModel
     @ObservedObject private var settings: SettingsStore
+    @ObservedObject private var nowPlaying: NowPlayingService
 
     /// `ImageRenderer` cannot rasterise `.onDrop`, and substitutes a yellow
     /// placeholder for the whole subtree. The offscreen preview tool sets this to
@@ -29,12 +30,33 @@ struct NotchRootView: View {
         self.environment = environment
         self.notch = environment.notch
         self.settings = environment.settings
+        self.nowPlaying = environment.nowPlaying
         self.isRenderingOffscreen = isRenderingOffscreen
     }
 
     private var accent: Color { settings.effectiveAccentColor }
     private var geometry: NotchGeometry { notch.geometry }
     private var state: NotchState { notch.state }
+
+    /// Ambient colour driving the subtle glow below the hardware notch:
+    /// warm amber when an agent needs attention, album-art hue when music is
+    /// playing on Home/Music, otherwise the user's chosen accent.
+    private var ambientAccent: Color {
+        if notch.attentionAgentCount > 0 && settings.preferences.agentActivityEnabled {
+            return Theme.attention
+        }
+        if let track = nowPlaying.nowPlaying,
+           track.isPlaying,
+           let artwork = track.artwork,
+           !state.isExpanded || notch.tab == .home || notch.tab == .music {
+            return ArtworkColor.ambientColor(for: artwork, fallback: accent)
+        }
+        return accent
+    }
+
+    private var hasAttention: Bool {
+        notch.attentionAgentCount > 0 && settings.preferences.agentActivityEnabled
+    }
 
     /// The size the silhouette is animating towards. For the expanded panel this
     /// is measured from the content rather than fixed, so the panel is only as
@@ -91,26 +113,28 @@ struct NotchRootView: View {
         shape
             .fill(Theme.panelFill(
                 style: settings.effectivePanelStyle,
-                accent: accent,
+                accent: ambientAccent,
                 opacity: settings.preferences.panelOpacity
             ))
             .overlay {
                 if state.isExpanded {
                     shape
-                        .fill(Theme.panelGlow(accent: accent))
-                        .opacity(settings.effectivePanelStyle == .black ? 0.55 : 1)
+                        .fill(Theme.panelGlow(accent: ambientAccent))
+                        .opacity(settings.effectivePanelStyle == .black ? 0.65 : 1)
+                        .animation(Motion.ambient, value: ambientAccent)
                 }
             }
-            .overlay(shape.stroke(strokeStyle, lineWidth: notch.isDropTargeted ? 1.6 : 1))
+            .overlay(shape.stroke(strokeStyle, lineWidth: notch.isDropTargeted ? 1.6 : (hasAttention ? 1.1 : 1)))
             .frame(width: silhouetteWidth, height: contentSize.height)
             .shadow(
                 color: .black.opacity(
-                    state.isExpanded ? 0.5 * min(max(settings.preferences.shadowStrength, 0), 1) : 0
+                    state.isExpanded ? 0.56 * min(max(settings.preferences.shadowStrength, 0), 1) : 0
                 ),
-                radius: 18,
-                y: 8
+                radius: 22,
+                y: 10
             )
             .opacity(silhouetteOpacity)
+            .animation(Motion.ambient, value: hasAttention)
     }
 
     private var shape: NotchShape {
@@ -126,9 +150,23 @@ struct NotchRootView: View {
     private var silhouetteWidth: CGFloat { contentSize.width + flareRadius * 2 }
 
     private var strokeStyle: AnyShapeStyle {
-        notch.isDropTargeted
-            ? AnyShapeStyle(accent.opacity(0.9))
-            : Theme.panelRim(strength: settings.preferences.rimStrength)
+        if notch.isDropTargeted {
+            return AnyShapeStyle(accent.opacity(0.9))
+        }
+        if !state.isExpanded, let hud = notch.systemHUD {
+            let hudTint = Theme.systemHUDTint(for: hud)
+            return Theme.panelRim(
+                strength: max(settings.preferences.rimStrength, 0.92),
+                tint: hudTint
+            )
+        }
+        let rimTint: Color? = hasAttention
+            ? Theme.attention
+            : (state.isExpanded ? ambientAccent : nil)
+        return Theme.panelRim(
+            strength: hasAttention ? max(settings.preferences.rimStrength, 0.85) : settings.preferences.rimStrength,
+            tint: rimTint
+        )
     }
 
     // MARK: Content
@@ -188,14 +226,16 @@ struct NotchRootView: View {
     private var peekTransition: AnyTransition {
         let transition: AnyTransition = reduceMotion
             ? .opacity
-            : .opacity.combined(with: .scale(scale: 0.94, anchor: .top))
+            : .opacity.combined(with: .scale(scale: 0.92, anchor: .top))
         return transition.animation(Motion.content(settings.motion))
     }
 
     private var expandedTransition: AnyTransition {
         let transition: AnyTransition = reduceMotion
             ? .opacity
-            : .opacity.combined(with: .offset(y: -10))
+            : .opacity
+                .combined(with: .scale(scale: 0.96, anchor: .top))
+                .combined(with: .offset(y: -8))
         return transition.animation(Motion.content(settings.motion))
     }
 }

@@ -40,29 +40,50 @@ enum Motion {
         }
     }
 
-    /// The main open/close spring. A small amount of bounce is what makes the
-    /// panel read as a physical thing sliding out of the notch; more than this
-    /// and the fillets visibly wobble against the top edge of the display.
+    /// The main open/close spring. A controlled amount of bounce gives the
+    /// panel organic Dynamic-Island physicality sliding out of the notch
+    /// without wobbling the top fillets.
     static func panel(_ speed: Speed) -> Animation {
         if reduceMotion { return .easeOut(duration: 0.12) }
-        return .spring(duration: 0.42 * speed.factor, bounce: 0.18)
+        return .spring(duration: 0.44 * speed.factor, bounce: 0.20)
     }
 
-    /// Content crossfades inside the panel, faster than the panel itself so text
-    /// never appears to lag behind the frame, and with almost no bounce so it
-    /// does not wobble while it fades.
+    /// Content transitions inside the panel — directional tab glides, card
+    /// expansions, and panel height settling.
     static func content(_ speed: Speed) -> Animation {
         if reduceMotion { return .easeOut(duration: 0.1) }
-        return .spring(duration: 0.26 * speed.factor, bounce: 0.04)
+        return .spring(duration: 0.30 * speed.factor, bounce: 0.08)
     }
 
-    /// Numbers and meters, which should glide rather than spring.
+    /// Matched-geometry sliding pills (tab strip and segmented chips): lively
+    /// enough to feel liquid, crisp enough to land cleanly on rapid clicks.
+    static func tabPill(_ speed: Speed) -> Animation {
+        if reduceMotion { return .easeOut(duration: 0.1) }
+        return .spring(duration: 0.34 * speed.factor, bounce: 0.16)
+    }
+
+    /// Numbers, meters, rings, and chart bars gliding to updated values.
     static func value(_ speed: Speed) -> Animation {
         if reduceMotion { return .linear(duration: 0.08) }
-        return .easeOut(duration: 0.4 * speed.factor)
+        return .spring(duration: 0.46 * speed.factor, bounce: 0.04)
     }
 
-    /// Hover affordances inside the panel. Short and linear-ish, because these
-    /// fire constantly as the pointer crosses controls.
-    static let hover: Animation = .easeOut(duration: 0.12)
+    /// Tactile button, tile, and artwork press/state springs.
+    static var interactive: Animation {
+        if reduceMotion { return .linear(duration: 0.08) }
+        return .spring(duration: 0.24, bounce: 0.26)
+    }
+
+    /// Slow ambient color crossfades (album-art tint, attention glow).
+    static var ambient: Animation {
+        if reduceMotion { return .linear(duration: 0.12) }
+        return .easeInOut(duration: 0.52)
+    }
+
+    /// Hover affordances inside the panel. Critically damped spring so pointer
+    /// sweeps feel silky without bouncing.
+    static var hover: Animation {
+        if reduceMotion { return .linear(duration: 0.08) }
+        return .spring(duration: 0.18, bounce: 0.0)
+    }
 }

@@ -6,8 +6,10 @@ struct CommandPaletteCommand: Identifiable, Equatable {
         case createCapture
         case toggleFocus
         case toggleKeepAwake
+        case toggleDoNotDisturb
         case toggleMute
         case selectAudioOutput(UInt32)
+        case toggleBluetoothDevice(String)
         case logWater
         case logBreak
         case customAction(UUID)

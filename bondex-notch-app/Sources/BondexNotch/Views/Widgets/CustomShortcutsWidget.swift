@@ -73,16 +73,37 @@ struct CustomShortcutsWidget: View {
             ? "Active · \(keepAwake.statusLabel())"
             : action.subtitle
         let tileTint = isActiveKeepAwake ? Theme.attention : accent
-        return Button {
+        return ShortcutTileButton(
+            action: action,
+            subtitleText: subtitleText,
+            tileTint: tileTint,
+            isActive: isActiveKeepAwake
+        ) {
             service.perform(
                 action,
                 toggleWidget: { environment.toggleWidget($0) },
                 toggleKeepAwake: { environment.toggleKeepAwake() }
             )
-        } label: {
+        }
+    }
+}
+
+private struct ShortcutTileButton: View {
+    let action: CustomAction
+    let subtitleText: String
+    let tileTint: Color
+    let isActive: Bool
+    let onTap: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: onTap) {
             HStack(spacing: 7) {
-                actionIcon(action, tint: tileTint)
+                actionIcon
                     .frame(width: 26, height: 26)
+                    .scaleEffect(!reduceMotion && isHovering ? 1.07 : 1)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(action.title)
@@ -92,7 +113,7 @@ struct CustomShortcutsWidget: View {
                         .minimumScaleFactor(0.75)
                     Text(subtitleText)
                         .font(.system(size: Theme.TextSize.micro))
-                        .foregroundStyle(isActiveKeepAwake ? Theme.attention : Theme.tertiaryText)
+                        .foregroundStyle(isActive ? Theme.attention : Theme.tertiaryText)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -101,25 +122,48 @@ struct CustomShortcutsWidget: View {
             .frame(maxWidth: .infinity, minHeight: 50)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(isActiveKeepAwake ? Theme.attention.opacity(0.11) : Color.white.opacity(0.055))
+                    .fill(
+                        LinearGradient(
+                            colors: isActive
+                                ? [Theme.attention.opacity(isHovering ? 0.19 : 0.14), Theme.attention.opacity(0.08)]
+                                : [Color.white.opacity(isHovering ? 0.11 : 0.068), Color.white.opacity(isHovering ? 0.07 : 0.042)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(
-                        isActiveKeepAwake ? Theme.attention.opacity(0.32) : Color.white.opacity(0.075),
-                        lineWidth: 0.7
+                        LinearGradient(
+                            colors: isActive
+                                ? [Theme.attention.opacity(0.48), Theme.attention.opacity(0.18)]
+                                : [Color.white.opacity(isHovering ? 0.24 : 0.13), Color.white.opacity(0.05)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
                     )
             )
+            .shadow(
+                color: isActive ? Theme.attention.opacity(0.16) : (isHovering ? .black.opacity(0.22) : .clear),
+                radius: isHovering ? 8 : 5,
+                y: isHovering ? 3 : 1
+            )
+            .scaleEffect(!reduceMotion && isHovering ? 1.02 : 1)
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .animation(Motion.hover, value: isHovering)
+            .animation(Motion.hover, value: isActive)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.96))
+        .onHover { isHovering = $0 }
         .accessibilityLabel(action.title)
         .accessibilityHint(subtitleText)
         .help("\(action.title) · \(subtitleText)")
     }
 
     @ViewBuilder
-    private func actionIcon(_ action: CustomAction, tint: Color) -> some View {
+    private var actionIcon: some View {
         if case let .application(_, path) = action.target, !path.isEmpty {
             Image(nsImage: NSWorkspace.shared.icon(forFile: path))
                 .resizable()
@@ -127,9 +171,9 @@ struct CustomShortcutsWidget: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         } else {
             SymbolIcon(name: action.systemImage, size: 12, weight: .semibold)
-                .foregroundStyle(tint)
+                .foregroundStyle(tileTint)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(tint.opacity(0.13), in: RoundedRectangle(
+                .background(tileTint.opacity(isHovering ? 0.20 : 0.14), in: RoundedRectangle(
                     cornerRadius: 7, style: .continuous
                 ))
         }

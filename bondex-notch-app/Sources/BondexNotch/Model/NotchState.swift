@@ -34,23 +34,42 @@ enum PeekContent: Equatable {
     case banner
 }
 
-/// The values shown beside the notch when a hardware control changes.
+/// The values shown beside the notch when a hardware control or system toggle
+/// changes.
 struct SystemHUDPresentation: Equatable {
     enum Kind: Equatable {
         case volume
         case brightness
         case keyboardBrightness
         case battery
+        case bluetooth
+        case focusMode
+        case capsLock
+        case keepAwake
     }
 
     var kind: Kind
-    var level: Double
+    var level: Double = 0
     var isMuted = false
+    /// Used by binary/status HUDs (Bluetooth connected, DND on, Caps Lock on,
+    /// Charging active, Keep Awake on).
+    var isActive = true
     var detail: String? = nil
+    /// Optional SF Symbol override (e.g. `airpodspro` for a Bluetooth device).
+    var symbolName: String? = nil
 
     var clampedLevel: Double { min(max(level, 0), 1) }
 
     var percentage: Int { Int((clampedLevel * 100).rounded()) }
+
+    /// Whether this HUD displays a continuous level bar rather than a binary
+    /// status readout.
+    var showsLevelRail: Bool {
+        switch kind {
+        case .volume, .brightness, .keyboardBrightness, .battery: return true
+        case .bluetooth, .focusMode, .capsLock, .keepAwake: return false
+        }
+    }
 }
 
 /// Which widget the expanded panel is showing.

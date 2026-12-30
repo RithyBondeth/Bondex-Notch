@@ -8,6 +8,10 @@ struct SystemWidget: View {
     @ObservedObject private var service: SystemMetricsService
     @ObservedObject private var deviceBatteries: DeviceBatteryService
     @ObservedObject private var audio: AudioRoutingService
+    @ObservedObject private var systemHUD: SystemHUDService
+    @ObservedObject private var bluetooth: BluetoothService
+    @ObservedObject private var focusMode: FocusModeService
+    @ObservedObject private var keepAwake: KeepAwakeService
     @ObservedObject private var settings: SettingsStore
 
     var compact = false
@@ -17,6 +21,10 @@ struct SystemWidget: View {
         self.service = environment.metrics
         self.deviceBatteries = environment.deviceBatteries
         self.audio = environment.audioRouting
+        self.systemHUD = environment.systemHUD
+        self.bluetooth = environment.bluetooth
+        self.focusMode = environment.focusMode
+        self.keepAwake = environment.keepAwake
         self.settings = environment.settings
         self.compact = compact
     }
@@ -49,11 +57,21 @@ struct SystemWidget: View {
             }
 
             if !compact {
-                deviceBatteryPanel
-                if !audio.devices.isEmpty {
-                    AudioOutputStrip(audio: audio, accent: accent)
-                        .notchCard(padding: 9)
+                SystemQuickTogglesRow(
+                    bluetooth: bluetooth,
+                    focusMode: focusMode,
+                    keepAwake: keepAwake,
+                    deviceBatteries: deviceBatteries,
+                    motion: settings.motion
+                ) { duration in
+                    _ = environment.toggleKeepAwake(duration: duration)
                 }
+
+                if !audio.devices.isEmpty || systemHUD.canControlDisplayBrightness {
+                    hardwareSlidersCard
+                }
+
+                deviceBatteryPanel
             }
         }
         .animation(Motion.value(settings.motion), value: batteryDisplays)
@@ -74,6 +92,7 @@ struct SystemWidget: View {
                 Text("\(Int(value * 100))%")
                     .font(.system(size: Theme.TextSize.footnote, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Theme.primaryText)
+                    .contentTransition(.numericText())
             }
             .frame(width: compact ? 28 : 38, height: compact ? 28 : 38)
 
@@ -82,18 +101,20 @@ struct SystemWidget: View {
                 .foregroundStyle(Theme.tertiaryText)
         }
         .frame(maxWidth: .infinity)
-        .notchCard(padding: compact ? Theme.compactCardPadding : 10)
+        .notchCard(padding: compact ? Theme.compactCardPadding : 10, tint: value >= 0.6 ? tint : nil)
         .help(help)
     }
 
     private var battery: some View {
-        VStack(spacing: 5) {
+        let levelTint = snapshot.batteryLevel.map { batteryTint($0) }
+        return VStack(spacing: 5) {
             ZStack {
-                if let level = snapshot.batteryLevel {
-                    ProgressRing(value: level, tint: batteryTint(level), lineWidth: 3.5)
+                if let level = snapshot.batteryLevel, let tint = levelTint {
+                    ProgressRing(value: level, tint: tint, lineWidth: 3.5)
                     Image(systemName: snapshot.isCharging ? "bolt.fill" : "battery.100")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(batteryTint(level))
+                        .contentTransition(.symbolEffect(.replace))
+                        .foregroundStyle(tint)
                 } else {
                     ProgressRing(value: 1, tint: Theme.tertiaryText, lineWidth: 3.5)
                     Image(systemName: "powerplug.fill")
@@ -104,12 +125,16 @@ struct SystemWidget: View {
             .frame(width: compact ? 28 : 38, height: compact ? 28 : 38)
 
             Text(batteryCaption)
-                .font(.system(size: Theme.TextSize.caption, weight: .medium))
+                .font(.system(size: Theme.TextSize.caption, weight: .medium).monospacedDigit())
                 .foregroundStyle(Theme.tertiaryText)
+                .contentTransition(.numericText())
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
-        .notchCard(padding: compact ? Theme.compactCardPadding : 10)
+        .notchCard(
+            padding: compact ? Theme.compactCardPadding : 10,
+            tint: (snapshot.isCharging || (snapshot.batteryLevel ?? 1) < 0.25) ? levelTint : nil
+        )
         .help(batteryHelp)
     }
 
@@ -140,6 +165,25 @@ struct SystemWidget: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .notchCard(padding: compact ? Theme.compactCardPadding : 10)
+    }
+
+    // MARK: Hardware sliders
+
+    private var hardwareSlidersCard: some View {
+        VStack(spacing: 8) {
+            if !audio.devices.isEmpty {
+                AudioOutputStrip(audio: audio, accent: accent)
+            }
+            if !audio.devices.isEmpty && systemHUD.canControlDisplayBrightness {
+                Rectangle()
+                    .fill(Theme.hairline.opacity(0.45))
+                    .frame(height: 0.6)
+            }
+            if systemHUD.canControlDisplayBrightness {
+                BrightnessControlStrip(systemHUD: systemHUD)
+            }
+        }
+        .notchCard(padding: 9)
     }
 
     // MARK: Device batteries
@@ -239,6 +283,7 @@ struct SystemWidget: View {
                 Text("\(Int((device.level * 100).rounded()))%")
                     .font(.system(size: Theme.TextSize.caption, weight: .medium).monospacedDigit())
                     .foregroundStyle(tint)
+                    .contentTransition(.numericText())
             }
         }
         .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
@@ -246,7 +291,11 @@ struct SystemWidget: View {
         .padding(.vertical, 4)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.white.opacity(0.045))
+                .fill(Color.white.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(device.name)
@@ -269,6 +318,7 @@ struct SystemWidget: View {
             Text(rateString(rate))
                 .font(.system(size: Theme.TextSize.footnote, weight: .semibold).monospacedDigit())
                 .foregroundStyle(Theme.primaryText)
+                .contentTransition(.numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }

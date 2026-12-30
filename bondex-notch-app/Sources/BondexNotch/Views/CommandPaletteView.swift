@@ -11,6 +11,7 @@ struct CommandPaletteView: View {
 
     @Environment(\.isRenderingOffscreen) private var isRenderingOffscreen
     @FocusState private var searchIsFocused: Bool
+    @Namespace private var selectionHighlight
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -37,14 +38,18 @@ struct CommandPaletteView: View {
                         CommandPaletteRow(
                             command: command,
                             isSelected: index == palette.selectedIndex,
-                            accent: accent
+                            accent: accent,
+                            selection: selectionHighlight
                         ) {
                             environment.execute(command)
                         } onHover: {
-                            palette.select(index, resultCount: results.count)
+                            withAnimation(Motion.tabPill(settings.motion)) {
+                                palette.select(index, resultCount: results.count)
+                            }
                         }
                     }
                 }
+                .animation(Motion.tabPill(settings.motion), value: palette.selectedIndex)
             }
 
             footer
@@ -153,6 +158,7 @@ private struct CommandPaletteRow: View {
     let command: CommandPaletteCommand
     let isSelected: Bool
     let accent: Color
+    let selection: Namespace.ID
     let action: () -> Void
     let onHover: () -> Void
 
@@ -164,7 +170,7 @@ private struct CommandPaletteRow: View {
                     .frame(width: 26, height: 26)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isSelected ? accent.opacity(0.14) : Color.white.opacity(0.045))
+                            .fill(isSelected ? accent.opacity(0.16) : Color.white.opacity(0.045))
                     )
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -185,7 +191,7 @@ private struct CommandPaletteRow: View {
                     .foregroundStyle(isSelected ? accent : Theme.tertiaryText)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Color.white.opacity(isSelected ? 0.07 : 0.035), in: Capsule())
+                    .background(Color.white.opacity(isSelected ? 0.08 : 0.035), in: Capsule())
 
                 if isSelected {
                     Image(systemName: "return")
@@ -196,17 +202,26 @@ private struct CommandPaletteRow: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 37)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? accent.opacity(0.1) : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(isSelected ? accent.opacity(0.2) : .clear, lineWidth: 0.7)
-            )
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [accent.opacity(0.16), accent.opacity(0.08)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(accent.opacity(0.28), lineWidth: 0.75)
+                        )
+                        .matchedGeometryEffect(id: "palette-selection", in: selection)
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.985))
         .onHover { hovering in
             if hovering { onHover() }
         }

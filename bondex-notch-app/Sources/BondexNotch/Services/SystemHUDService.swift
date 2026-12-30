@@ -10,12 +10,17 @@ import IOKit.hidsystem
 /// events, so macOS remains the authority that actually changes volume and
 /// brightness.
 @MainActor
-final class SystemHUDService {
+final class SystemHUDService: ObservableObject {
+
+    @Published private(set) var displayBrightness: Double?
+    @Published private(set) var canControlDisplayBrightness = false
 
     var onPresentation: ((SystemHUDPresentation) -> Void)?
 
     private var globalMonitor: Any?
     private var localMonitor: Any?
+    private var flagsGlobalMonitor: Any?
+    private var flagsLocalMonitor: Any?
     /// Used only as a fallback if CoreAudio refuses to register a listener.
     private var fallbackPollTimer: Timer?
     private let audioQueue = DispatchQueue(
@@ -38,6 +43,7 @@ final class SystemHUDService {
     private var lastMuted = false
     private var lastDisplayBrightness = 0.5
     private var lastKeyboardBrightness = 0.5
+    private var lastCapsLockOn = false
     private var observedVolume: (level: Double, isMuted: Bool)?
     private var previousBattery: SystemSnapshot?
 
@@ -48,6 +54,7 @@ final class SystemHUDService {
         guard !isStarted else { return }
         isStarted = true
         generation &+= 1
+        lastCapsLockOn = NSEvent.modifierFlags.contains(.capsLock)
 
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .systemDefined) {
             [weak self] event in
@@ -58,6 +65,15 @@ final class SystemHUDService {
             self?.handle(event)
             return event
         }
+        flagsGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) {
+            [weak self] event in
+            onMainActor { self?.handleFlagsChanged(event) }
+        }
+        flagsLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) {
+            [weak self] event in
+            self?.handleFlagsChanged(event)
+            return event
+        }
 
         // Baseline read once at start, off the main thread. Brightness is never
         // polled on a timer — ambient light shifts would only waste wakeups,
@@ -66,6 +82,7 @@ final class SystemHUDService {
         audioQueue.async { [weak self] in
             let volume = Self.readVolume()
             let brightness = Self.readDisplayBrightness()
+            let writable = brightness != nil && Self.canWriteDisplayBrightness()
             onMainActor {
                 guard let self, self.isStarted, self.generation == currentGeneration else { return }
                 if let volume {
@@ -75,6 +92,8 @@ final class SystemHUDService {
                 }
                 if let brightness {
                     self.lastDisplayBrightness = brightness
+                    self.displayBrightness = brightness
+                    self.canControlDisplayBrightness = writable
                 }
             }
         }
@@ -99,8 +118,12 @@ final class SystemHUDService {
         generation &+= 1
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        if let flagsGlobalMonitor { NSEvent.removeMonitor(flagsGlobalMonitor) }
+        if let flagsLocalMonitor { NSEvent.removeMonitor(flagsLocalMonitor) }
         globalMonitor = nil
         localMonitor = nil
+        flagsGlobalMonitor = nil
+        flagsLocalMonitor = nil
         removeAudioListeners()
         fallbackPollTimer?.invalidate()
         fallbackPollTimer = nil
@@ -111,6 +134,40 @@ final class SystemHUDService {
         lastBrightnessKeyAt = nil
         observedVolume = nil
         previousBattery = nil
+    }
+
+    /// Reads the current built-in display brightness once (e.g. when the
+    /// System tab opens) so the inline slider reflects any ambient-light shift.
+    func refreshDisplayBrightness() {
+        let currentGeneration = generation
+        audioQueue.async { [weak self] in
+            let brightness = Self.readDisplayBrightness()
+            let writable = brightness != nil && Self.canWriteDisplayBrightness()
+            onMainActor {
+                guard let self, self.generation == currentGeneration else { return }
+                if let brightness {
+                    self.lastDisplayBrightness = brightness
+                    self.displayBrightness = brightness
+                    self.canControlDisplayBrightness = writable
+                }
+            }
+        }
+    }
+
+    /// Sets the built-in display brightness from the interactive System tab slider.
+    func setDisplayBrightness(_ value: Double) {
+        let clamped = Self.clamp(value)
+        lastDisplayBrightness = clamped
+        displayBrightness = clamped
+        audioQueue.async {
+            _ = Self.writeDisplayBrightness(clamped)
+        }
+    }
+
+    func seedDisplayBrightnessForPreview(_ value: Double) {
+        displayBrightness = Self.clamp(value)
+        lastDisplayBrightness = Self.clamp(value)
+        canControlDisplayBrightness = true
     }
 
     // MARK: CoreAudio listeners
@@ -252,11 +309,27 @@ final class SystemHUDService {
         if snapshot.isCharging {
             detail = "Charging"
         } else if snapshot.isPluggedIn {
-            detail = "Power connected"
+            detail = level >= 0.99 ? "Charged" : "Plugged in"
         } else {
             detail = "On battery"
         }
-        present(.init(kind: .battery, level: level, detail: detail))
+        present(.init(
+            kind: .battery,
+            level: level,
+            isActive: snapshot.isCharging || snapshot.isPluggedIn,
+            detail: detail
+        ))
+    }
+
+    private func handleFlagsChanged(_ event: NSEvent) {
+        let isCapsLock = event.modifierFlags.contains(.capsLock)
+        guard isCapsLock != lastCapsLockOn else { return }
+        lastCapsLockOn = isCapsLock
+        present(.init(
+            kind: .capsLock,
+            isActive: isCapsLock,
+            detail: isCapsLock ? "On" : "Off"
+        ))
     }
 
     private func handle(_ event: NSEvent) {
@@ -337,6 +410,7 @@ final class SystemHUDService {
 
         let predicted = Self.clamp(lastDisplayBrightness + delta)
         lastDisplayBrightness = predicted
+        displayBrightness = predicted
         present(.init(kind: .brightness, level: predicted))
 
         brightnessSettleWorkItem?.cancel()
@@ -348,6 +422,7 @@ final class SystemHUDService {
                 onMainActor {
                     guard let self, self.isStarted, self.generation == currentGeneration else { return }
                     self.lastDisplayBrightness = level
+                    self.displayBrightness = level
                     self.present(.init(kind: .brightness, level: level))
                 }
             }
@@ -356,7 +431,7 @@ final class SystemHUDService {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.32, execute: work)
     }
 
-    private func present(_ presentation: SystemHUDPresentation) {
+    func present(_ presentation: SystemHUDPresentation) {
         onPresentation?(presentation)
     }
 
@@ -457,6 +532,10 @@ final class SystemHUDService {
         CGDirectDisplayID, UnsafeMutablePointer<Float>
     ) -> Int32
 
+    private typealias BrightnessWriter = @convention(c) (
+        CGDirectDisplayID, Float
+    ) -> Int32
+
     private nonisolated static let displayServicesBrightness: BrightnessReader? = {
         guard let handle = dlopen(
             "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices",
@@ -464,6 +543,58 @@ final class SystemHUDService {
         ), let symbol = dlsym(handle, "DisplayServicesGetBrightness") else { return nil }
         return unsafeBitCast(symbol, to: BrightnessReader.self)
     }()
+
+    private nonisolated static let displayServicesSetBrightness: BrightnessWriter? = {
+        guard let handle = dlopen(
+            "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices",
+            RTLD_LAZY
+        ), let symbol = dlsym(handle, "DisplayServicesSetBrightness") else { return nil }
+        return unsafeBitCast(symbol, to: BrightnessWriter.self)
+    }()
+
+    private nonisolated static func canWriteDisplayBrightness() -> Bool {
+        if displayServicesSetBrightness != nil {
+            var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+            var count: UInt32 = 0
+            if CGGetOnlineDisplayList(UInt32(displays.count), &displays, &count) == .success,
+               displays.prefix(Int(count)).contains(where: { CGDisplayIsBuiltin($0) != 0 }) {
+                return true
+            }
+        }
+        return readDisplayConnectBrightness() != nil
+    }
+
+    private nonisolated static func writeDisplayBrightness(_ value: Double) -> Bool {
+        let clamped = Float(clamp(value))
+        if let write = displayServicesSetBrightness {
+            var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+            var count: UInt32 = 0
+            if CGGetOnlineDisplayList(UInt32(displays.count), &displays, &count) == .success {
+                for display in displays.prefix(Int(count)) where CGDisplayIsBuiltin(display) != 0 {
+                    if write(display, clamped) == 0 { return true }
+                }
+            }
+        }
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(
+            kIOMainPortDefault,
+            IOServiceMatching("IODisplayConnect"),
+            &iterator
+        ) == KERN_SUCCESS else { return false }
+        defer { IOObjectRelease(iterator) }
+
+        while true {
+            let service = IOIteratorNext(iterator)
+            guard service != 0 else { break }
+            defer { IOObjectRelease(service) }
+            if IODisplaySetFloatParameter(
+                service, 0, kIODisplayBrightnessKey as CFString, clamped
+            ) == KERN_SUCCESS {
+                return true
+            }
+        }
+        return false
+    }
 
     private nonisolated static func readBuiltInDisplayBrightness() -> Double? {
         guard let read = displayServicesBrightness else { return nil }

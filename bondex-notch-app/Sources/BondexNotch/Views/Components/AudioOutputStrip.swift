@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Compact inline system volume control and audio output device picker.
-/// Shared by the Music and System widgets so switching between AirPods,
-/// speakers, and external DACs is always one click away.
+/// Compact inline system volume control and expandable audio output device
+/// picker. Shared by the Music and System widgets so switching between AirPods,
+/// speakers, and external DACs is always one click away without native popup
+/// menus fighting the nonactivating notch panel.
 struct AudioOutputStrip: View {
     @ObservedObject var audio: AudioRoutingService
     let accent: Color
@@ -10,6 +11,7 @@ struct AudioOutputStrip: View {
     @State private var dragVolume: Double?
     @State private var isHoveringSlider = false
     @State private var isHoveringPicker = false
+    @State private var isShowingOutputs = false
 
     private var displayedVolume: Double {
         if audio.isMuted && dragVolume == nil { return 0 }
@@ -24,35 +26,45 @@ struct AudioOutputStrip: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button {
-                audio.toggleMute()
-            } label: {
-                Image(systemName: speakerSymbol)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(audio.isMuted ? Theme.tertiaryText : Theme.secondaryText)
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(Color.white.opacity(0.06)))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!audio.canSetMute && !audio.canSetVolume)
-            .accessibilityLabel(audio.isMuted ? "Unmute audio" : "Mute audio")
-            .help(audio.isMuted ? "Unmute" : "Mute")
+        VStack(spacing: 7) {
+            HStack(spacing: 8) {
+                Button {
+                    audio.toggleMute()
+                } label: {
+                    Image(systemName: speakerSymbol)
+                        .font(.system(size: 10, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                        .foregroundStyle(audio.isMuted ? Theme.tertiaryText : Theme.secondaryText)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Color.white.opacity(0.06)))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(NotchPressButtonStyle())
+                .disabled(!audio.canSetMute && !audio.canSetVolume)
+                .accessibilityLabel(audio.isMuted ? "Unmute audio" : "Mute audio")
+                .help(audio.isMuted ? "Unmute" : "Mute")
 
-            if audio.canSetVolume {
-                volumeSlider
-            } else {
-                Text("Fixed volume")
-                    .font(.system(size: Theme.TextSize.caption, weight: .medium))
-                    .foregroundStyle(Theme.tertiaryText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if audio.canSetVolume {
+                    volumeSlider
+                } else {
+                    Text("Fixed volume")
+                        .font(.system(size: Theme.TextSize.caption, weight: .medium))
+                        .foregroundStyle(Theme.tertiaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if !audio.devices.isEmpty {
+                    outputDevicePicker
+                }
             }
 
-            if !audio.devices.isEmpty {
-                outputDevicePicker
+            if isShowingOutputs && !audio.devices.isEmpty {
+                outputDeviceList
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+        .animation(Motion.content(.standard), value: isShowingOutputs)
     }
 
     private var volumeSlider: some View {
@@ -69,16 +81,28 @@ struct AudioOutputStrip: View {
                     .frame(height: railHeight)
 
                 Capsule()
-                    .fill(audio.isMuted && dragVolume == nil ? Theme.tertiaryText : accent)
+                    .fill(
+                        audio.isMuted && dragVolume == nil
+                            ? AnyShapeStyle(Theme.tertiaryText)
+                            : AnyShapeStyle(LinearGradient(
+                                colors: [accent.opacity(0.72), accent],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ))
+                    )
                     .frame(width: fillWidth, height: railHeight)
+                    .shadow(
+                        color: (audio.isMuted && dragVolume == nil) ? .clear : accent.opacity(interactive ? 0.42 : 0.18),
+                        radius: interactive ? 4 : 2
+                    )
 
                 if interactive {
                     Circle()
                         .fill(Color.white)
-                        .frame(width: 9, height: 9)
-                        .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
-                        .offset(x: min(max(width * clamped - 4.5, 0), width - 9))
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        .frame(width: 10, height: 10)
+                        .shadow(color: accent.opacity(0.45), radius: 3, y: 1)
+                        .offset(x: min(max(width * clamped - 5, 0), width - 10))
+                        .transition(.scale(scale: 0.5).combined(with: .opacity))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -114,18 +138,8 @@ struct AudioOutputStrip: View {
 
     private var outputDevicePicker: some View {
         let current = audio.currentDevice
-        return Menu {
-            ForEach(audio.devices) { device in
-                Button {
-                    audio.selectDevice(device.id)
-                } label: {
-                    if device.isDefault {
-                        Label(device.name, systemImage: "checkmark")
-                    } else {
-                        Label(device.name, systemImage: device.systemImage)
-                    }
-                }
-            }
+        return Button {
+            isShowingOutputs.toggle()
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: current?.systemImage ?? "speaker.wave.2.fill")
@@ -137,29 +151,100 @@ struct AudioOutputStrip: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: 112, alignment: .leading)
-                Image(systemName: "chevron.up.chevron.down")
+                Image(systemName: "chevron.down")
                     .font(.system(size: 7.5, weight: .semibold))
-                    .foregroundStyle(Theme.tertiaryText)
+                    .foregroundStyle(isShowingOutputs ? accent : Theme.tertiaryText)
+                    .rotationEffect(.degrees(isShowingOutputs ? 180 : 0))
             }
             .padding(.horizontal, 8)
             .frame(height: 22)
             .background(
                 Capsule(style: .continuous)
-                    .fill(Color.white.opacity(isHoveringPicker ? 0.12 : 0.065))
+                    .fill(
+                        isShowingOutputs
+                            ? accent.opacity(0.16)
+                            : Color.white.opacity(isHoveringPicker ? 0.12 : 0.065)
+                    )
             )
             .overlay(
                 Capsule(style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7)
+                    .strokeBorder(
+                        isShowingOutputs ? accent.opacity(0.35) : Color.white.opacity(0.08),
+                        lineWidth: 0.7
+                    )
             )
             .contentShape(Capsule())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        .buttonStyle(NotchPressButtonStyle(pressedScale: 0.95))
         .fixedSize()
         .onHover { isHoveringPicker = $0 }
         .animation(Motion.hover, value: isHoveringPicker)
         .help("Switch audio output device")
         .accessibilityLabel("Audio output")
         .accessibilityValue(current?.name ?? "Unknown")
+    }
+
+    private var outputDeviceList: some View {
+        VStack(spacing: 3) {
+            ForEach(audio.devices) { device in
+                AudioOutputDeviceRow(device: device, accent: accent) {
+                    audio.selectDevice(device.id)
+                    isShowingOutputs = false
+                }
+            }
+        }
+        .padding(.top, 2)
+    }
+}
+
+private struct AudioOutputDeviceRow: View {
+    let device: AudioOutputDevice
+    let accent: Color
+    let onSelect: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 7) {
+                Image(systemName: device.systemImage)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(device.isDefault ? accent : Theme.secondaryText)
+                    .frame(width: 18, height: 18)
+                    .background(
+                        Circle().fill(
+                            device.isDefault ? accent.opacity(0.16) : Color.white.opacity(0.06)
+                        )
+                    )
+
+                Text(device.name)
+                    .font(.system(size: Theme.TextSize.caption, weight: device.isDefault ? .semibold : .medium))
+                    .foregroundStyle(device.isDefault ? Theme.primaryText : Theme.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 6)
+
+                if device.isDefault {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(accent)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4.5)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                    .fill(
+                        device.isDefault
+                            ? accent.opacity(0.11)
+                            : Color.white.opacity(isHovering ? 0.08 : 0.03)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+        }
+        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.985))
+        .onHover { isHovering = $0 }
+        .animation(Motion.hover, value: isHovering)
     }
 }

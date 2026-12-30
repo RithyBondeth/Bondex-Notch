@@ -442,38 +442,56 @@ final class AudioBarView: NSView {
 
 // MARK: - Meters
 
-/// Thin capsule meter used by the system widget.
+/// Thin capsule meter with subtle luminous gradient fill.
 struct MeterBar: View {
     var value: Double        // 0...1
     var tint: Color
     var height: CGFloat = 4
 
     var body: some View {
+        let clamped = min(max(value, 0), 1)
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.12))
+                Capsule().fill(Color.white.opacity(0.11))
                 Capsule()
-                    .fill(tint)
-                    .frame(width: max(proxy.size.width * min(max(value, 0), 1), value > 0 ? 3 : 0))
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.72), tint],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(proxy.size.width * clamped, clamped > 0 ? 3 : 0))
+                    .shadow(color: tint.opacity(clamped > 0 ? 0.28 : 0), radius: 3)
             }
         }
         .frame(height: height)
     }
 }
 
-/// Circular gauge for CPU/memory.
+/// Circular gauge for CPU/memory/focus with subtle luminous sweep gradient.
 struct ProgressRing: View {
     var value: Double
     var tint: Color
     var lineWidth: CGFloat = 4
 
     var body: some View {
+        let clamped = min(max(value, 0), 1)
         ZStack {
-            Circle().stroke(Color.white.opacity(0.12), lineWidth: lineWidth)
+            Circle().stroke(Color.white.opacity(0.10), lineWidth: lineWidth)
             Circle()
-                .trim(from: 0, to: min(max(value, 0), 1))
-                .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .trim(from: 0, to: clamped)
+                .stroke(
+                    AngularGradient(
+                        gradient: Gradient(colors: [tint.opacity(0.62), tint]),
+                        center: .center,
+                        startAngle: .degrees(0),
+                        endAngle: .degrees(360 * max(clamped, 0.05))
+                    ),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
                 .rotationEffect(.degrees(-90))
+                .shadow(color: tint.opacity(clamped > 0.01 ? 0.30 : 0), radius: 4)
         }
     }
 }
@@ -515,7 +533,14 @@ struct ArtworkView: View {
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.24), Color.white.opacity(0.08)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.9
+                    )
             )
         }
     }
@@ -524,7 +549,7 @@ struct ArtworkView: View {
 // MARK: - Controls
 
 /// Borderless icon button tuned for the panel: no focus ring, no blue tint,
-/// and a hover state that works in a non-key window.
+/// tactile hover lift, smooth SF Symbol transitions, and spring press physics.
 struct NotchButton: View {
     let systemImage: String
     var size: CGFloat = 13
@@ -532,6 +557,7 @@ struct NotchButton: View {
     var tint: Color = .white
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
     @FocusState private var isFocused: Bool
 
@@ -539,24 +565,38 @@ struct NotchButton: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(isProminent ? Color.black : tint)
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(isProminent ? Color.black : (isHovering ? Theme.primaryText : tint))
                 .frame(width: size + 15, height: size + 15)
-                .background(
-                    Circle().fill(
-                        isProminent
-                            ? AnyShapeStyle(tint)
-                            : AnyShapeStyle(Color.white.opacity(isHovering ? 0.15 : 0.055))
-                    )
-                )
+                .background {
+                    if isProminent {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [tint.opacity(0.95), tint],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .brightness(isHovering ? 0.06 : 0)
+                    } else {
+                        Circle().fill(Color.white.opacity(isHovering ? 0.16 : 0.06))
+                    }
+                }
                 .overlay(
                     Circle().stroke(
                         isFocused
                             ? Color.white.opacity(0.9)
-                            : Color.white.opacity(isProminent ? 0.16 : 0.06),
-                        lineWidth: isFocused ? 2 : 0.7
+                            : Color.white.opacity(isProminent ? 0.24 : (isHovering ? 0.18 : 0.07)),
+                        lineWidth: isFocused ? 2 : 0.75
                     )
                 )
-                .shadow(color: isProminent ? tint.opacity(0.16) : .clear, radius: 6)
+                .shadow(
+                    color: isProminent ? tint.opacity(isHovering ? 0.36 : 0.22) : .clear,
+                    radius: isHovering ? 9 : 6,
+                    y: isHovering ? 2 : 1
+                )
+                .scaleEffect(!reduceMotion && isHovering ? 1.05 : 1)
                 .contentShape(Circle())
                 .animation(Motion.hover, value: isHovering)
         }
@@ -569,14 +609,31 @@ struct NotchButton: View {
 /// Press feedback via `ButtonStyle` rather than a simultaneous `DragGesture`,
 /// so buttons inside scroll views or draggable shelf tiles never get stuck
 /// pressed when a gesture cancels or starts scrolling.
-private struct NotchPressButtonStyle: ButtonStyle {
+struct NotchPressButtonStyle: ButtonStyle {
+    var pressedScale: CGFloat = 0.9
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .scaleEffect(configuration.isPressed ? pressedScale : 1)
+            .brightness(configuration.isPressed ? -0.04 : 0)
             .animation(
-                reduceMotion ? .linear(duration: 0.08) : .spring(duration: 0.22, bounce: 0.35),
+                reduceMotion ? .linear(duration: 0.08) : Motion.interactive,
+                value: configuration.isPressed
+            )
+    }
+}
+
+/// Subtle tactile spring press for larger tiles, chips, and clickable rows.
+struct NotchTileButtonStyle: ButtonStyle {
+    var pressedScale: CGFloat = 0.97
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? pressedScale : 1)
+            .animation(
+                reduceMotion ? .linear(duration: 0.08) : Motion.interactive,
                 value: configuration.isPressed
             )
     }

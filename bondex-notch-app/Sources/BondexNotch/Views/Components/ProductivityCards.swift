@@ -34,6 +34,7 @@ struct FocusTimerCard: View {
                      : "\(settings.preferences.defaultFocusMinutes) minutes")
                     .font(.system(size: Theme.TextSize.footnote, weight: .medium).monospacedDigit())
                     .foregroundStyle(Theme.secondaryText)
+                    .contentTransition(.numericText(countsDown: true))
             }
 
             Spacer(minLength: 6)
@@ -63,7 +64,7 @@ struct FocusTimerCard: View {
                 .accessibilityHint("Starts a focus countdown")
             }
         }
-        .notchCard(padding: Theme.compactCardPadding)
+        .notchCard(padding: Theme.compactCardPadding, tint: timer.snapshot.isActive ? accent : nil)
         .accessibilityElement(children: .contain)
     }
 }
@@ -141,10 +142,11 @@ struct UpcomingMeetingCard: View {
                             .foregroundStyle(Theme.secondaryText)
                             .padding(.horizontal, 7)
                             .frame(height: 22)
-                            .background(Capsule().fill(Color.white.opacity(0.07)))
+                            .background(Capsule().fill(Color.white.opacity(0.08)))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
                             .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.94))
                         .help(isAgendaExpanded ? "Hide rest of today's agenda" : "Show rest of today's agenda")
                         .accessibilityLabel(isAgendaExpanded ? "Hide today's agenda" : "Show \(additionalToday.count) more meetings today")
                     }
@@ -170,7 +172,7 @@ struct UpcomingMeetingCard: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
-            .notchCard(padding: Theme.compactCardPadding)
+            .notchCard(padding: Theme.compactCardPadding, tint: isImminent ? calendarColor(for: meeting) : nil)
             .accessibilityElement(children: .contain)
         }
     }
@@ -256,15 +258,22 @@ struct FocusStartChip: View {
             .frame(height: 24)
             .background(
                 Capsule(style: .continuous)
-                    .fill(Color.white.opacity(isHovering ? 0.1 : 0.055))
+                    .fill(Color.white.opacity(isHovering ? 0.12 : 0.06))
             )
             .overlay(
                 Capsule(style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.7)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(isHovering ? 0.22 : 0.12), Color.white.opacity(0.05)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.7
+                    )
             )
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.95))
         .onHover { isHovering = $0 }
         .animation(Motion.hover, value: isHovering)
         .help("Start a \(settings.preferences.defaultFocusMinutes)-minute focus session")
@@ -294,6 +303,7 @@ struct KeepAwakeChip: View {
             HStack(spacing: 5) {
                 Image(systemName: keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer")
                     .font(.system(size: 9, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
                     .foregroundStyle(keepAwake.isActive ? activeTint : Theme.secondaryText)
                 Text("Awake")
                     .font(.system(size: Theme.TextSize.caption, weight: .semibold))
@@ -304,6 +314,7 @@ struct KeepAwakeChip: View {
                             .font(.system(size: Theme.TextSize.caption, weight: .medium).monospacedDigit())
                             .foregroundStyle(activeTint)
                     }
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
             }
             .padding(.horizontal, 9)
@@ -312,23 +323,26 @@ struct KeepAwakeChip: View {
                 Capsule(style: .continuous)
                     .fill(
                         keepAwake.isActive
-                            ? activeTint.opacity(isHovering ? 0.2 : 0.14)
-                            : Color.white.opacity(isHovering ? 0.1 : 0.055)
+                            ? activeTint.opacity(isHovering ? 0.22 : 0.15)
+                            : Color.white.opacity(isHovering ? 0.12 : 0.06)
                     )
             )
             .overlay(
                 Capsule(style: .continuous)
                     .strokeBorder(
-                        keepAwake.isActive ? activeTint.opacity(0.32) : Color.white.opacity(0.07),
+                        keepAwake.isActive
+                            ? activeTint.opacity(isHovering ? 0.48 : 0.34)
+                            : Color.white.opacity(isHovering ? 0.18 : 0.09),
                         lineWidth: 0.7
                     )
             )
+            .shadow(color: keepAwake.isActive ? activeTint.opacity(0.22) : .clear, radius: 6)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.95))
         .onHover { isHovering = $0 }
         .animation(Motion.hover, value: isHovering)
-        .animation(Motion.hover, value: keepAwake.isActive)
+        .animation(Motion.content(.standard), value: keepAwake.isActive)
         .contextMenu {
             if keepAwake.isActive {
                 Button("Turn Off") { keepAwake.disable() }

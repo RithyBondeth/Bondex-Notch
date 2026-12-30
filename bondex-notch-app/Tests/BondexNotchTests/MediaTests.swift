@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import XCTest
 @testable import BondexNotch
 
@@ -708,5 +710,34 @@ final class BrowserMediaAccessTests: XCTestCase {
         XCTAssertNil(MediaApp.atlas.mediaAccessFix)
         XCTAssertEqual(MediaApp.atlas.javaScriptHint, "")
         XCTAssertNil(MediaApp.music.mediaAccessFix)
+    }
+}
+
+@MainActor
+final class ArtworkColorTests: XCTestCase {
+
+    func testNilAndMonochromeArtworkFallBackToAccent() {
+        let fallback = Color(red: 0.29, green: 0.62, blue: 0.98)
+        XCTAssertEqual(ArtworkColor.ambientColor(for: nil, fallback: fallback), fallback)
+
+        let gray = NSImage(size: NSSize(width: 24, height: 24), flipped: false) { rect in
+            NSColor(white: 0.2, alpha: 1).setFill()
+            rect.fill()
+            return true
+        }
+        XCTAssertEqual(ArtworkColor.ambientColor(for: gray, fallback: fallback), fallback)
+    }
+
+    func testVibrantArtworkExtractsDominantTintAndCaches() {
+        let fallback = Color(red: 0.29, green: 0.62, blue: 0.98)
+        let crimson = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+            NSColor(srgbRed: 0.85, green: 0.12, blue: 0.18, alpha: 1).setFill()
+            rect.fill()
+            return true
+        }
+        let first = ArtworkColor.ambientColor(for: crimson, fallback: fallback)
+        let second = ArtworkColor.ambientColor(for: crimson, fallback: fallback)
+        XCTAssertEqual(first, second)
+        XCTAssertNotEqual(first, fallback)
     }
 }

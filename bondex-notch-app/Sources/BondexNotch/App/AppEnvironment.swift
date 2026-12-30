@@ -12,6 +12,8 @@ final class AppEnvironment: ObservableObject {
     let metrics: SystemMetricsService
     let systemHUD: SystemHUDService
     let audioRouting: AudioRoutingService
+    let bluetooth: BluetoothService
+    let focusMode: FocusModeService
     let deviceBatteries: DeviceBatteryService
     let privacyActivity: PrivacyActivityService
     let focusTimer: FocusTimerService
@@ -54,6 +56,8 @@ final class AppEnvironment: ObservableObject {
         self.metrics = SystemMetricsService(events: events)
         self.systemHUD = SystemHUDService()
         self.audioRouting = AudioRoutingService()
+        self.bluetooth = BluetoothService()
+        self.focusMode = FocusModeService()
         self.deviceBatteries = DeviceBatteryService()
         self.privacyActivity = PrivacyActivityService()
         self.focusTimer = FocusTimerService(defaults: defaults, events: events)
@@ -106,6 +110,35 @@ final class AppEnvironment: ObservableObject {
 
         systemHUD.onPresentation = { [weak self] presentation in
             self?.notch.show(systemHUD: presentation)
+        }
+
+        bluetooth.onConnectionChange = { [weak self] device, connected in
+            guard let self else { return }
+            let battery = self.deviceBatteries.devices.first {
+                $0.name.localizedCaseInsensitiveContains(device.name)
+                    || device.name.localizedCaseInsensitiveContains($0.name)
+            }
+            let status = connected
+                ? (battery.map { "Connected · \($0.percentage)%" } ?? "Connected")
+                : "Disconnected"
+            self.systemHUD.present(.init(
+                kind: .bluetooth,
+                level: battery?.clampedLevel ?? 0,
+                isActive: connected,
+                detail: "\(device.name)\n\(status)",
+                symbolName: device.systemImage
+            ))
+            if self.settings.isTabEnabled(.system) {
+                self.deviceBatteries.refresh()
+            }
+        }
+
+        focusMode.onStateChange = { [weak self] active, modeName in
+            self?.systemHUD.present(.init(
+                kind: .focusMode,
+                isActive: active,
+                detail: active ? (modeName ?? "Do Not Disturb") : "Do Not Disturb"
+            ))
         }
 
         privacyActivity.$state
@@ -330,6 +363,8 @@ final class AppEnvironment: ObservableObject {
         liveActivities.stop()
         systemHUD.stop()
         audioRouting.stop()
+        bluetooth.stop()
+        focusMode.stop()
         deviceBatteries.stop()
         privacyActivity.stop()
         meetings.stop()
@@ -397,6 +432,11 @@ final class AppEnvironment: ObservableObject {
     func toggleKeepAwake(duration: TimeInterval? = nil) -> Bool {
         let active = keepAwake.toggle(duration: duration)
         accessibilityAnnouncements.announce(active ? "Keep Awake enabled" : "Keep Awake disabled")
+        systemHUD.present(.init(
+            kind: .keepAwake,
+            isActive: active,
+            detail: active ? keepAwake.statusLabel() : "Off"
+        ))
         return active
     }
 
@@ -576,6 +616,13 @@ final class AppEnvironment: ObservableObject {
         } else {
             audioRouting.stop()
         }
+
+        if isDisplayActive && expanded && currentTab == .system {
+            systemHUD.refreshDisplayBrightness()
+            if preferences.hasCompletedOnboarding {
+                bluetooth.refresh(announceChanges: false)
+            }
+        }
     }
 
     /// Brings every service in line with the current preferences.
@@ -615,6 +662,20 @@ final class AppEnvironment: ObservableObject {
             systemHUD.start()
         } else {
             systemHUD.stop()
+        }
+
+        if displayActive, mayAskForPermissions,
+           preferences.systemHUDEnabled || settings.isTabEnabled(.system) {
+            bluetooth.start()
+        } else {
+            bluetooth.stop()
+        }
+
+        if displayActive,
+           preferences.systemHUDEnabled || settings.isTabEnabled(.system) {
+            focusMode.start()
+        } else {
+            focusMode.stop()
         }
 
         syncPanelScopedServices(preferences)
@@ -779,6 +840,13 @@ final class AppEnvironment: ObservableObject {
             _ = toggleKeepAwake()
             commandPalette.dismiss()
 
+        case .toggleDoNotDisturb:
+            focusMode.toggle()
+            accessibilityAnnouncements.announce(
+                focusMode.isDoNotDisturbActive ? "Do Not Disturb on" : "Do Not Disturb settings"
+            )
+            commandPalette.dismiss()
+
         case .toggleMute:
             audioRouting.toggleMute()
             accessibilityAnnouncements.announce(
@@ -790,6 +858,15 @@ final class AppEnvironment: ObservableObject {
             if let device = audioRouting.devices.first(where: { $0.id == deviceID }),
                audioRouting.selectDevice(deviceID) {
                 accessibilityAnnouncements.announce("Audio output switched to \(device.name)")
+            }
+            commandPalette.dismiss()
+
+        case let .toggleBluetoothDevice(deviceID):
+            if let device = bluetooth.devices.first(where: { $0.id == deviceID }) {
+                bluetooth.toggleConnection(for: device)
+                accessibilityAnnouncements.announce(
+                    device.isConnected ? "Disconnecting \(device.name)" : "Connecting \(device.name)"
+                )
             }
             commandPalette.dismiss()
 
@@ -940,6 +1017,19 @@ final class AppEnvironment: ObservableObject {
             action: .toggleKeepAwake
         ))
 
+        commands.append(CommandPaletteCommand(
+            id: "dnd-toggle",
+            title: focusMode.isDoNotDisturbActive ? "Turn Do Not Disturb off" : "Do Not Disturb",
+            subtitle: focusMode.toggleShortcutName != nil
+                ? (focusMode.isDoNotDisturbActive ? "Disable Focus mode" : "Silence notifications via Shortcut")
+                : "Open macOS Focus settings",
+            systemImage: focusMode.isDoNotDisturbActive ? "moon.fill" : "moon",
+            category: "Action",
+            keywords: ["dnd", "focus", "quiet", "silence", "notifications", "moon"],
+            priority: 4,
+            action: .toggleDoNotDisturb
+        ))
+
         if audioRouting.canSetMute || audioRouting.canSetVolume {
             commands.append(CommandPaletteCommand(
                 id: "audio-mute-toggle",
@@ -963,6 +1053,19 @@ final class AppEnvironment: ObservableObject {
                 keywords: ["sound", "speaker", "output", "headphones", "airpods", device.name],
                 priority: 20 + index,
                 action: .selectAudioOutput(device.id)
+            )
+        }
+
+        commands += bluetooth.devices.prefix(6).enumerated().map { index, device in
+            CommandPaletteCommand(
+                id: "bluetooth-\(device.id)",
+                title: "Bluetooth: \(device.name)",
+                subtitle: device.isConnected ? "Connected · Click to disconnect" : "Click to connect",
+                systemImage: device.systemImage,
+                category: "Bluetooth",
+                keywords: ["bt", "pair", "wireless", "airpods", "headphones", "mouse", "keyboard", device.name],
+                priority: 25 + index,
+                action: .toggleBluetoothDevice(device.id)
             )
         }
 

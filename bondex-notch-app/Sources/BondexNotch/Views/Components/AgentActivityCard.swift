@@ -58,6 +58,8 @@ struct AgentActivityCard: View {
     private var visible: [AgentActivity] { Array(agents.active.prefix(Self.maximumRows)) }
     private var overflow: Int { max(agents.active.count - Self.maximumRows, 0) }
 
+    private var hasAttention: Bool { visible.contains(where: \.needsAttention) }
+
     var body: some View {
         VStack(spacing: 7) {
             ForEach(Array(visible.enumerated()), id: \.element.id) { index, agent in
@@ -76,7 +78,8 @@ struct AgentActivityCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .notchCard(padding: Theme.compactCardPadding)
+        .notchCard(padding: Theme.compactCardPadding, tint: hasAttention ? Theme.attention : nil)
+        .animation(Motion.ambient, value: hasAttention)
     }
 
     private func row(_ agent: AgentActivity) -> some View {
@@ -186,19 +189,32 @@ private struct AgentActivityRowButton: View {
                 if isHovering {
                     Image(systemName: "arrow.up.forward")
                         .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(Theme.tertiaryText)
-                        .transition(.opacity)
+                        .foregroundStyle(agent.needsAttention ? Theme.attention : Theme.secondaryText)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
                 }
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 3)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                    .fill(Color.white.opacity(isHovering ? 0.06 : 0))
+                    .fill(
+                        agent.needsAttention
+                            ? Theme.attention.opacity(isHovering ? 0.14 : 0.08)
+                            : Color.white.opacity(isHovering ? 0.075 : 0)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                    .strokeBorder(
+                        agent.needsAttention
+                            ? Theme.attention.opacity(isHovering ? 0.34 : 0.22)
+                            : Color.white.opacity(isHovering ? 0.10 : 0),
+                        lineWidth: 0.7
+                    )
             )
             .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.985))
         .onHover { isHovering = $0 }
         .animation(Motion.hover, value: isHovering)
         .help(focusHint)

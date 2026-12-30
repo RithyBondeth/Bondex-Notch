@@ -113,6 +113,12 @@ enum PreviewRenderer {
 
         for tab in NotchTab.allCases {
             if tab == .live { environment.liveActivities.seedForPreview([liveSample]) }
+            if tab == .system {
+                environment.focusMode.seedForPreview(
+                    active: true,
+                    shortcutName: "Toggle Do Not Disturb"
+                )
+            }
             // New installs start with a short tab list; switch each tab on for
             // its own shot so the strip shows it selected, as it would be in use.
             if !environment.settings.isTabEnabled(tab) { environment.toggleWidget(tab) }
@@ -120,6 +126,9 @@ enum PreviewRenderer {
             environment.notch.expand()
             if !render(environment, named: "expanded-\(tab.rawValue)", into: directory) {
                 failures += 1
+            }
+            if tab == .system {
+                environment.focusMode.seedForPreview(active: false)
             }
         }
         environment.liveActivities.seedForPreview([])
@@ -195,9 +204,39 @@ enum PreviewRenderer {
         if !render(environment, named: "peek-brightness", into: directory) { failures += 1 }
 
         environment.notch.show(systemHUD: .init(
-            kind: .battery, level: 0.76, detail: "Charging"
+            kind: .battery, level: 0.76, isActive: true, detail: "Charging"
         ))
         if !render(environment, named: "peek-battery", into: directory) { failures += 1 }
+
+        environment.notch.show(systemHUD: .init(
+            kind: .bluetooth,
+            level: 0.92,
+            isActive: true,
+            detail: "AirPods Pro\nConnected · 92%",
+            symbolName: "airpodspro"
+        ))
+        if !render(environment, named: "peek-bluetooth", into: directory) { failures += 1 }
+
+        environment.notch.show(systemHUD: .init(
+            kind: .focusMode,
+            isActive: true,
+            detail: "Do Not Disturb"
+        ))
+        if !render(environment, named: "peek-dnd", into: directory) { failures += 1 }
+
+        environment.notch.show(systemHUD: .init(
+            kind: .capsLock,
+            isActive: true,
+            detail: "On"
+        ))
+        if !render(environment, named: "peek-capslock", into: directory) { failures += 1 }
+
+        environment.notch.show(systemHUD: .init(
+            kind: .keepAwake,
+            isActive: true,
+            detail: "1h 0m"
+        ))
+        if !render(environment, named: "peek-keepawake", into: directory) { failures += 1 }
 
         // Privacy state is read from hardware in the real app. Seed both devices
         // here so its compact marks, label, and expanded-header treatment remain
@@ -836,6 +875,61 @@ enum PreviewRenderer {
                 target: .toggleWidget(.capture)
             )
         ]
+
+        environment.systemHUD.seedDisplayBrightnessForPreview(0.72)
+
+        environment.audioRouting.seedForPreview(AudioOutputSnapshot(
+            devices: [
+                AudioOutputDevice(
+                    id: 1,
+                    uid: "airpods-pro",
+                    name: "AirPods Pro",
+                    transportType: 0x626C7565, // 'blue' (Bluetooth)
+                    isDefault: true,
+                    supportsVolume: true
+                ),
+                AudioOutputDevice(
+                    id: 2,
+                    uid: "built-in",
+                    name: "MacBook Pro Speakers",
+                    transportType: 0x626C746E, // 'bltn' (Built-in)
+                    isDefault: false,
+                    supportsVolume: true
+                )
+            ],
+            defaultDeviceID: 1,
+            volume: 0.68,
+            isMuted: false,
+            canSetVolume: true,
+            canSetMute: true
+        ))
+
+        environment.bluetooth.seedForPreview(BluetoothSnapshot(
+            isPoweredOn: true,
+            devices: [
+                BluetoothAccessory(
+                    id: "aa-bb-cc-dd-ee-01",
+                    name: "AirPods Pro",
+                    isConnected: true,
+                    isAudio: true,
+                    systemImage: "airpodspro"
+                ),
+                BluetoothAccessory(
+                    id: "aa-bb-cc-dd-ee-02",
+                    name: "Magic Keyboard",
+                    isConnected: true,
+                    isAudio: false,
+                    systemImage: "keyboard"
+                ),
+                BluetoothAccessory(
+                    id: "aa-bb-cc-dd-ee-03",
+                    name: "EMBERTON III",
+                    isConnected: false,
+                    isAudio: true,
+                    systemImage: "hifispeaker.fill"
+                )
+            ]
+        ))
 
         environment.deviceBatteries.stop()
         environment.deviceBatteries.seedForPreview([

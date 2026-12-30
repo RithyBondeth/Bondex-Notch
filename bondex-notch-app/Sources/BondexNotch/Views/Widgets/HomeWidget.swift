@@ -5,6 +5,7 @@ import SwiftUI
 /// System; users who prefer a dashboard can opt the summary back in.
 struct HomeWidget: View {
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var environment: AppEnvironment
     @ObservedObject private var nowPlaying: NowPlayingService
     @ObservedObject private var settings: SettingsStore
@@ -106,13 +107,24 @@ struct HomeWidget: View {
     @ViewBuilder
     private var mediaRow: some View {
         if let track = nowPlaying.nowPlaying {
+            let mediaTint = ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
             VStack(spacing: 8) {
                 HStack(spacing: 10) {
-                    ArtworkView(image: track.artwork, cornerRadius: 8, tint: accent)
+                    ArtworkView(image: track.artwork, cornerRadius: 8, tint: mediaTint)
+                        .id(track.trackKey)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
                         .frame(
                             width: track.source.isBrowser ? 68 : 44,
                             height: 44
                         )
+                        .shadow(
+                            color: mediaTint.opacity(track.isPlaying ? 0.42 : 0.14),
+                            radius: track.isPlaying ? 11 : 4,
+                            y: track.isPlaying ? 4 : 1
+                        )
+                        .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.92)
+                        .animation(Motion.interactive, value: track.isPlaying)
+                        .animation(Motion.content(settings.motion), value: track.trackKey)
 
                     VStack(alignment: .leading, spacing: 5) {
                         Text(track.title.isEmpty ? "Unknown Track" : track.title)
@@ -148,7 +160,7 @@ struct HomeWidget: View {
                                 systemImage: track.isPlaying ? "pause.fill" : "play.fill",
                                 size: 12,
                                 isProminent: true,
-                                tint: accent
+                                tint: mediaTint
                             ) {
                                 nowPlaying.playPause()
                             }
@@ -161,7 +173,7 @@ struct HomeWidget: View {
                         }
                         .fixedSize()
                     } else {
-                        AudioBars(isAnimating: track.isPlaying, tint: accent)
+                        AudioBars(isAnimating: track.isPlaying, tint: mediaTint)
                             .padding(.trailing, 4)
                     }
                 }
@@ -172,14 +184,15 @@ struct HomeWidget: View {
                     // just because its position moved on by a second.
                     TimelineView(.animation(minimumInterval: 1, paused: !track.isPlaying)) { timeline in
                         let progress = track.progress(at: timeline.date)
-                        MeterBar(value: progress, tint: accent, height: 2)
+                        MeterBar(value: progress, tint: mediaTint, height: 2.5)
                             .animation(.linear(duration: 1), value: progress)
                             .accessibilityLabel("Playback progress")
                             .accessibilityValue("\(Int(progress * 100)) percent")
                     }
                 }
             }
-            .notchCard(padding: 10)
+            .notchCard(padding: 10, tint: mediaTint)
+            .animation(Motion.ambient, value: track.trackKey)
         } else {
             HStack(spacing: 8) {
                 Image(systemName: idleIcon)

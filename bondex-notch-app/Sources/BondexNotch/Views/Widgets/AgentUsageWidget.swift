@@ -234,42 +234,65 @@ private extension View {
     ///   of cards ends level. Only for cards inside a row that is itself
     ///   `fixedSize`d: anywhere else, unlimited height would claim every point
     ///   the panel offers and pin it at its height ceiling.
-    func dashboardCard(fillsRow: Bool = true) -> some View {
+    func dashboardCard(fillsRow: Bool = true, tint: Color? = nil) -> some View {
         frame(maxWidth: .infinity, maxHeight: fillsRow ? .infinity : nil, alignment: .topLeading)
-            .notchCard(padding: 10)
+            .notchCard(padding: 10, tint: tint)
     }
 }
 
-/// Small segmented chips for switching a card's view.
+/// Small segmented chips for switching a card's view, with a sliding selection pill.
 private struct ChipPicker<Option: Hashable & Identifiable>: View {
     let options: [Option]
     @Binding var selection: Option
     let title: (Option) -> String
     var fontSize: CGFloat = 9.5
 
+    @Namespace private var pillNamespace
+    @State private var hovered: Option?
+
     var body: some View {
         HStack(spacing: 1) {
             ForEach(options) { option in
+                let isSelected = selection == option
                 Button {
-                    selection = option
+                    withAnimation(Motion.tabPill(.standard)) {
+                        selection = option
+                    }
                 } label: {
                     Text(title(option))
                         .font(.system(size: fontSize, weight: .semibold))
-                        .foregroundStyle(selection == option ? Theme.primaryText : Theme.tertiaryText)
-                        .padding(.horizontal, 6)
+                        .foregroundStyle(isSelected ? Theme.primaryText : (hovered == option ? Theme.secondaryText : Theme.tertiaryText))
+                        .padding(.horizontal, 6.5)
                         .padding(.vertical, 2.5)
-                        .background(
-                            Capsule().fill(selection == option ? Color.white.opacity(0.14) : .clear)
-                        )
+                        .background {
+                            if isSelected {
+                                Capsule(style: .continuous)
+                                    .fill(Color.white.opacity(0.16))
+                                    .overlay(
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6)
+                                    )
+                                    .matchedGeometryEffect(id: "chip-pill", in: pillNamespace)
+                            } else if hovered == option {
+                                Capsule(style: .continuous)
+                                    .fill(Color.white.opacity(0.06))
+                            }
+                        }
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NotchTileButtonStyle(pressedScale: 0.94))
+                .onHover { isInside in
+                    withAnimation(Motion.hover) {
+                        hovered = isInside ? option : (hovered == option ? nil : hovered)
+                    }
+                }
                 .accessibilityLabel(title(option))
-                .accessibilityAddTraits(selection == option ? .isSelected : [])
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(1.5)
-        .background(Capsule().fill(Color.white.opacity(0.05)))
+        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.055)))
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 0.6))
     }
 }
 
@@ -334,7 +357,7 @@ private struct ProviderUsageCard: View {
                 noLimits
             }
         }
-        .dashboardCard()
+        .dashboardCard(tint: tint.opacity(0.65))
         .accessibilityElement(children: .combine)
     }
 
@@ -547,15 +570,23 @@ private struct LimitBar: View {
     let tint: Color
 
     var body: some View {
+        let clamped = min(max(value, 0), 1)
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.11))
                 Capsule()
-                    .fill(tint)
-                    .frame(width: max(proxy.size.width * value, value > 0 ? 5 : 0))
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.74), tint],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(proxy.size.width * clamped, clamped > 0 ? 5 : 0))
+                    .shadow(color: tint.opacity(clamped > 0 ? 0.28 : 0), radius: 3)
                 if let pace {
                     RoundedRectangle(cornerRadius: 0.75)
-                        .fill(Color.white.opacity(0.8))
+                        .fill(Color.white.opacity(0.85))
                         .frame(width: 1.5, height: proxy.size.height + 4)
                         .offset(x: min(max(proxy.size.width * pace - 0.75, 0), proxy.size.width - 1.5))
                 }
@@ -563,6 +594,7 @@ private struct LimitBar: View {
         }
         .frame(height: 6)
         .padding(.vertical, 2)
+        .animation(Motion.value(.standard), value: clamped)
     }
 }
 
@@ -585,6 +617,7 @@ private struct SpendingCard: View {
                 Text(isUnpricedOnly ? total.tokens.total.compactTokenString : ((summary.isLowerBound ? "≥ " : "") + total.cost.usdString))
                     .font(.system(size: 25, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(Theme.primaryText)
+                    .contentTransition(.numericText())
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Text(isUnpricedOnly ? "tokens" : "API value")
@@ -592,6 +625,7 @@ private struct SpendingCard: View {
                     .foregroundStyle(Theme.tertiaryText)
                     .fixedSize()
             }
+            .animation(Motion.value(.standard), value: range)
             .help(spendHelp)
 
             let shareUsesTokens = total.cost <= 0 || providers.contains {
@@ -604,6 +638,7 @@ private struct SpendingCard: View {
                 // published list price, so it never vanishes to 0 px in the bar.
                 return (provider.kind.tint, shareUsesTokens ? Double(tally.tokens.total) : tally.cost)
             })
+            .animation(Motion.value(.standard), value: range)
 
             // Which colour is which, and what each came to. With three
             // providers, stack each label over its figure so long names like
@@ -628,11 +663,13 @@ private struct SpendingCard: View {
                             Text(label)
                                 .font(.system(size: Theme.TextSize.footnote, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(Theme.primaryText)
+                                .contentTransition(.numericText())
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                .animation(Motion.value(.standard), value: range)
             } else {
                 HStack(spacing: 10) {
                     ForEach(providers) { provider in
@@ -651,11 +688,13 @@ private struct SpendingCard: View {
                             Text(label)
                                 .font(.system(size: Theme.TextSize.footnote, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(Theme.primaryText)
+                                .contentTransition(.numericText())
                                 .lineLimit(1)
                         }
                         .minimumScaleFactor(0.8)
                     }
                 }
+                .animation(Motion.value(.standard), value: range)
             }
 
             Text(detail)
@@ -797,11 +836,15 @@ private struct SessionRow: View {
                         .padding(.vertical, 2)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.white.opacity(isHovering ? 0.06 : 0))
+                                .fill(Color.white.opacity(isHovering ? 0.08 : 0))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.white.opacity(isHovering ? 0.10 : 0), lineWidth: 0.6)
                         )
                         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NotchTileButtonStyle(pressedScale: 0.98))
                 .onHover { isHovering = $0 }
                 .animation(Motion.hover, value: isHovering)
                 .help("Jump to \(row.kind.displayName)")
@@ -891,17 +934,32 @@ private struct BreakdownCard: View {
     let providers: [UsageProvider]
     @Binding var breakdown: UsageBreakdown
 
+    @State private var hoveredBarStart: Date?
+
     /// Every view gets the same height, so switching between them does not
     /// resize the panel under the pointer.
     private static let contentHeight: CGFloat = 64
     private static let chartHeight: CGFloat = 44
     private static let listRows = 3
 
+    private var hoveredBar: UsageTrendBar? {
+        guard breakdown == .trend, let hoveredBarStart else { return nil }
+        return summary.trend.first { $0.start == hoveredBarStart }
+    }
+
+    private var headerSummary: String {
+        if let bar = hoveredBar {
+            return help(for: bar)
+        }
+        return "\(summary.range.title) · \(summary.total.tokens.total.compactTokenString) tokens"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
                 Image(systemName: icon)
                     .font(.system(size: 11, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
                     .foregroundStyle(Theme.secondaryText)
                     .frame(width: 15)
                 ChipPicker(
@@ -911,12 +969,14 @@ private struct BreakdownCard: View {
                     fontSize: 10.5
                 )
                 Spacer(minLength: 4)
-                Text("\(summary.range.title) · \(summary.total.tokens.total.compactTokenString) tokens")
-                    .font(.system(size: Theme.TextSize.footnote).monospacedDigit())
-                    .foregroundStyle(Theme.tertiaryText)
+                Text(headerSummary)
+                    .font(.system(size: Theme.TextSize.footnote, weight: hoveredBar != nil ? .medium : .regular).monospacedDigit())
+                    .foregroundStyle(hoveredBar != nil ? Theme.secondaryText : Theme.tertiaryText)
+                    .contentTransition(.numericText())
                     .lineLimit(1)
             }
             .frame(height: 19)
+            .animation(Motion.hover, value: hoveredBarStart)
 
             Group {
                 switch breakdown {
@@ -925,15 +985,22 @@ private struct BreakdownCard: View {
                         bars
                         labels
                     }
+                    .transition(.opacity)
                 case .projects:
                     list(summary.byProject, empty: "No project usage in this range")
+                        .transition(.opacity)
                 case .models:
                     list(summary.byModel, empty: "No model usage in this range")
+                        .transition(.opacity)
                 }
             }
             .frame(height: Self.contentHeight, alignment: .top)
+            .animation(Motion.content(.standard), value: breakdown)
+            .animation(Motion.value(.standard), value: summary.range)
         }
         .dashboardCard(fillsRow: false)
+        .onChange(of: summary.range) { _, _ in hoveredBarStart = nil }
+        .onChange(of: breakdown) { _, _ in hoveredBarStart = nil }
     }
 
     private var icon: String {
@@ -953,10 +1020,12 @@ private struct BreakdownCard: View {
     private var bars: some View {
         HStack(alignment: .bottom, spacing: spacing) {
             ForEach(summary.trend) { bar in
+                let isHovered = hoveredBarStart == bar.start
+                let isDimmed = hoveredBarStart != nil && !isHovered
                 VStack(spacing: 1) {
                     if bar.totalTokens == 0 {
                         RoundedRectangle(cornerRadius: 1)
-                            .fill(Color.white.opacity(0.07))
+                            .fill(Color.white.opacity(isHovered ? 0.2 : 0.07))
                             .frame(height: 2)
                     } else {
                         // Stacked with the first provider at the base, so each
@@ -971,6 +1040,14 @@ private struct BreakdownCard: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: Self.chartHeight, alignment: .bottom)
+                .opacity(isDimmed ? 0.45 : 1)
+                .brightness(isHovered ? 0.14 : 0)
+                .contentShape(Rectangle())
+                .onHover { isInside in
+                    withAnimation(Motion.hover) {
+                        hoveredBarStart = isInside ? bar.start : (hoveredBarStart == bar.start ? nil : hoveredBarStart)
+                    }
+                }
                 .help(help(for: bar))
             }
         }
