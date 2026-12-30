@@ -96,6 +96,7 @@ struct NotchRootView: View {
             // the expanded panel this catches every click that misses a
             // control, and closing on those shut the panel under the pointer.
             .onTapGesture { notch.panelTapped() }
+            .modifier(NotchContextMenuModifier(environment: environment, isDisabled: isRenderingOffscreen))
             .modifier(ShelfDropModifier(environment: environment, isDisabled: isRenderingOffscreen))
 
             Spacer(minLength: 0)
@@ -107,10 +108,15 @@ struct NotchRootView: View {
 
     /// The panel body. Only a shape and its shadow, so it is cheap to animate.
     private var silhouette: some View {
+        // Immediate tactile response while dwelling over a peek strip before
+        // hoverDelay opens the full panel.
+        let hoverScale: CGFloat = (!state.isExpanded && state == .peek && notch.isHoveringTrigger && !reduceMotion)
+            ? 1.015
+            : 1.0
         // One fill for every state: swapping shape styles mid-transition would
         // snap rather than interpolate, and the gradient is subtle enough that a
         // 38pt peek strip just reads as having a defined bottom edge.
-        shape
+        return shape
             .fill(Theme.panelFill(
                 style: settings.effectivePanelStyle,
                 accent: ambientAccent,
@@ -124,8 +130,16 @@ struct NotchRootView: View {
                         .animation(Motion.ambient, value: ambientAccent)
                 }
             }
-            .overlay(shape.stroke(strokeStyle, lineWidth: notch.isDropTargeted ? 1.6 : (hasAttention ? 1.1 : 1)))
+            .overlay(
+                shape.stroke(
+                    strokeStyle,
+                    lineWidth: notch.isDropTargeted
+                        ? 1.6
+                        : (notch.isHoveringTrigger && !state.isExpanded ? 1.25 : (hasAttention ? 1.1 : 1))
+                )
+            )
             .frame(width: silhouetteWidth, height: contentSize.height)
+            .scaleEffect(hoverScale, anchor: .top)
             .shadow(
                 color: .black.opacity(
                     state.isExpanded ? 0.56 * min(max(settings.preferences.shadowStrength, 0), 1) : 0
@@ -134,6 +148,7 @@ struct NotchRootView: View {
                 y: 10
             )
             .opacity(silhouetteOpacity)
+            .animation(Motion.hover, value: notch.isHoveringTrigger)
             .animation(Motion.ambient, value: hasAttention)
     }
 
@@ -158,6 +173,12 @@ struct NotchRootView: View {
             return Theme.panelRim(
                 strength: max(settings.preferences.rimStrength, 0.92),
                 tint: hudTint
+            )
+        }
+        if !state.isExpanded, notch.isHoveringTrigger {
+            return Theme.panelRim(
+                strength: max(settings.preferences.rimStrength, 0.96),
+                tint: ambientAccent
             )
         }
         let rimTint: Color? = hasAttention
@@ -240,6 +261,76 @@ struct NotchRootView: View {
     }
 }
 
+private struct NotchContextMenuModifier: ViewModifier {
+    @ObservedObject var environment: AppEnvironment
+    let isDisabled: Bool
+
+    func body(content: Content) -> some View {
+        if isDisabled {
+            content
+        } else {
+            content.contextMenu {
+                if environment.notch.state.isExpanded {
+                    Button {
+                        environment.notch.toggleLockOpen()
+                    } label: {
+                        Label(
+                            environment.notch.isLockedOpen ? "Unpin Panel" : "Keep Panel Open",
+                            systemImage: environment.notch.isLockedOpen ? "pin.slash" : "pin"
+                        )
+                    }
+
+                    Button {
+                        environment.presentCommandPalette()
+                    } label: {
+                        Label("Command Palette…", systemImage: "magnifyingglass")
+                    }
+
+                    Menu {
+                        ForEach(environment.availableTabs) { tab in
+                            Button {
+                                withAnimation(Motion.tabPill(environment.settings.motion)) {
+                                    environment.notch.tab = tab
+                                }
+                            } label: {
+                                Label(tab.title, systemImage: tab.systemImage)
+                            }
+                        }
+                    } label: {
+                        Label("Switch Tab", systemImage: "square.grid.2x2")
+                    }
+
+                    Divider()
+                } else {
+                    Button {
+                        environment.notch.setPinned(true)
+                        environment.notch.expand()
+                    } label: {
+                        Label("Open Notch Panel", systemImage: "chevron.down")
+                    }
+                    Divider()
+                }
+
+                Button {
+                    environment.notch.collapse()
+                    environment.requestSettingsPage?(.general)
+                } label: {
+                    Label("Settings…", systemImage: "gearshape")
+                }
+
+                if environment.notch.state.isExpanded {
+                    Divider()
+                    Button {
+                        environment.notch.collapse()
+                    } label: {
+                        Label("Close Panel", systemImage: "chevron.up")
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct ShelfDropModifier: ViewModifier {
     let environment: AppEnvironment
     let isDisabled: Bool
@@ -284,13 +375,13 @@ private struct ShelfDropDelegate: DropDelegate {
             guard environment.settings.preferences.shelfEnabled else { return false }
 
             Task { @MainActor in
-                let urls = await environment.shelf.resolve(providers: providers)
-                guard !urls.isEmpty else {
-                    Log.shelf.error("Drop had supported types but no usable file or image data")
+                let payloads = await environment.shelf.resolvePayloads(providers: providers)
+                guard !payloads.isEmpty else {
+                    Log.shelf.error("Drop had supported types but no usable file, link, image, or text data")
                     environment.notch.dragExited()
                     return
                 }
-                environment.shelf.add(urls: urls)
+                environment.shelf.add(payloads: payloads)
                 environment.notch.tab = .shelf
                 environment.notch.expand()
                 environment.notch.setPinned(true)

@@ -61,21 +61,30 @@ struct MusicWidget: View {
         let mediaTint = ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
         return VStack(spacing: 9) {
             HStack(alignment: .center, spacing: 11) {
-                ArtworkView(image: track.artwork, cornerRadius: 9, tint: mediaTint)
-                    .id(track.trackKey)
-                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                    .frame(
-                        width: track.source.isBrowser ? 94 : 58,
-                        height: 58
-                    )
-                    .shadow(
-                        color: mediaTint.opacity(track.isPlaying ? 0.44 : 0.14),
-                        radius: track.isPlaying ? 14 : 6,
-                        y: track.isPlaying ? 5 : 2
-                    )
-                    .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.91)
-                    .animation(Motion.interactive, value: track.isPlaying)
-                    .animation(Motion.content(settings.motion), value: track.trackKey)
+                Button {
+                    if service.activateSourceApp() {
+                        environment.notch.collapse()
+                    }
+                } label: {
+                    ArtworkView(image: track.artwork, cornerRadius: 9, tint: mediaTint)
+                        .id(track.trackKey)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                        .frame(
+                            width: track.source.isBrowser ? 94 : 58,
+                            height: 58
+                        )
+                        .shadow(
+                            color: mediaTint.opacity(track.isPlaying ? 0.44 : 0.14),
+                            radius: track.isPlaying ? 14 : 6,
+                            y: track.isPlaying ? 5 : 2
+                        )
+                        .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.91)
+                        .animation(Motion.interactive, value: track.isPlaying)
+                        .animation(Motion.content(settings.motion), value: track.trackKey)
+                }
+                .buttonStyle(NotchTileButtonStyle(pressedScale: 0.95))
+                .help("Open \(track.source.displayName)")
+                .accessibilityLabel("Open \(track.source.displayName)")
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(track.title.isEmpty ? "Unknown Track" : track.title)
@@ -150,22 +159,31 @@ struct MusicWidget: View {
         return parts.isEmpty ? track.source.displayName : parts.joined(separator: " — ")
     }
 
-    /// Names where the audio is coming from. With browsers in the mix there can
-    /// be several plausible sources, so "Chrome" is genuinely useful information.
+    /// Names where the audio is coming from. Clicking activates the player or
+    /// browser directly so jumping back to a tab or playlist takes one tap.
     @ViewBuilder
     private func sourceBadge(_ track: NowPlaying, tint: Color) -> some View {
-        Text(track.source.displayName)
-            .font(.system(size: Theme.TextSize.micro, weight: .semibold))
-            .foregroundStyle(Theme.secondaryText)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(
-                Capsule(style: .continuous).fill(tint.opacity(0.14))
-            )
-            .overlay(
-                Capsule(style: .continuous).strokeBorder(tint.opacity(0.24), lineWidth: 0.6)
-            )
-            .fixedSize()
+        Button {
+            if service.activateSourceApp() {
+                environment.notch.collapse()
+            }
+        } label: {
+            Text(track.source.displayName)
+                .font(.system(size: Theme.TextSize.micro, weight: .semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule(style: .continuous).fill(tint.opacity(0.14))
+                )
+                .overlay(
+                    Capsule(style: .continuous).strokeBorder(tint.opacity(0.24), lineWidth: 0.6)
+                )
+                .fixedSize()
+        }
+        .buttonStyle(NotchTileButtonStyle(pressedScale: 0.94))
+        .help("Switch to \(track.source.displayName)")
+        .accessibilityLabel("Open \(track.source.displayName)")
     }
 
     @ViewBuilder

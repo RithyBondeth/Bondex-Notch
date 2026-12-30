@@ -146,6 +146,11 @@ final class NowPlayingService: ObservableObject {
     /// Bumped whenever the user issues a transport command (including seek), so
     /// an already-in-flight poll cannot snap the UI back to the pre-seek value.
     private var transportGeneration = 0
+    /// Brief grace window held when a playing track temporarily reports empty
+    /// between songs (common during Spotify/YouTube track transitions) so the
+    /// peek and player do not blink to "Nothing playing" mid-skip.
+    static let trackGapGracePeriod: TimeInterval = 1.8
+    private var gapClearWorkItem: DispatchWorkItem?
     private var artworkTask: Task<Void, Never>?
     /// Browser launches already told that they are hiding web media, keyed by
     /// bundle and process, so the banner comes once per launch rather than on
@@ -180,6 +185,8 @@ final class NowPlayingService: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        gapClearWorkItem?.cancel()
+        gapClearWorkItem = nil
         reader.stopExtensionWatcher()
         artworkTask?.cancel()
         artworkTask = nil
@@ -206,9 +213,50 @@ final class NowPlayingService: ObservableObject {
 
     // MARK: Transport
 
-    func playPause() { perform(.playPause) }
+    func playPause() {
+        if var track = nowPlaying, track.supportsTransport {
+            let now = Date()
+            track.position = track.position(at: now)
+            track.sampledAt = now
+            track.isPlaying.toggle()
+            nowPlaying = track
+        }
+        perform(.playPause)
+    }
+
     func next() { perform(.next) }
     func previous() { perform(.previous) }
+
+    /// Activates the application currently providing playback (e.g. Music,
+    /// Spotify, or the playing browser).
+    @discardableResult
+    func activateSourceApp() -> Bool {
+        guard let source = nowPlaying?.source else { return false }
+        if let app = NSRunningApplication
+            .runningApplications(withBundleIdentifier: source.bundleIdentifier)
+            .first(where: { !$0.isTerminated }) {
+            return app.activate()
+        }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: source.bundleIdentifier) {
+            NSWorkspace.shared.openApplication(
+                at: url,
+                configuration: NSWorkspace.OpenConfiguration()
+            )
+            return true
+        }
+        return false
+    }
+
+    /// Pure decision for whether an empty poll reading should wait briefly
+    /// before clearing the currently shown track (to absorb track-change gaps).
+    nonisolated static func shouldHoldThroughGap(
+        previous: NowPlaying?,
+        next: NowPlaying?,
+        sourceStillRunning: Bool
+    ) -> Bool {
+        guard let previous, next == nil else { return false }
+        return previous.isPlaying && sourceStillRunning
+    }
 
     /// Seeks the active player or pinned browser tab to `position` (seconds).
     func seek(to position: TimeInterval) {
@@ -285,15 +333,27 @@ final class NowPlayingService: ObservableObject {
         }
 
         guard var track = result.track else {
-            nowPlaying = nil
-            lastAnnouncedTrackKey = nil
-            artworkKey = nil
-            artworkFailureKey = nil
-            artworkRetryAfter = .distantPast
-            artworkTask?.cancel()
-            artworkTask = nil
+            let sourceStillRunning = nowPlaying.map { current in
+                !NSRunningApplication
+                    .runningApplications(withBundleIdentifier: current.source.bundleIdentifier)
+                    .filter { !$0.isTerminated }
+                    .isEmpty
+            } ?? false
+
+            if Self.shouldHoldThroughGap(
+                previous: nowPlaying,
+                next: nil,
+                sourceStillRunning: sourceStillRunning
+            ) {
+                scheduleGapClear(generation: generation)
+                return
+            }
+
+            clearPlayback()
             return
         }
+
+        cancelGapClear()
 
         // Artwork is fetched once per track, so carry the current image across
         // the position-only updates in between.
@@ -320,6 +380,33 @@ final class NowPlayingService: ObservableObject {
         }
         nowPlaying = track
         fetchArtworkIfNeeded(for: track)
+    }
+
+    private func scheduleGapClear(generation: Int) {
+        guard gapClearWorkItem == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.transportGeneration == generation else { return }
+            self.gapClearWorkItem = nil
+            self.clearPlayback()
+        }
+        gapClearWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.trackGapGracePeriod, execute: work)
+    }
+
+    private func cancelGapClear() {
+        gapClearWorkItem?.cancel()
+        gapClearWorkItem = nil
+    }
+
+    private func clearPlayback() {
+        cancelGapClear()
+        nowPlaying = nil
+        lastAnnouncedTrackKey = nil
+        artworkKey = nil
+        artworkFailureKey = nil
+        artworkRetryAfter = .distantPast
+        artworkTask?.cancel()
+        artworkTask = nil
     }
 
     // MARK: Browser setup

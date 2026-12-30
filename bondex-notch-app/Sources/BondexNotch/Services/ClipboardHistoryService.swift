@@ -3,6 +3,86 @@ import ImageIO
 import Foundation
 import UniformTypeIdentifiers
 
+/// Automatically clears macOS's system clipboard after a chosen period while
+/// keeping Bondex Notch's in-memory session history intact.
+enum ClipboardAutoClear: String, CaseIterable, Codable, Identifiable, Sendable {
+    case off
+    case after1Minute
+    case after5Minutes
+    case after15Minutes
+    case onSleepOrLock
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .off: return "Off"
+        case .after1Minute: return "After 1 minute"
+        case .after5Minutes: return "After 5 minutes"
+        case .after15Minutes: return "After 15 minutes"
+        case .onSleepOrLock: return "On sleep or screen lock"
+        }
+    }
+
+    var delaySeconds: TimeInterval? {
+        switch self {
+        case .after1Minute: return 60
+        case .after5Minutes: return 300
+        case .after15Minutes: return 900
+        case .off, .onSleepOrLock: return nil
+        }
+    }
+}
+
+/// Pure tracking-parameter sanitizer for copied web links.
+enum ClipboardURLCleaner {
+    private static let exactTrackingKeys: Set<String> = [
+        "fbclid", "gclid", "gbraid", "wbraid", "dclid", "msclkid", "yclid",
+        "ttclid", "twclid", "li_fat_id", "mc_cid", "mc_eid", "igshid", "igsh",
+        "si", "ref_src", "ref_url", "spm", "_hsenc", "_hsmi", "mkt_tok",
+        "vero_id", "oly_enc_id", "oly_anon_id", "s_cid", "rb_clickid",
+        "wickedid", "epik", "scid", "feature", "pp"
+    ]
+
+    /// Strips tracking query parameters from an `http`/`https` URL.
+    /// Returns `nil` when the string is not a web URL or already has no
+    /// tracking parameters.
+    nonisolated static func clean(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains(where: \.isWhitespace),
+              var components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host, !host.isEmpty,
+              let queryItems = components.queryItems, !queryItems.isEmpty
+        else { return nil }
+
+        let kept = queryItems.filter { !isTrackingParameter($0.name) }
+        guard kept.count < queryItems.count else { return nil }
+
+        components.queryItems = kept.isEmpty ? nil : kept
+        return components.url?.absoluteString
+    }
+
+    nonisolated static func isTrackingParameter(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        if lower.hasPrefix("utm_") || lower.hasPrefix("mtm_") { return true }
+        return exactTrackingKeys.contains(lower)
+    }
+
+    /// Strips invisible formatting / zero-width characters and normalizes
+    /// rich-text Unicode line separators into plain UTF-8 newlines.
+    nonisolated static func normalizePlainText(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\u{2028}", with: "\n")
+            .replacingOccurrences(of: "\u{2029}", with: "\n\n")
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
+            .replacingOccurrences(of: "\u{200B}", with: "")
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+    }
+}
+
 enum ClipboardContent: Equatable {
     case text(String)
     case image(data: Data, type: NSPasteboard.PasteboardType)
@@ -49,6 +129,22 @@ struct ClipboardHistoryItem: Identifiable, Equatable {
               let host = url.host, !host.isEmpty
         else { return false }
         return true
+    }
+
+    var isLink: Bool {
+        guard case let .text(value) = content else { return false }
+        return Self.isWebLink(value)
+    }
+
+    var linkURL: URL? {
+        guard case let .text(value) = content, Self.isWebLink(value) else { return nil }
+        return URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// Non-nil when this item is a web URL carrying removable tracking parameters.
+    var cleanedURL: String? {
+        guard case let .text(value) = content else { return nil }
+        return ClipboardURLCleaner.clean(value)
     }
 
     var detail: String {
@@ -146,7 +242,22 @@ final class ClipboardHistoryService: ObservableObject {
     private let capacity: Int
     private var observedChangeCount: Int
     private var timer: Timer?
+    private var autoClearWorkItem: DispatchWorkItem?
     private let thumbnails = NSCache<NSUUID, NSImage>()
+
+    /// Policy controlling automatic clearing of the system pasteboard.
+    var autoClearPolicy: ClipboardAutoClear = .off {
+        didSet {
+            guard autoClearPolicy != oldValue else { return }
+            if autoClearPolicy.delaySeconds == nil {
+                cancelAutoClearTimer()
+            }
+        }
+    }
+
+    /// When true, newly captured web links with tracking parameters are
+    /// automatically sanitized in both history and the system pasteboard.
+    var autoCleanCopiedURLs = false
 
     private let readAccess: @MainActor (NSPasteboard) -> ClipboardAccess
 
@@ -178,6 +289,7 @@ final class ClipboardHistoryService: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        cancelAutoClearTimer()
     }
 
     func refreshAccess() {
@@ -228,8 +340,19 @@ final class ClipboardHistoryService: ObservableObject {
         // Settings since the last one.
         refreshAccess()
         guard access == .allowed, !isPaused, !containsIgnoredType else { return }
-        guard let content = readContent() else { return }
+        guard var content = readContent() else { return }
+
+        if autoCleanCopiedURLs,
+           case let .text(raw) = content,
+           let cleaned = ClipboardURLCleaner.clean(raw) {
+            content = .text(cleaned)
+            pasteboard.clearContents()
+            pasteboard.setString(cleaned, forType: .string)
+            observedChangeCount = pasteboard.changeCount
+        }
+
         insert(content)
+        scheduleAutoClearIfNeeded()
     }
 
     func copy(_ item: ClipboardHistoryItem) {
@@ -242,6 +365,67 @@ final class ClipboardHistoryService: ObservableObject {
         }
         observedChangeCount = pasteboard.changeCount
         touch(item.id)
+        scheduleAutoClearIfNeeded()
+    }
+
+    /// Copies the item's text normalized as pure plain UTF-8 text without
+    /// invisible formatting characters or rich pasteboard types.
+    @discardableResult
+    func copyPlainText(_ item: ClipboardHistoryItem) -> Bool {
+        guard case let .text(value) = item.content else { return false }
+        let normalized = ClipboardURLCleaner.normalizePlainText(value)
+        pasteboard.clearContents()
+        pasteboard.setString(normalized, forType: .string)
+        observedChangeCount = pasteboard.changeCount
+        touch(item.id)
+        scheduleAutoClearIfNeeded()
+        return true
+    }
+
+    /// Copies a link item with tracking parameters stripped, and updates the
+    /// saved item so future copies stay clean too.
+    @discardableResult
+    func copyCleanURL(_ item: ClipboardHistoryItem) -> String? {
+        guard let cleaned = item.cleanedURL else { return nil }
+        pasteboard.clearContents()
+        pasteboard.setString(cleaned, forType: .string)
+        observedChangeCount = pasteboard.changeCount
+        if let index = items.firstIndex(where: { $0.id == item.id }) {
+            items[index].content = .text(cleaned)
+            items[index].copiedAt = Date()
+            sortItems()
+        }
+        scheduleAutoClearIfNeeded()
+        return cleaned
+    }
+
+    /// Clears macOS's system pasteboard without erasing Bondex's saved history.
+    func clearSystemPasteboard() {
+        cancelAutoClearTimer()
+        pasteboard.clearContents()
+        observedChangeCount = pasteboard.changeCount
+    }
+
+    /// Invoked on display sleep or screen lock when the user has enabled
+    /// sleep/lock clipboard auto-clear.
+    func handleSleepOrLock() {
+        guard autoClearPolicy == .onSleepOrLock else { return }
+        clearSystemPasteboard()
+    }
+
+    private func scheduleAutoClearIfNeeded() {
+        cancelAutoClearTimer()
+        guard let delay = autoClearPolicy.delaySeconds else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.clearSystemPasteboard()
+        }
+        autoClearWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func cancelAutoClearTimer() {
+        autoClearWorkItem?.cancel()
+        autoClearWorkItem = nil
     }
 
     func togglePinned(_ item: ClipboardHistoryItem) {

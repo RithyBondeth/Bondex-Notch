@@ -1,5 +1,7 @@
 import AppKit
 import Combine
+import QuartzCore
+import QuickLookUI
 import SwiftUI
 
 /// Creates the panel, keeps it glued to the top of the active screen, and
@@ -11,11 +13,16 @@ final class NotchWindowController {
     private var hostingView: PassthroughHostingView<NotchRootView>?
     private var tracker: MouseTracker?
     private var keyMonitor: Any?
+    private var scrollMonitor: Any?
     private var outsideClickMonitor: Any?
+    private var fullscreenTimer: Timer?
+    private var gestureInterpreter = NotchGestureInterpreter()
+    private var isTrackingMenu = false
     /// A pending move to the display the pointer went to, and which display.
     private var followWorkItem: DispatchWorkItem?
     private var followTargetID: CGDirectDisplayID?
     private var isMovingBetweenDisplays = false
+    private var isConcealedForFullscreen = false
 
     /// How long the pointer has to stay on another display before the notch
     /// follows it. Long enough that sweeping across a display on the way to a
@@ -57,13 +64,17 @@ final class NotchWindowController {
 
         startTracking()
         startKeyboardMonitoring()
+        startGestureMonitoring()
         startOutsideClickMonitoring()
         observeKeyFocus()
+        observeOverlayInteractions()
+        observeFullscreen()
         observeScreenChanges()
         // Through the same path as a display change, so a launch with only an
         // external display honours "Show synthetic notch on external displays"
         // instead of showing the panel regardless until the first change.
         repositionForCurrentScreen()
+        refreshFullscreenState()
     }
 
     func hide() {
@@ -71,8 +82,12 @@ final class NotchWindowController {
         tracker = nil
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        scrollMonitor = nil
         if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
         outsideClickMonitor = nil
+        fullscreenTimer?.invalidate()
+        fullscreenTimer = nil
         panel?.orderOut(nil)
         panel = nil
         hostingView = nil
@@ -151,8 +166,41 @@ final class NotchWindowController {
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { [weak self] _ in
-            onMainActor { self?.environment.notch.clickedOutside() }
+            onMainActor {
+                guard let self, !self.hasActiveModalOrOverlay else { return }
+                self.environment.notch.clickedOutside()
+            }
         }
+    }
+
+    /// True while a context menu, share sheet, attached sheet, modal window, or
+    /// Quick Look preview is presented on top of or alongside the notch.
+    private var hasActiveModalOrOverlay: Bool {
+        if isTrackingMenu || NSApp.modalWindow != nil || panel?.attachedSheet != nil {
+            return true
+        }
+        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
+            return true
+        }
+        return false
+    }
+
+    private func observeOverlayInteractions() {
+        NotificationCenter.default
+            .publisher(for: NSMenu.didBeginTrackingNotification)
+            .sink { [weak self] _ in
+                self?.isTrackingMenu = true
+                self?.environment.notch.setHoldsOpenForOverlay(true)
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default
+            .publisher(for: NSMenu.didEndTrackingNotification)
+            .sink { [weak self] _ in
+                self?.isTrackingMenu = false
+                self?.environment.notch.setHoldsOpenForOverlay(false)
+            }
+            .store(in: &cancellables)
     }
 
     /// True while a text field in the panel is being edited — its field editor
@@ -166,6 +214,26 @@ final class NotchWindowController {
             [weak self] event in
             guard let self, self.panel?.isKeyWindow == true,
                   self.environment.notch.state.isExpanded else { return event }
+
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+            // ⌘, opens Settings directly from the notch.
+            if modifiers == .command, event.charactersIgnoringModifiers == "," {
+                self.environment.notch.collapse()
+                self.environment.requestSettingsPage?(.general)
+                return nil
+            }
+
+            // ⌘K toggles the Command Palette while the panel is open.
+            if modifiers == .command,
+               event.charactersIgnoringModifiers?.lowercased() == "k" {
+                if self.environment.commandPalette.isPresented {
+                    self.environment.commandPalette.dismiss()
+                } else {
+                    self.environment.presentCommandPalette()
+                }
+                return nil
+            }
 
             if self.environment.commandPalette.isPresented {
                 switch event.keyCode {
@@ -192,8 +260,30 @@ final class NotchWindowController {
                 }
             }
 
+            // ⌘[ / ⌘] switch tabs even while a text field has focus.
+            if modifiers == .command {
+                if event.charactersIgnoringModifiers == "[" {
+                    self.selectAdjacentTab(offset: -1)
+                    return nil
+                }
+                if event.charactersIgnoringModifiers == "]" {
+                    self.selectAdjacentTab(offset: 1)
+                    return nil
+                }
+                // ⌘1–⌘9 on the Clipboard tab quick-copies the matching item.
+                if self.environment.notch.tab == .clipboard,
+                   let index = Self.digitIndex(for: event.keyCode) {
+                    self.environment.notch.requestClipboardQuickCopy(index: index)
+                    return nil
+                }
+            }
+
             switch event.keyCode {
             case 53: // Escape
+                if self.environment.cameraMirror.isPresented {
+                    self.environment.cameraMirror.dismiss()
+                    return nil
+                }
                 if self.environment.notch.tab == .capture {
                     self.environment.quickCapture.cancelDraft()
                 }
@@ -216,13 +306,112 @@ final class NotchWindowController {
         }
     }
 
+    private static func digitIndex(for keyCode: UInt16) -> Int? {
+        let topRow: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+        let keypad: [UInt16] = [83, 84, 85, 86, 87, 88, 89, 91, 92]
+        return topRow.firstIndex(of: keyCode) ?? keypad.firstIndex(of: keyCode)
+    }
+
+    // MARK: Trackpad & Scroll Gestures
+
+    private func startGestureMonitoring() {
+        guard scrollMonitor == nil else { return }
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self else { return event }
+            return self.handleScrollGesture(event)
+        }
+    }
+
+    private func handleScrollGesture(_ event: NSEvent) -> NSEvent? {
+        guard environment.settings.preferences.gesturesEnabled,
+              let panel,
+              event.window === panel,
+              !isConcealedForFullscreen,
+              !environment.commandPalette.isPresented else {
+            return event
+        }
+
+        let isExpanded = environment.notch.state.isExpanded
+        let hitView = hostingView?.hitTest(event.locationInWindow)
+        let context = NotchGestureInterpreter.hitContext(for: hitView)
+
+        // Never hijack scrolling inside a text field, slider, or scroll view
+        // unless the user is swiping in the top header band above the widgets.
+        let topBandMinY = panel.contentView.map { $0.bounds.height - max(environment.notch.geometry.notchSize.height, 24) - 42 } ?? 0
+        let inHeaderZone = event.locationInWindow.y >= topBandMinY
+
+        let allowVertical = !context.inTextOrControl && (!isExpanded || inHeaderZone || !context.inScrollView)
+        let horizontalTargetsMedia = !isExpanded
+            && environment.notch.state == .peek
+            && environment.notch.peekContent == .media
+            && environment.nowPlaying.nowPlaying?.supportsTransport == true
+        let allowHorizontal = !context.inTextOrControl
+            && ((isExpanded && (inHeaderZone || !context.inScrollView)) || horizontalTargetsMedia)
+
+        guard allowVertical || allowHorizontal else { return event }
+
+        let dx = NotchGestureInterpreter.normalizedDelta(
+            event.scrollingDeltaX,
+            isPrecise: event.hasPreciseScrollingDeltas,
+            inverted: event.isDirectionInvertedFromDevice
+        )
+        let dy = NotchGestureInterpreter.normalizedDelta(
+            event.scrollingDeltaY,
+            isPrecise: event.hasPreciseScrollingDeltas,
+            inverted: event.isDirectionInvertedFromDevice
+        )
+
+        let hasPhase = !event.phase.isEmpty
+        let began = event.phase.contains(.began)
+        let ended = !event.phase.intersection([.ended, .cancelled]).isEmpty
+        let isMomentum = !event.momentumPhase.isEmpty
+
+        if let action = gestureInterpreter.process(
+            deltaX: dx,
+            deltaY: dy,
+            timestamp: event.timestamp,
+            began: began,
+            ended: ended,
+            isMomentum: isMomentum,
+            isPrecise: event.hasPreciseScrollingDeltas,
+            hasPhase: hasPhase,
+            allowVertical: allowVertical,
+            allowHorizontal: allowHorizontal,
+            horizontalTargetsMedia: horizontalTargetsMedia,
+            isExpanded: isExpanded
+        ) {
+            performGesture(action)
+            return nil
+        }
+
+        return event
+    }
+
+    private func performGesture(_ action: NotchGestureInterpreter.Action) {
+        switch action {
+        case .expand:
+            environment.notch.setPinned(true)
+            environment.notch.expand()
+        case .collapse:
+            environment.notch.collapse()
+        case .nextTab:
+            selectAdjacentTab(offset: 1)
+        case .previousTab:
+            selectAdjacentTab(offset: -1)
+        case .nextTrack:
+            environment.nowPlaying.next()
+        case .previousTrack:
+            environment.nowPlaying.previous()
+        }
+    }
+
     private func selectAdjacentTab(offset: Int) {
         let tabs = environment.availableTabs
         guard let current = tabs.firstIndex(of: environment.notch.tab), !tabs.isEmpty else {
             return
         }
         let destination = (current + offset + tabs.count) % tabs.count
-        withAnimation(Motion.content(environment.settings.motion)) {
+        withAnimation(Motion.tabPill(environment.settings.motion)) {
             environment.notch.tab = tabs[destination]
         }
     }
@@ -253,6 +442,73 @@ final class NotchWindowController {
         environment.notch.pointerMoved(to: location)
     }
 
+    // MARK: Fullscreen auto-hide
+
+    private func observeFullscreen() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
+            .sink { [weak self] _ in onMainActor { self?.refreshFullscreenState() } }
+            .store(in: &cancellables)
+        workspace.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .sink { [weak self] _ in onMainActor { self?.refreshFullscreenState() } }
+            .store(in: &cancellables)
+
+        environment.settings.preferencesDidChange
+            .map(\.hideInFullscreen)
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.refreshFullscreenState() }
+            .store(in: &cancellables)
+
+        // Explicit open (e.g., global shortcut) overrides fullscreen concealment
+        // until the user collapses the panel again.
+        environment.notch.$state
+            .map(\.isExpanded)
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.syncFullscreenPanelVisibility() }
+            }
+            .store(in: &cancellables)
+
+        // Borderless fullscreen apps (HTML5 fullscreen video, games) do not post
+        // Space change notifications. A gentle, high-tolerance check keeps them
+        // accurate while staying silent when display is asleep/locked or feature is off.
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            onMainActor { self?.refreshFullscreenState() }
+        }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        fullscreenTimer = timer
+    }
+
+    private func refreshFullscreenState() {
+        guard environment.isDisplayActive else { return }
+        guard environment.settings.preferences.hideInFullscreen else {
+            environment.notch.setFullscreen(false)
+            syncFullscreenPanelVisibility()
+            return
+        }
+        guard let panel, let screen = panel.screen ?? NSScreen.main else { return }
+        let isFullscreen = FullscreenDetector.isScreenInFullscreen(screen)
+        environment.notch.setFullscreen(isFullscreen)
+        syncFullscreenPanelVisibility()
+    }
+
+    private func syncFullscreenPanelVisibility() {
+        guard let panel, !isMovingBetweenDisplays else { return }
+        let shouldConceal = environment.notch.isHiddenInFullscreen
+            && !environment.notch.state.isExpanded
+            && !environment.notch.isDropTargeted
+        guard shouldConceal != isConcealedForFullscreen else { return }
+        isConcealedForFullscreen = shouldConceal
+        panel.ignoresMouseEvents = shouldConceal
+
+        let duration: TimeInterval = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.16
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            panel.animator().alphaValue = shouldConceal ? 0 : 1
+        }
+    }
+
     // MARK: Screen changes
 
     /// Resolution changes, display arrangement changes and clamshell mode all
@@ -262,7 +518,10 @@ final class NotchWindowController {
         NotificationCenter.default
             .publisher(for: NSApplication.didChangeScreenParametersNotification)
             .debounce(for: .milliseconds(250), scheduler: RunLoop.main)
-            .sink { [weak self] _ in self?.repositionForCurrentScreen() }
+            .sink { [weak self] _ in
+                self?.repositionForCurrentScreen()
+                self?.refreshFullscreenState()
+            }
             .store(in: &cancellables)
 
         // After the value is stored: `repositionForCurrentScreen` reads it back,
@@ -291,15 +550,31 @@ final class NotchWindowController {
         }
         place(on: screen)
         panel.orderFrontRegardless()
+        refreshFullscreenState()
     }
 
     private func place(on screen: NSScreen) {
         guard let panel else { return }
         environment.notch.updateGeometry(for: screen)
-        let frame = environment.notch.geometry.windowFrame
+        let frame = Self.pixelAligned(environment.notch.geometry.windowFrame, scale: screen.backingScaleFactor)
         panel.setFrame(frame, display: true)
         hostingView?.frame = CGRect(origin: .zero, size: frame.size)
         Log.window.debug("Placed notch panel at \(NSStringFromRect(frame), privacy: .public)")
+    }
+
+    /// Snaps the window frame to the display's backing pixel grid so notch
+    /// fillets and hairline strokes stay razor-sharp across scaled monitors.
+    static func pixelAligned(_ rect: CGRect, scale: CGFloat) -> CGRect {
+        let factor = max(scale, 1)
+        func snap(_ value: CGFloat) -> CGFloat { (value * factor).rounded() / factor }
+        let minX = snap(rect.minX)
+        let minY = snap(rect.minY)
+        return CGRect(
+            x: minX,
+            y: minY,
+            width: snap(rect.maxX) - minX,
+            height: snap(rect.maxY) - minY
+        )
     }
 
     // MARK: Following the pointer
@@ -359,8 +634,8 @@ final class NotchWindowController {
         followTargetID = nil
     }
 
-    /// A quick fade out and back in on the new display, so the notch is not
-    /// seen to jump across the screen.
+    /// A quick fade out, offscreen frame swap, and fade back in on the new
+    /// display, so the window server never stretches pixels between monitors.
     private func move(to screen: NSScreen) {
         guard let panel, let target = screen.displayID else { return }
         isMovingBetweenDisplays = true
@@ -370,14 +645,24 @@ final class NotchWindowController {
         }, completionHandler: { [weak self] in
             onMainActor {
                 guard let self, let panel = self.panel else { return }
+                panel.orderOut(nil)
+                CATransaction.flush()
                 // Looked up again: the display may have gone during the fade.
                 if let screen = NSScreen.screens.first(where: { $0.displayID == target }) {
                     self.place(on: screen)
                 }
+                self.isConcealedForFullscreen = false
                 panel.orderFrontRegardless()
+                CATransaction.flush()
+                let isFullscreen = panel.screen.map { FullscreenDetector.isScreenInFullscreen($0) } ?? false
+                self.environment.notch.setFullscreen(isFullscreen)
+                let targetAlpha: CGFloat = (self.environment.notch.isHiddenInFullscreen
+                    && !self.environment.notch.state.isExpanded) ? 0 : 1
+                self.isConcealedForFullscreen = targetAlpha == 0
+                panel.ignoresMouseEvents = self.isConcealedForFullscreen
                 NSAnimationContext.runAnimationGroup({ context in
                     context.duration = 0.16
-                    panel.animator().alphaValue = 1
+                    panel.animator().alphaValue = targetAlpha
                 }, completionHandler: { [weak self] in
                     onMainActor { self?.isMovingBetweenDisplays = false }
                 })

@@ -8,14 +8,25 @@ struct AudioOutputStrip: View {
     @ObservedObject var audio: AudioRoutingService
     let accent: Color
 
+    @Environment(\.isRenderingOffscreen) private var isRenderingOffscreen
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragVolume: Double?
     @State private var isHoveringSlider = false
+    @State private var isScrollingSlider = false
     @State private var isHoveringPicker = false
     @State private var isShowingOutputs = false
 
     private var displayedVolume: Double {
         if audio.isMuted && dragVolume == nil { return 0 }
         return dragVolume ?? audio.volume
+    }
+
+    private var volumePercentage: Int {
+        Int((min(max(displayedVolume, 0), 1) * 100).rounded())
+    }
+
+    private var isSliderInteractive: Bool {
+        isHoveringSlider || dragVolume != nil || isScrollingSlider
     }
 
     private var speakerSymbol: String {
@@ -47,6 +58,14 @@ struct AudioOutputStrip: View {
 
                 if audio.canSetVolume {
                     volumeSlider
+
+                    Text(audio.isMuted && dragVolume == nil ? "Muted" : "\(volumePercentage)%")
+                        .font(.system(size: Theme.TextSize.caption, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(isSliderInteractive ? accent : Theme.tertiaryText)
+                        .contentTransition(.numericText())
+                        .frame(width: 36, alignment: .trailing)
+                        .animation(Motion.hover, value: volumePercentage)
+                        .animation(Motion.hover, value: isSliderInteractive)
                 } else {
                     Text("Fixed volume")
                         .font(.system(size: Theme.TextSize.caption, weight: .medium))
@@ -68,7 +87,7 @@ struct AudioOutputStrip: View {
     }
 
     private var volumeSlider: some View {
-        let interactive = isHoveringSlider || dragVolume != nil
+        let interactive = isSliderInteractive
         let clamped = min(max(displayedVolume, 0), 1)
         return GeometryReader { proxy in
             let width = max(proxy.size.width, 1)
@@ -120,13 +139,36 @@ struct AudioOutputStrip: View {
                         audio.setVolume(next)
                     }
             )
+            .overlay {
+                if !isRenderingOffscreen {
+                    SliderScrollOverlay(
+                        value: clamped,
+                        isEnabled: audio.canSetVolume,
+                        onScrollValue: { next in
+                            audio.setVolume(next)
+                        },
+                        onScrollingChanged: { scrolling in
+                            isScrollingSlider = scrolling
+                        }
+                    )
+                }
+            }
+            // Ease external changes (volume keys / Control Center) without adding
+            // lag while dragging or scrolling directly on the bar.
+            .animation(
+                (dragVolume != nil || isScrollingSlider || reduceMotion)
+                    ? nil
+                    : .easeOut(duration: 0.18),
+                value: clamped
+            )
         }
         .frame(height: 16)
         .onHover { isHoveringSlider = $0 }
         .animation(Motion.hover, value: interactive)
+        .help("Drag or scroll to adjust volume")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Output volume")
-        .accessibilityValue(audio.isMuted ? "Muted" : "\(Int((clamped * 100).rounded())) percent")
+        .accessibilityValue(audio.isMuted ? "Muted" : "\(volumePercentage) percent")
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: audio.setVolume(audio.volume + 0.0625)

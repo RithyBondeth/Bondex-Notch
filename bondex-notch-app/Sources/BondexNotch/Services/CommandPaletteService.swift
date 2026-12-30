@@ -8,7 +8,11 @@ struct CommandPaletteCommand: Identifiable, Equatable {
         case toggleKeepAwake
         case toggleDoNotDisturb
         case toggleMute
+        case toggleMicMute
         case selectAudioOutput(UInt32)
+        case selectAudioInput(UInt32)
+        case toggleCameraMirror
+        case clearSystemClipboard
         case toggleBluetoothDevice(String)
         case logWater
         case logBreak

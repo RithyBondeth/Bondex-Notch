@@ -70,11 +70,13 @@ struct FocusTimerCard: View {
 }
 
 struct UpcomingMeetingCard: View {
+    @ObservedObject var environment: AppEnvironment
     @ObservedObject private var meetings: UpcomingMeetingService
     @ObservedObject private var settings: SettingsStore
     @State private var isAgendaExpanded = false
 
     init(environment: AppEnvironment) {
+        self.environment = environment
         self.meetings = environment.meetings
         self.settings = environment.settings
     }
@@ -152,6 +154,18 @@ struct UpcomingMeetingCard: View {
                     }
 
                     if meeting.joinURL != nil {
+                        NotchButton(
+                            systemImage: "video.fill",
+                            size: 9,
+                            tint: Theme.secondaryText
+                        ) {
+                            withAnimation(Motion.content(settings.motion)) {
+                                environment.cameraMirror.present()
+                            }
+                        }
+                        .help("Check camera mirror before joining")
+                        .accessibilityLabel("Open camera mirror")
+
                         Button("Join") { meetings.join(meeting) }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)

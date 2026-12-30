@@ -83,6 +83,7 @@ enum Theme {
     static let focusModeTint = Color(red: 0.58, green: 0.45, blue: 0.98)
     static let chargingTint = Color(red: 0.30, green: 0.84, blue: 0.54)
     static let brightnessTint = Color(red: 1.0, green: 0.76, blue: 0.28)
+    static let micMutedTint = Color(red: 0.98, green: 0.36, blue: 0.36)
 
     static func systemHUDTint(for hud: SystemHUDPresentation) -> Color {
         switch hud.kind {
@@ -102,6 +103,8 @@ enum Theme {
             return hud.isActive ? primaryText : secondaryText
         case .keepAwake:
             return hud.isActive ? attention : secondaryText
+        case .microphone:
+            return hud.isMuted ? micMutedTint : chargingTint
         }
     }
     static var secondaryText: Color {
@@ -334,17 +337,39 @@ extension View {
 
 extension View {
     /// A row inside a list tab: flatter than a card, so a column of them reads
-    /// as one list rather than a stack of separate surfaces.
-    ///
-    /// Clipboard, Capture, Activity, Live and Files each drew their own version,
-    /// with paddings of 5–7pt, radii of 9–13pt and a card's shadow on some.
+    /// as one list rather than a stack of separate surfaces, with subtle
+    /// hairline definition and tactile pointer hover brightening.
     func notchRow() -> some View {
-        self.padding(.vertical, 6)
+        modifier(NotchRowSurfaceModifier())
+    }
+}
+
+private struct NotchRowSurfaceModifier: ViewModifier {
+    @State private var isHovering = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+        content
+            .padding(.vertical, 6)
             .padding(.horizontal, 9)
             .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                    .fill(Theme.surfaceElevated)
+                shape.fill(isHovering ? Theme.surfaceRaised.opacity(0.82) : Theme.surfaceElevated)
             )
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isHovering ? 0.18 : 0.09),
+                            Color.white.opacity(isHovering ? 0.07 : 0.03)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.65
+                )
+            )
+            .onHover { isHovering = $0 }
+            .animation(Motion.hover, value: isHovering)
     }
 }
 

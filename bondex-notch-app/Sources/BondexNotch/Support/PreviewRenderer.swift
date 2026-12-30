@@ -238,6 +238,14 @@ enum PreviewRenderer {
         ))
         if !render(environment, named: "peek-keepawake", into: directory) { failures += 1 }
 
+        environment.notch.show(systemHUD: .init(
+            kind: .microphone,
+            isMuted: true,
+            isActive: false,
+            detail: "MacBook Pro Mic"
+        ))
+        if !render(environment, named: "peek-mic-muted", into: directory) { failures += 1 }
+
         // Privacy state is read from hardware in the real app. Seed both devices
         // here so its compact marks, label, and expanded-header treatment remain
         // visually testable without activating a camera or microphone.
@@ -409,6 +417,14 @@ enum PreviewRenderer {
         if !render(environment, named: "expanded-customized", into: directory) { failures += 1 }
 
         environment.settings.preferences.panelWidth = 520
+        environment.cameraMirror.seedForPreview(presented: true)
+        environment.notch.tab = .home
+        environment.notch.expand()
+        if !render(environment, named: "expanded-camera-mirror", into: directory) {
+            failures += 1
+        }
+        environment.cameraMirror.dismiss()
+
         environment.commandPalette.present()
         if !render(environment, named: "expanded-command-palette", into: directory) {
             failures += 1
@@ -418,7 +434,7 @@ enum PreviewRenderer {
         // Settings has a separate window and visual language. Render several
         // pages so the glass sidebar, page hierarchy, form density, and longest
         // content are protected by the same visual regression workflow.
-        for page in [SettingsPage.general, .widgets, .profiles, .appearance] {
+        for page in [SettingsPage.general, .widgets, .profiles, .appearance, .permissions] {
             if !renderSettings(environment, page: page, into: directory) {
                 failures += 1
             }
@@ -904,6 +920,35 @@ enum PreviewRenderer {
             canSetMute: true
         ))
 
+        environment.audioRouting.seedInputForPreview(AudioInputSnapshot(
+            devices: [
+                AudioInputDevice(
+                    id: 101,
+                    uid: "built-in-mic",
+                    name: "MacBook Pro Mic",
+                    transportType: 0x626C746E, // 'bltn'
+                    isDefault: true,
+                    supportsVolume: true,
+                    supportsMute: true
+                ),
+                AudioInputDevice(
+                    id: 102,
+                    uid: "airpods-mic",
+                    name: "AirPods Pro",
+                    transportType: 0x626C7565, // 'blue'
+                    isDefault: false,
+                    supportsVolume: true,
+                    supportsMute: true
+                )
+            ],
+            defaultDeviceID: 101,
+            volume: 0.82,
+            isMuted: false,
+            canSetVolume: true,
+            canSetMute: true,
+            muteConfirmed: true
+        ))
+
         environment.bluetooth.seedForPreview(BluetoothSnapshot(
             isPoweredOn: true,
             devices: [
@@ -973,10 +1018,12 @@ enum PreviewRenderer {
             }
             .prefix(4)
         environment.shelf.add(urls: Array(samples))
+        environment.shelf.add(link: URL(string: "https://github.com/RithyBondeth/Bondex-Notch?utm_source=demo")!)
+        environment.shelf.add(text: "Release notes: mic mute, camera mirror & clean URLs")
 
         environment.clipboard.seedForPreview([
             ClipboardHistoryItem(
-                content: .text("https://developer.apple.com/documentation/vision"),
+                content: .text("https://developer.apple.com/documentation/vision?utm_source=newsletter&fbclid=abc123"),
                 copiedAt: Date(),
                 isPinned: true
             ),

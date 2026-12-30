@@ -52,11 +52,18 @@ struct SystemQuickTogglesRow: View {
 struct BrightnessControlStrip: View {
     @ObservedObject var systemHUD: SystemHUDService
 
+    @Environment(\.isRenderingOffscreen) private var isRenderingOffscreen
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragBrightness: Double?
     @State private var isHoveringSlider = false
+    @State private var isScrollingSlider = false
 
     private var displayedBrightness: Double {
         dragBrightness ?? systemHUD.displayBrightness ?? 0.5
+    }
+
+    private var isSliderInteractive: Bool {
+        isHoveringSlider || dragBrightness != nil || isScrollingSlider
     }
 
     private var clamped: Double {
@@ -92,16 +99,16 @@ struct BrightnessControlStrip: View {
 
             Text("\(percentage)%")
                 .font(.system(size: Theme.TextSize.caption, weight: .semibold).monospacedDigit())
-                .foregroundStyle(isHoveringSlider || dragBrightness != nil ? tint : Theme.secondaryText)
+                .foregroundStyle(isSliderInteractive ? tint : Theme.secondaryText)
                 .contentTransition(.numericText())
                 .frame(width: 36, alignment: .trailing)
                 .animation(Motion.hover, value: percentage)
         }
-        .help("Adjust built-in display brightness")
+        .help("Drag or scroll to adjust built-in display brightness")
     }
 
     private func brightnessSlider(tint: Color) -> some View {
-        let interactive = isHoveringSlider || dragBrightness != nil
+        let interactive = isSliderInteractive
         return GeometryReader { proxy in
             let width = max(proxy.size.width, 1)
             let fillWidth = max(width * clamped, clamped > 0 ? 3 : 0)
@@ -149,6 +156,26 @@ struct BrightnessControlStrip: View {
                         dragBrightness = nil
                         systemHUD.setDisplayBrightness(next)
                     }
+            )
+            .overlay {
+                if !isRenderingOffscreen {
+                    SliderScrollOverlay(
+                        value: clamped,
+                        isEnabled: systemHUD.canControlDisplayBrightness,
+                        onScrollValue: { next in
+                            systemHUD.setDisplayBrightness(next)
+                        },
+                        onScrollingChanged: { scrolling in
+                            isScrollingSlider = scrolling
+                        }
+                    )
+                }
+            }
+            .animation(
+                (dragBrightness != nil || isScrollingSlider || reduceMotion)
+                    ? nil
+                    : .easeOut(duration: 0.18),
+                value: clamped
             )
         }
         .frame(height: 16)

@@ -282,6 +282,8 @@ private struct GeneralSettings: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject private var hotKeys: GlobalHotKeyService
     @ObservedObject private var updates: UpdateService
+    @State private var backupStatus: String?
+    @State private var backupStatusIsError = false
 
     init(environment: AppEnvironment, settings: SettingsStore) {
         self.environment = environment
@@ -392,6 +394,21 @@ private struct GeneralSettings: View {
             Section("Interaction") {
                 Toggle("Expand when the pointer reaches the notch", isOn: binding(\.expandOnHover))
                 Toggle("Show a compact peek while media is playing", isOn: binding(\.peekWhilePlaying))
+                Toggle("Hide automatically in full-screen apps", isOn: binding(\.hideInFullscreen))
+                Text("""
+                Conceals the notch and suppresses hover while full-screen video, games, \
+                or Spaces are active. Your global shortcut still opens it anytime.
+                """)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+                Toggle("Trackpad and scroll gestures on the notch", isOn: binding(\.gesturesEnabled))
+                Text("""
+                Swipe down to open, swipe up to close, swipe sideways to switch tabs or \
+                skip tracks, and scroll directly over volume or brightness bars.
+                """)
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
                 HStack {
                     Text("Hover delay")
@@ -430,6 +447,26 @@ private struct GeneralSettings: View {
             }
 
             updatesSection
+
+            Section("Backup & portability") {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Settings JSON backup")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("Export your widgets, appearance, profiles, and shortcuts to move to another Mac or keep in dotfiles.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Export…") { exportSettings() }
+                    Button("Import…") { importSettings() }
+                }
+                if let backupStatus {
+                    Text(backupStatus)
+                        .font(.caption)
+                        .foregroundStyle(backupStatusIsError ? .orange : .green)
+                }
+            }
 
             Section("Feedback & support") {
                 HStack {
@@ -486,14 +523,56 @@ private struct GeneralSettings: View {
                 }
 
                 Text("""
-                Escape closes the panel; Left and Right Arrow switch tabs. In the Command Palette, \
-                use Up and Down Arrow to navigate and Return to run a command.
+                Escape closes the panel; Left/Right Arrow or ⌘[/⌘] switch tabs; ⌘, opens \
+                Settings; ⌘K toggles the Command Palette; and ⌘1–⌘9 copies items on the \
+                Clipboard tab.
                 """)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .modernSettingsForm()
+    }
+
+    private func exportSettings() {
+        let panel = NSSavePanel()
+        panel.title = "Export Bondex Notch Settings"
+        panel.nameFieldStringValue = "BondexNotch-Settings.json"
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try settings.exportPreferencesJSON()
+            try data.write(to: url, options: .atomic)
+            backupStatusIsError = false
+            backupStatus = "Exported settings to \(url.lastPathComponent)."
+        } catch {
+            backupStatusIsError = true
+            backupStatus = "Could not export settings: \(error.localizedDescription)"
+        }
+    }
+
+    private func importSettings() {
+        let panel = NSOpenPanel()
+        panel.title = "Import Bondex Notch Settings"
+        panel.allowedContentTypes = [.json]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            if settings.importPreferencesJSON(data) {
+                backupStatusIsError = false
+                backupStatus = "Imported settings from \(url.lastPathComponent)."
+            } else {
+                backupStatusIsError = true
+                backupStatus = "That file is not a valid Bondex Notch settings backup."
+            }
+        } catch {
+            backupStatusIsError = true
+            backupStatus = "Could not read settings file: \(error.localizedDescription)"
+        }
     }
 
     private func binding<T>(_ keyPath: WritableKeyPath<Preferences, T>) -> Binding<T> {
@@ -689,7 +768,20 @@ private struct WidgetSettings: View {
             }
 
             Section {
-                Text("Clipboard items stay in memory for this session and are never written to disk. Entries marked concealed or transient by password managers are ignored. macOS asks before Bondex can read what you copy; set Bondex Notch to Allow under Privacy & Security › Paste from Other Apps to keep a history without being asked each time.")
+                Picker("Auto-clear system clipboard", selection: binding(\.clipboardAutoClear)) {
+                    ForEach(ClipboardAutoClear.allCases) { policy in
+                        Text(policy.displayName).tag(policy)
+                    }
+                }
+                .disabled(!settings.preferences.clipboardHistoryEnabled)
+
+                Toggle(
+                    "Automatically strip tracking parameters from copied links",
+                    isOn: binding(\.autoCleanCopiedURLs)
+                )
+                .disabled(!settings.preferences.clipboardHistoryEnabled)
+
+                Text("Clipboard items stay in memory for this session and are never written to disk. Entries marked concealed or transient by password managers are ignored. Auto-clear empties macOS's system clipboard while keeping your Bondex history. Set Bondex Notch to Allow under Privacy & Security › Paste from Other Apps to keep a history without being asked each time.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } header: {
@@ -1454,11 +1546,32 @@ private struct PermissionsSettings: View {
     @ObservedObject var environment: AppEnvironment
     @ObservedObject private var nowPlaying: NowPlayingService
     @ObservedObject private var meetings: UpcomingMeetingService
+    @ObservedObject private var clipboard: ClipboardHistoryService
+    @ObservedObject private var files: FileActivityService
+    @ObservedObject private var notifications: NotificationService
+    @ObservedObject private var cameraMirror: CameraMirrorService
 
     init(environment: AppEnvironment) {
         self.environment = environment
         self.nowPlaying = environment.nowPlaying
         self.meetings = environment.meetings
+        self.clipboard = environment.clipboard
+        self.files = environment.files
+        self.notifications = environment.notifications
+        self.cameraMirror = environment.cameraMirror
+    }
+
+    private var clipboardSubtitle: String {
+        switch clipboard.access {
+        case .allowed:
+            return "Lets Bondex keep your in-memory clipboard history while you copy text and images."
+        case .notYetAsked:
+            return "Ask macOS once, then set Bondex Notch to Allow under Paste from Other Apps."
+        case .asksEveryTime:
+            return "Currently set to Ask every time. Switch to Allow in System Settings for uninterrupted history."
+        case .denied:
+            return "Clipboard history is turned off in System Settings › Privacy & Security › Paste from Other Apps."
+        }
     }
 
     var body: some View {
@@ -1467,6 +1580,7 @@ private struct PermissionsSettings: View {
                 permissionRow(
                     title: "Automation",
                     detail: "Lets Bondex read and control Music, Spotify and your browser.",
+                    usedBy: ["Music", "Browser Media"],
                     isGranted: !nowPlaying.automationDenied,
                     settingsPane: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
                 )
@@ -1491,44 +1605,70 @@ private struct PermissionsSettings: View {
                 }
 
                 permissionRow(
+                    title: "Paste from Other Apps",
+                    detail: clipboardSubtitle,
+                    usedBy: ["Clipboard History"],
+                    isGranted: clipboard.access == .allowed,
+                    settingsPane: "x-apple.systempreferences:com.apple.preference.security?Privacy",
+                    action: clipboard.access == .notYetAsked ? { clipboard.requestAccess() } : nil
+                )
+
+                permissionRow(
                     title: "Files and Folders",
                     detail: "Lets Bondex watch your chosen transfers folder.",
-                    isGranted: !environment.files.accessDenied,
+                    usedBy: ["File Activity"],
+                    isGranted: !files.accessDenied,
                     settingsPane: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
                 )
 
                 permissionRow(
                     title: "Notifications",
                     detail: "Lets Bondex post its own alerts to Notification Center.",
-                    isGranted: environment.notifications.authorizationStatus == .authorized,
+                    usedBy: ["Agent Alerts", "Focus Timer"],
+                    isGranted: notifications.authorizationStatus == .authorized,
                     settingsPane: "x-apple.systempreferences:com.apple.preference.notifications",
-                    action: environment.notifications.requestAuthorization
+                    action: { notifications.requestAuthorization() }
                 )
 
                 permissionRow(
                     title: "Calendar",
                     detail: "Lets Bondex show your next meeting and its join link.",
+                    usedBy: ["Upcoming Meetings", "Smart Profiles"],
                     isGranted: meetings.authorizationStatus == .fullAccess,
                     settingsPane: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars",
-                    action: meetings.requestAuthorization
+                    action: { meetings.requestAuthorization() }
+                )
+
+                permissionRow(
+                    title: "Camera",
+                    detail: "Used strictly on demand for the local pre-meeting Camera Mirror. Nothing is ever recorded.",
+                    usedBy: ["Camera Mirror"],
+                    isGranted: cameraMirror.permission == .authorized,
+                    settingsPane: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera",
+                    action: cameraMirror.permission == .notDetermined ? { cameraMirror.requestAccess() } : nil
                 )
             } footer: {
                 Text("""
-                macOS provides no public way to read other apps' notifications or \
-                system-wide Now Playing data, so the Activity feed reports what \
-                Bondex observes directly, and media is read from the players and \
-                browser tabs themselves.
+                Every permission is optional and local-only. macOS provides no public way \
+                to read other apps' notifications or system-wide Now Playing data, so the \
+                Activity feed reports what Bondex observes directly, and media is read \
+                from the players and browser tabs themselves.
                 """)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
         }
         .modernSettingsForm()
+        .onAppear {
+            clipboard.refreshAccess()
+            cameraMirror.refreshAuthorization()
+        }
     }
 
     private func permissionRow(
         title: String,
         detail: String,
+        usedBy: [String],
         isGranted: Bool,
         settingsPane: String,
         action: (() -> Void)? = nil
@@ -1537,9 +1677,22 @@ private struct PermissionsSettings: View {
             Image(systemName: isGranted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                 .foregroundStyle(isGranted ? .green : .orange)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(title).fontWeight(.medium)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 5) {
+                    ForEach(usedBy, id: \.self) { feature in
+                        Text(feature)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.white.opacity(0.07), in: Capsule(style: .continuous))
+                    }
+                }
             }
 
             Spacer()
@@ -1554,6 +1707,6 @@ private struct PermissionsSettings: View {
                 }
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 4)
     }
 }

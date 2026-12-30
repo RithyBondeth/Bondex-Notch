@@ -12,6 +12,7 @@ final class AppEnvironment: ObservableObject {
     let metrics: SystemMetricsService
     let systemHUD: SystemHUDService
     let audioRouting: AudioRoutingService
+    let cameraMirror: CameraMirrorService
     let bluetooth: BluetoothService
     let focusMode: FocusModeService
     let deviceBatteries: DeviceBatteryService
@@ -56,6 +57,7 @@ final class AppEnvironment: ObservableObject {
         self.metrics = SystemMetricsService(events: events)
         self.systemHUD = SystemHUDService()
         self.audioRouting = AudioRoutingService()
+        self.cameraMirror = CameraMirrorService()
         self.bluetooth = BluetoothService()
         self.focusMode = FocusModeService()
         self.deviceBatteries = DeviceBatteryService()
@@ -110,6 +112,15 @@ final class AppEnvironment: ObservableObject {
 
         systemHUD.onPresentation = { [weak self] presentation in
             self?.notch.show(systemHUD: presentation)
+        }
+
+        audioRouting.onMicMuteChanged = { [weak self] muted, deviceName in
+            self?.systemHUD.present(.init(
+                kind: .microphone,
+                isMuted: muted,
+                isActive: !muted,
+                detail: deviceName ?? "Microphone"
+            ))
         }
 
         bluetooth.onConnectionChange = { [weak self] device, connected in
@@ -279,16 +290,21 @@ final class AppEnvironment: ObservableObject {
         // CPU/memory/network and accessory battery polling only run while the
         // expanded panel is actually showing them. Use the emitted values from
         // `CombineLatest` directly because `$state`/`$tab` publish in `willSet`.
-        Publishers.CombineLatest(
+        Publishers.CombineLatest3(
             notch.$state.map(\.isExpanded).removeDuplicates(),
-            notch.$tab.removeDuplicates()
+            notch.$tab.removeDuplicates(),
+            cameraMirror.$isPresented.removeDuplicates()
         )
-        .sink { [weak self] isExpanded, tab in
+        .sink { [weak self] isExpanded, tab, mirrorPresented in
             guard let self else { return }
+            if !isExpanded && mirrorPresented {
+                self.cameraMirror.dismiss()
+            }
             self.syncPanelScopedServices(
                 self.settings.preferences,
                 isExpanded: isExpanded,
-                tab: tab
+                tab: tab,
+                cameraMirrorPresented: isExpanded && mirrorPresented
             )
         }
         .store(in: &cancellables)
@@ -363,6 +379,7 @@ final class AppEnvironment: ObservableObject {
         liveActivities.stop()
         systemHUD.stop()
         audioRouting.stop()
+        cameraMirror.dismiss()
         bluetooth.stop()
         focusMode.stop()
         deviceBatteries.stop()
@@ -438,6 +455,13 @@ final class AppEnvironment: ObservableObject {
             detail: active ? keepAwake.statusLabel() : "Off"
         ))
         return active
+    }
+
+    @discardableResult
+    func toggleMicMute() -> Bool {
+        let muted = audioRouting.toggleInputMute()
+        accessibilityAnnouncements.announce(muted ? "Microphone muted" : "Microphone unmuted")
+        return muted
     }
 
     private func showFromAppIntent(_ tab: NotchTab) {
@@ -548,6 +572,10 @@ final class AppEnvironment: ObservableObject {
         guard isDisplayAsleep != asleep else { return }
         let wasActive = isDisplayActive
         isDisplayAsleep = asleep
+        if asleep {
+            cameraMirror.dismiss()
+            clipboard.handleSleepOrLock()
+        }
         if isDisplayActive != wasActive {
             applyWidgetActivation(settings.preferences)
         }
@@ -557,6 +585,10 @@ final class AppEnvironment: ObservableObject {
         guard isScreenLocked != locked else { return }
         let wasActive = isDisplayActive
         isScreenLocked = locked
+        if locked {
+            cameraMirror.dismiss()
+            clipboard.handleSleepOrLock()
+        }
         if isDisplayActive != wasActive {
             applyWidgetActivation(settings.preferences)
         }
@@ -583,11 +615,13 @@ final class AppEnvironment: ObservableObject {
     private func syncPanelScopedServices(
         _ preferences: Preferences,
         isExpanded: Bool? = nil,
-        tab: NotchTab? = nil
+        tab: NotchTab? = nil,
+        cameraMirrorPresented: Bool? = nil
     ) {
         guard activatesServices else { return }
         let expanded = isExpanded ?? notch.state.isExpanded
         let currentTab = tab ?? notch.tab
+        let mirrorVisible = cameraMirrorPresented ?? cameraMirror.isPresented
         let systemTabEnabled = settings.isTabEnabled(.system)
         let showsMetrics = isDisplayActive
             && systemTabEnabled
@@ -610,7 +644,7 @@ final class AppEnvironment: ObservableObject {
 
         let showsAudioControls = isDisplayActive
             && expanded
-            && (currentTab == .music || currentTab == .system || commandPalette.isPresented)
+            && (currentTab == .music || currentTab == .system || commandPalette.isPresented || mirrorVisible)
         if showsAudioControls {
             audioRouting.start()
         } else {
@@ -751,6 +785,8 @@ final class AppEnvironment: ObservableObject {
             buddy.stop()
         }
 
+        clipboard.autoClearPolicy = preferences.clipboardAutoClear
+        clipboard.autoCleanCopiedURLs = preferences.autoCleanCopiedURLs
         if displayActive, settings.isTabEnabled(.clipboard) {
             clipboard.start()
         } else {
@@ -854,11 +890,35 @@ final class AppEnvironment: ObservableObject {
             )
             commandPalette.dismiss()
 
+        case .toggleMicMute:
+            _ = toggleMicMute()
+            commandPalette.dismiss()
+
         case let .selectAudioOutput(deviceID):
             if let device = audioRouting.devices.first(where: { $0.id == deviceID }),
                audioRouting.selectDevice(deviceID) {
                 accessibilityAnnouncements.announce("Audio output switched to \(device.name)")
             }
+            commandPalette.dismiss()
+
+        case let .selectAudioInput(deviceID):
+            if let device = audioRouting.inputDevices.first(where: { $0.id == deviceID }),
+               audioRouting.selectInputDevice(deviceID) {
+                accessibilityAnnouncements.announce("Microphone switched to \(device.name)")
+            }
+            commandPalette.dismiss()
+
+        case .toggleCameraMirror:
+            commandPalette.dismiss()
+            cameraMirror.toggle()
+            if cameraMirror.isPresented {
+                notch.setPinned(true)
+                notch.expand()
+            }
+
+        case .clearSystemClipboard:
+            clipboard.clearSystemPasteboard()
+            accessibilityAnnouncements.announce("System clipboard cleared")
             commandPalette.dismiss()
 
         case let .toggleBluetoothDevice(deviceID):
@@ -1043,6 +1103,41 @@ final class AppEnvironment: ObservableObject {
             ))
         }
 
+        if audioRouting.canSetInputMute || audioRouting.canSetInputVolume || !audioRouting.inputDevices.isEmpty {
+            commands.append(CommandPaletteCommand(
+                id: "mic-mute-toggle",
+                title: audioRouting.isMicMuted ? "Unmute microphone" : "Mute microphone",
+                subtitle: audioRouting.currentInputDevice?.name ?? "System microphone",
+                systemImage: audioRouting.isMicMuted ? "mic.fill" : "mic.slash.fill",
+                category: "Audio",
+                keywords: ["mic", "microphone", "mute", "call", "meeting", "input"],
+                priority: 5,
+                action: .toggleMicMute
+            ))
+        }
+
+        commands.append(CommandPaletteCommand(
+            id: "camera-mirror-toggle",
+            title: cameraMirror.isPresented ? "Close camera mirror" : "Open camera mirror",
+            subtitle: "Check framing and lighting before a meeting",
+            systemImage: cameraMirror.isPresented ? "video.slash.fill" : "video.fill",
+            category: "Action",
+            keywords: ["camera", "mirror", "webcam", "video", "meeting", "call", "preview"],
+            priority: 6,
+            action: .toggleCameraMirror
+        ))
+
+        commands.append(CommandPaletteCommand(
+            id: "clipboard-clear-system",
+            title: "Clear system clipboard",
+            subtitle: "Empty macOS clipboard while keeping saved history",
+            systemImage: "eraser.fill",
+            category: "Clipboard",
+            keywords: ["clipboard", "clear", "pasteboard", "privacy", "wipe"],
+            priority: 18,
+            action: .clearSystemClipboard
+        ))
+
         commands += audioRouting.devices.enumerated().map { index, device in
             CommandPaletteCommand(
                 id: "audio-output-\(device.id)",
@@ -1053,6 +1148,19 @@ final class AppEnvironment: ObservableObject {
                 keywords: ["sound", "speaker", "output", "headphones", "airpods", device.name],
                 priority: 20 + index,
                 action: .selectAudioOutput(device.id)
+            )
+        }
+
+        commands += audioRouting.inputDevices.enumerated().map { index, device in
+            CommandPaletteCommand(
+                id: "audio-input-\(device.id)",
+                title: "Mic: \(device.name)",
+                subtitle: device.isDefault ? "Current microphone" : "Switch microphone input",
+                systemImage: device.systemImage,
+                category: "Audio",
+                keywords: ["mic", "microphone", "input", "voice", device.name],
+                priority: 22 + index,
+                action: .selectAudioInput(device.id)
             )
         }
 

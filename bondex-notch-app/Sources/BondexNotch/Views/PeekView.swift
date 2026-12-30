@@ -355,29 +355,31 @@ struct PeekView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(systemHUDAccessibilityLabel(hud))
             .accessibilityValue(hud.isMuted ? "Muted" : "\(hud.percentage) percent")
-        } else if hud.kind == .capsLock || hud.kind == .keepAwake {
+        } else if hud.kind == .capsLock || hud.kind == .keepAwake || hud.kind == .microphone {
             let badgeText: String = {
                 if hud.kind == .capsLock { return hud.isActive ? "ON" : "OFF" }
+                if hud.kind == .microphone { return hud.isMuted ? "MUTED" : "LIVE" }
                 return hud.isActive ? (hud.detail ?? "ON") : "OFF"
             }()
+            let highlightActive = hud.kind == .microphone ? true : hud.isActive
             Text(badgeText)
                 .font(.system(size: Theme.TextSize.caption, weight: .bold).monospacedDigit())
-                .tracking(hud.kind == .capsLock ? 0.6 : 0.2)
-                .foregroundStyle(hud.isActive ? tint : Theme.tertiaryText)
+                .tracking(hud.kind == .capsLock || hud.kind == .microphone ? 0.6 : 0.2)
+                .foregroundStyle(highlightActive ? tint : Theme.tertiaryText)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 3.5)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(hud.isActive ? tint.opacity(0.18) : Color.white.opacity(0.08))
+                        .fill(highlightActive ? tint.opacity(0.18) : Color.white.opacity(0.08))
                 )
                 .overlay(
                     Capsule(style: .continuous)
                         .strokeBorder(
-                            hud.isActive ? tint.opacity(0.38) : Color.white.opacity(0.12),
+                            highlightActive ? tint.opacity(0.38) : Color.white.opacity(0.12),
                             lineWidth: 0.7
                         )
                 )
-                .shadow(color: hud.isActive ? tint.opacity(0.28) : .clear, radius: 4)
+                .shadow(color: highlightActive ? tint.opacity(0.28) : .clear, radius: 4)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(systemHUDAccessibilityLabel(hud))
                 .accessibilityValue(badgeText)
@@ -411,6 +413,7 @@ struct PeekView: View {
         case .focusMode: return "Focus"
         case .capsLock: return "Caps Lock"
         case .keepAwake: return "Keep Awake"
+        case .microphone: return hud.detail ?? "Microphone"
         }
     }
 
@@ -430,6 +433,8 @@ struct PeekView: View {
             return ("Caps Lock", hud.isActive ? "On" : "Off")
         case .keepAwake:
             return ("Keep Awake", hud.isActive ? (hud.detail ?? "On") : "Off")
+        case .microphone:
+            return (hud.detail ?? "Microphone", hud.isMuted ? "Muted" : "Live")
         case .volume, .brightness, .keyboardBrightness, .battery:
             return (systemHUDShortTitle(hud), "\(hud.percentage)%")
         }
@@ -446,6 +451,7 @@ struct PeekView: View {
         case .focusMode: return "Do Not Disturb"
         case .capsLock: return "Caps Lock"
         case .keepAwake: return "Keep Awake"
+        case .microphone: return "Microphone"
         }
     }
 
@@ -470,6 +476,8 @@ struct PeekView: View {
             return hud.isActive ? "capslock.fill" : "capslock"
         case .keepAwake:
             return hud.isActive ? "cup.and.saucer.fill" : "cup.and.saucer"
+        case .microphone:
+            return hud.isMuted ? "mic.slash.fill" : "mic.fill"
         }
     }
 

@@ -24,6 +24,20 @@ final class NotchViewModel: ObservableObject {
     /// Whether the last tab change moved right along the strip.
     private(set) var tabAdvances = true
     @Published var isDropTargeted = false
+    /// Explicitly locked open by the user (via the top-band Pin button or
+    /// context menu). Unlike a tap latch, a locked-open panel stays visible
+    /// even when clicking into other apps until unpinned or explicitly closed.
+    @Published private(set) var isLockedOpen = false
+    /// True while the pointer is dwelling on the collapsed/peek notch waiting
+    /// for `hoverDelay` to elapse — drives immediate subtle visual feedback.
+    @Published private(set) var isHoveringTrigger = false
+    /// True while a full-screen app covers the panel's display and
+    /// `hideInFullscreen` is enabled.
+    @Published private(set) var isHiddenInFullscreen = false
+    /// Signal delivered to `ClipboardWidget` when the user presses ⌘1–⌘9 on
+    /// the Clipboard tab to quick-copy a visible entry.
+    @Published private(set) var clipboardQuickCopySerial = 0
+    private(set) var clipboardQuickCopyIndex: Int?
     /// Set while a transient banner (track change, download finished) is showing.
     @Published private(set) var banner: NotchEvent?
     /// Short-lived feedback for hardware keys. This intentionally does not enter
@@ -40,6 +54,10 @@ final class NotchViewModel: ObservableObject {
 
     /// Latched open by a click, so the panel stays put while the user works in it.
     private var isPinned = false
+    /// True while a context menu, share sheet, modal window, or Quick Look
+    /// preview is open over the notch — prevents accidental collapse on leave
+    /// or outside clicks.
+    private var holdsOpenForOverlay = false
     /// The panel has keyboard focus — someone is typing in Quick Capture, a
     /// search field or the palette. The pointer drifting off the panel mid-word
     /// must not close it; a click elsewhere, which takes the focus away, does.
@@ -267,33 +285,52 @@ final class NotchViewModel: ObservableObject {
     // MARK: Pointer
 
     func pointerMoved(to location: CGPoint) {
+        if isHiddenInFullscreen, !state.isExpanded {
+            setHoveringTrigger(false)
+            cancelPendingOpen()
+            return
+        }
+
         // While expanded, the whole panel keeps it open; while closed, only the
         // notch strip does.
         let liveRect = geometry.hoverRect(ofSize: contentSize, isExpanded: state.isExpanded)
         let triggerRect = geometry.hoverRect(for: .collapsed)
 
         if state.isExpanded {
+            setHoveringTrigger(false)
             if NotchGeometry.pointer(location, isIn: liveRect) {
                 cancelPendingClose()
-            } else if !isPinned, !holdsOpenForKeyboard {
+            } else if !isPinned, !isLockedOpen, !holdsOpenForKeyboard, !holdsOpenForOverlay {
                 scheduleClose()
             }
             return
         }
 
+        let overTrigger = NotchGeometry.pointer(location, isIn: triggerRect)
+            || NotchGeometry.pointer(location, isIn: liveRect)
+
         guard settings.preferences.expandOnHover else {
+            setHoveringTrigger(overTrigger)
             cancelPendingOpen()
             return
         }
 
-        if NotchGeometry.pointer(location, isIn: triggerRect)
-            || NotchGeometry.pointer(location, isIn: liveRect) {
+        if overTrigger {
+            setHoveringTrigger(true)
             cancelPendingClose()
             scheduleOpen()
         } else {
             // Left the strip before the dwell elapsed: this was a pointer on its
             // way somewhere else, not a request to open.
+            setHoveringTrigger(false)
             cancelPendingOpen()
+        }
+    }
+
+    private func setHoveringTrigger(_ hovering: Bool) {
+        guard isHoveringTrigger != hovering else { return }
+        withAnimation(Motion.hover) {
+            isHoveringTrigger = hovering
         }
     }
 
@@ -301,6 +338,7 @@ final class NotchViewModel: ObservableObject {
 
     func expand() {
         cancelPendingOpen()
+        setHoveringTrigger(false)
         guard state != .expanded else { return }
         cancelPendingClose()
         // Opening the buddy's nudge is asking about the buddy.
@@ -315,7 +353,9 @@ final class NotchViewModel: ObservableObject {
 
     func collapse() {
         isPinned = false
+        isLockedOpen = false
         holdsOpenForKeyboard = false
+        setHoveringTrigger(false)
         cancelPendingOpen()
         cancelPendingClose()
         withAnimation(Motion.panel(settings.motion)) {
@@ -330,6 +370,47 @@ final class NotchViewModel: ObservableObject {
         } else {
             isPinned = true
             expand()
+        }
+    }
+
+    /// Toggles explicit keep-open pinning from the top-band Pin button or
+    /// right-click context menu.
+    func toggleLockOpen() {
+        setLockedOpen(!isLockedOpen)
+    }
+
+    func setLockedOpen(_ locked: Bool) {
+        guard isLockedOpen != locked else { return }
+        isLockedOpen = locked
+        if locked {
+            isPinned = true
+            cancelPendingClose()
+            if !state.isExpanded { expand() }
+        } else if state.isExpanded {
+            // Unpinning while pointer is still inside keeps it open until leave;
+            // tapping outside now collapses it normally.
+            isPinned = false
+        }
+    }
+
+    func requestClipboardQuickCopy(index: Int) {
+        clipboardQuickCopyIndex = index
+        clipboardQuickCopySerial &+= 1
+    }
+
+    func setHoldsOpenForOverlay(_ holds: Bool) {
+        guard holdsOpenForOverlay != holds else { return }
+        holdsOpenForOverlay = holds
+        if holds { cancelPendingClose() }
+    }
+
+    func setFullscreen(_ fullscreen: Bool) {
+        let shouldHide = fullscreen && settings.preferences.hideInFullscreen
+        guard isHiddenInFullscreen != shouldHide else { return }
+        isHiddenInFullscreen = shouldHide
+        if shouldHide {
+            setHoveringTrigger(false)
+            cancelPendingOpen()
         }
     }
 
@@ -349,7 +430,7 @@ final class NotchViewModel: ObservableObject {
 
     /// A click somewhere else on screen while the panel is open.
     func clickedOutside() {
-        guard state.isExpanded, !isDropTargeted else { return }
+        guard state.isExpanded, !isDropTargeted, !isLockedOpen, !holdsOpenForOverlay else { return }
         collapse()
     }
 
@@ -411,7 +492,7 @@ final class NotchViewModel: ObservableObject {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.closeWorkItem = nil
-            guard !self.isPinned, !self.holdsOpenForKeyboard else { return }
+            guard !self.isPinned, !self.isLockedOpen, !self.holdsOpenForKeyboard, !self.holdsOpenForOverlay else { return }
             withAnimation(Motion.panel(self.settings.motion)) {
                 self.state = self.idleState
             }
@@ -461,7 +542,7 @@ final class NotchViewModel: ObservableObject {
     // MARK: Banners
 
     func show(systemHUD presentation: SystemHUDPresentation) {
-        guard settings.preferences.systemHUDEnabled, !state.isExpanded else { return }
+        guard settings.preferences.systemHUDEnabled, !state.isExpanded, !isHiddenInFullscreen else { return }
 
         systemHUDWorkItem?.cancel()
         let resizes = state == .collapsed || peekContent != .systemHUD
@@ -488,8 +569,8 @@ final class NotchViewModel: ObservableObject {
         guard event.kind.deservesBanner else { return }
 
         // Never interrupt the expanded panel with a banner; the feed already
-        // shows it there.
-        guard !state.isExpanded else { return }
+        // shows it there. Also stay quiet while concealed in fullscreen.
+        guard !state.isExpanded, !isHiddenInFullscreen else { return }
 
         bannerWorkItem?.cancel()
         // Growing out of the notch, or widening a playback or agent strip to

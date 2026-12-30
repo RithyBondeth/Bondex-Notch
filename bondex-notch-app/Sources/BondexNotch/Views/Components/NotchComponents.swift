@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The same orange/green language macOS uses for microphone and camera use,
@@ -89,6 +90,7 @@ struct ScrollingStack<Content: View>: View {
         } else {
             ScrollView(axis, showsIndicators: false) { stack }
                 .scrollBounceBehavior(.basedOnSize)
+                .modifier(DynamicScrollEdgeFade(axis: axis == .horizontal ? .horizontal : .vertical))
         }
     }
 
@@ -99,6 +101,70 @@ struct ScrollingStack<Content: View>: View {
         } else {
             VStack(spacing: spacing, content: content)
         }
+    }
+}
+
+/// Smoothly fades only the scroll edges where additional items lie beyond the
+/// visible viewport, so scrolled rows dissolve cleanly instead of ending in a
+/// hard clip line. At rest at the top/leading edge there is no top fade.
+private struct DynamicScrollEdgeFade: ViewModifier {
+    let axis: Axis
+    var length: CGFloat = 14
+
+    @State private var hasLeadingOverflow = false
+    @State private var hasTrailingOverflow = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct EdgeState: Equatable {
+        let leading: Bool
+        let trailing: Bool
+    }
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content
+                .onScrollGeometryChange(for: EdgeState.self) { geometry in
+                    let offset = axis == .vertical ? geometry.contentOffset.y : geometry.contentOffset.x
+                    let visible = axis == .vertical ? geometry.containerSize.height : geometry.containerSize.width
+                    let total = axis == .vertical ? geometry.contentSize.height : geometry.contentSize.width
+                    return EdgeState(
+                        leading: offset > 1.5,
+                        trailing: offset + visible < total - 1.5
+                    )
+                } action: { _, next in
+                    hasLeadingOverflow = next.leading
+                    hasTrailingOverflow = next.trailing
+                }
+                .mask { maskLayer }
+        } else {
+            content
+        }
+    }
+
+    private var maskLayer: some View {
+        let isVertical = axis == .vertical
+        return Rectangle()
+            .fill(.black)
+            .overlay(alignment: isVertical ? .top : .leading) {
+                edgeGradient(start: true)
+                    .opacity(hasLeadingOverflow ? 1 : 0)
+            }
+            .overlay(alignment: isVertical ? .bottom : .trailing) {
+                edgeGradient(start: false)
+                    .opacity(hasTrailingOverflow ? 1 : 0)
+            }
+            .compositingGroup()
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hasLeadingOverflow)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hasTrailingOverflow)
+    }
+
+    private func edgeGradient(start: Bool) -> some View {
+        let isVertical = axis == .vertical
+        let from: UnitPoint = isVertical ? (start ? .top : .bottom) : (start ? .leading : .trailing)
+        let to: UnitPoint = isVertical ? (start ? .bottom : .top) : (start ? .trailing : .leading)
+        return LinearGradient(colors: [.black, .clear], startPoint: from, endPoint: to)
+            .frame(width: isVertical ? nil : length, height: isVertical ? length : nil)
+            .blendMode(.destinationOut)
     }
 }
 
@@ -300,11 +366,20 @@ private enum AudioBarMetrics {
 
     /// Durations that share no common multiple, so the bars drift in and out of
     /// phase instead of visibly repeating in lockstep.
-    static let durations: [Double] = [0.62, 0.43, 0.78, 0.51]
+    static let durations: [Double] = [0.62, 0.43, 0.51, 0.78]
     static func duration(_ index: Int) -> Double { durations[index % durations.count] }
 
-    private static let restingScales: [CGFloat] = [0.24, 0.42, 0.18, 0.33]
+    private static let restingScales: [CGFloat] = [0.22, 0.40, 0.34, 0.20]
     static func resting(_ index: Int) -> CGFloat { restingScales[index % restingScales.count] }
+
+    /// Center-weighted musical peak envelope so inner bars rise higher than
+    /// outer bars, giving a balanced acoustic silhouette.
+    static func peak(_ index: Int, count: Int) -> CGFloat {
+        guard count > 1 else { return 1.0 }
+        let center = Double(count - 1) / 2.0
+        let normalizedDistance = abs(Double(index) - center) / max(center, 1.0)
+        return CGFloat(0.74 + 0.26 * (1.0 - normalizedDistance * normalizedDistance))
+    }
 
     static func width(barCount: Int) -> CGFloat {
         CGFloat(barCount) * barWidth + CGFloat(max(barCount - 1, 0)) * spacing
@@ -333,6 +408,10 @@ private struct AudioBarLayers: NSViewRepresentable {
         view.update(tint: NSColor(tint), isAnimating: isAnimating)
     }
 
+    static func dismantleNSView(_ view: AudioBarView, coordinator: ()) {
+        view.tearDown()
+    }
+
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: AudioBarView, context: Context)
     -> CGSize? {
         CGSize(
@@ -345,18 +424,21 @@ private struct AudioBarLayers: NSViewRepresentable {
 final class AudioBarView: NSView {
 
     private var bars: [CALayer] = []
-    private var isAnimating = false
+    private var wantsAnimating = false
+    private var isRunningLayers = false
     private var tint: NSColor = .white
+    private var occlusionCancellable: AnyCancellable?
 
     init(barCount: Int) {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = false
 
-        for _ in 0..<barCount {
+        for index in 0..<barCount {
             let bar = CALayer()
             bar.cornerRadius = AudioBarMetrics.barWidth / 2
             bar.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            bar.setValue(AudioBarMetrics.resting(index), forKeyPath: "transform.scale.y")
             layer?.addSublayer(bar)
             bars.append(bar)
         }
@@ -367,11 +449,45 @@ final class AudioBarView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
+    func tearDown() {
+        occlusionCancellable?.cancel()
+        occlusionCancellable = nil
+        wantsAnimating = false
+        if isRunningLayers {
+            isRunningLayers = false
+            stop()
+        }
+    }
+
     override var intrinsicContentSize: NSSize {
         NSSize(
             width: AudioBarMetrics.width(barCount: bars.count),
             height: AudioBarMetrics.height
         )
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        occlusionCancellable?.cancel()
+        occlusionCancellable = nil
+        if let window {
+            occlusionCancellable = NotificationCenter.default
+                .publisher(for: NSWindow.didChangeOcclusionStateNotification, object: window)
+                .sink { [weak self] _ in
+                    self?.syncAnimationState()
+                }
+        }
+        syncAnimationState()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        syncAnimationState()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        syncAnimationState()
     }
 
     override func layout() {
@@ -404,18 +520,30 @@ final class AudioBarView: NSView {
             CATransaction.commit()
         }
 
-        guard playing != isAnimating else { return }
-        isAnimating = playing
-        playing ? start() : stop()
+        wantsAnimating = playing
+        syncAnimationState()
+    }
+
+    private var isWindowExposed: Bool {
+        guard !isHiddenOrHasHiddenAncestor, let window else { return false }
+        return window.isVisible && window.occlusionState.contains(.visible)
+    }
+
+    private func syncAnimationState() {
+        let shouldRun = wantsAnimating && isWindowExposed
+        guard shouldRun != isRunningLayers else { return }
+        isRunningLayers = shouldRun
+        shouldRun ? start() : stop()
     }
 
     private func start() {
         for (index, bar) in bars.enumerated() {
             let resting = AudioBarMetrics.resting(index)
+            let peak = AudioBarMetrics.peak(index, count: bars.count)
 
             let pulse = CABasicAnimation(keyPath: "transform.scale.y")
             pulse.fromValue = resting
-            pulse.toValue = 1
+            pulse.toValue = peak
             pulse.duration = AudioBarMetrics.duration(index)
             pulse.autoreverses = true
             pulse.repeatCount = .infinity

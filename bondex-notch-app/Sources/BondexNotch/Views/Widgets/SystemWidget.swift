@@ -67,7 +67,7 @@ struct SystemWidget: View {
                     _ = environment.toggleKeepAwake(duration: duration)
                 }
 
-                if !audio.devices.isEmpty || systemHUD.canControlDisplayBrightness {
+                if !audio.devices.isEmpty || !audio.inputDevices.isEmpty || systemHUD.canControlDisplayBrightness {
                     hardwareSlidersCard
                 }
 
@@ -174,7 +174,15 @@ struct SystemWidget: View {
             if !audio.devices.isEmpty {
                 AudioOutputStrip(audio: audio, accent: accent)
             }
-            if !audio.devices.isEmpty && systemHUD.canControlDisplayBrightness {
+            if !audio.devices.isEmpty && !audio.inputDevices.isEmpty {
+                Rectangle()
+                    .fill(Theme.hairline.opacity(0.45))
+                    .frame(height: 0.6)
+            }
+            if !audio.inputDevices.isEmpty {
+                AudioInputStrip(audio: audio, accent: accent)
+            }
+            if (!audio.devices.isEmpty || !audio.inputDevices.isEmpty) && systemHUD.canControlDisplayBrightness {
                 Rectangle()
                     .fill(Theme.hairline.opacity(0.45))
                     .frame(height: 0.6)

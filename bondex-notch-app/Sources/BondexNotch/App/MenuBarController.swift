@@ -90,6 +90,23 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             }
         }
 
+        let mirrorItem = NSMenuItem(
+            title: environment.cameraMirror.isPresented ? "Close Camera Mirror" : "Camera Mirror…",
+            action: #selector(toggleCameraMirror),
+            keyEquivalent: ""
+        )
+        mirrorItem.target = self
+        menu.addItem(mirrorItem)
+
+        let micMuteItem = NSMenuItem(
+            title: environment.audioRouting.isMicMuted ? "Unmute Microphone" : "Mute Microphone",
+            action: #selector(toggleMicMute),
+            keyEquivalent: ""
+        )
+        micMuteItem.target = self
+        micMuteItem.state = environment.audioRouting.isMicMuted ? .on : .off
+        menu.addItem(micMuteItem)
+
         let keepAwakeItem = NSMenuItem(
             title: environment.keepAwake.isActive
                 ? "Keep Awake (\(environment.keepAwake.statusLabel()))"
@@ -327,6 +344,21 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func cancelFocusTimer() {
         environment.focusTimer.cancel()
+    }
+
+    @objc private func toggleCameraMirror() {
+        environment.commandPalette.dismiss()
+        if environment.cameraMirror.isPresented {
+            environment.cameraMirror.dismiss()
+        } else {
+            environment.cameraMirror.present()
+            environment.notch.setPinned(true)
+            environment.notch.expand()
+        }
+    }
+
+    @objc private func toggleMicMute() {
+        _ = environment.toggleMicMute()
     }
 
     @objc private func toggleKeepAwake() {

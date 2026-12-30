@@ -14,6 +14,8 @@ struct QuickCaptureWidget: View {
     @State private var mode = Mode.capture
     @State private var query = ""
     @State private var expandedItemID: UUID?
+    @State private var copiedItemID: UUID?
+    @State private var copiedResetWork: DispatchWorkItem?
     @FocusState private var focusedField: Field?
 
     init(environment: AppEnvironment) {
@@ -71,6 +73,10 @@ struct QuickCaptureWidget: View {
         .onChange(of: service.focusRequest) { _, _ in focusComposerIfRequested() }
         .onChange(of: service.isEmpty) { _, isEmpty in
             if isEmpty, mode == .search { endSearch() }
+        }
+        .onDisappear {
+            copiedResetWork?.cancel()
+            copiedResetWork = nil
         }
     }
 
@@ -228,14 +234,31 @@ struct QuickCaptureWidget: View {
         .accessibilityLabel("Suggested title: \(enhancement.title)")
     }
 
+    private func copyCapture(_ item: QuickCaptureItem) {
+        service.copy(item)
+        environment.accessibilityAnnouncements.announce("Copied capture")
+        withAnimation(Motion.interactive) {
+            copiedItemID = item.id
+        }
+        copiedResetWork?.cancel()
+        let work = DispatchWorkItem {
+            withAnimation(Motion.hover) {
+                if copiedItemID == item.id { copiedItemID = nil }
+            }
+        }
+        copiedResetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.15, execute: work)
+    }
+
     private func row(_ item: QuickCaptureItem) -> some View {
         let tags = item.enhancement?.tags ?? []
         let actionItems = item.enhancement?.actionItems ?? []
         let isExpanded = expandedItemID == item.id && !actionItems.isEmpty
+        let isCopied = copiedItemID == item.id
 
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
-                Button { service.copy(item) } label: {
+                Button { copyCapture(item) } label: {
                     HStack(spacing: 8) {
                         Image(systemName: item.isLink ? "link" : "note.text")
                             .font(.system(size: 10.5, weight: .semibold))
@@ -266,6 +289,20 @@ struct QuickCaptureWidget: View {
                         }
 
                         Spacer(minLength: 2)
+
+                        if isCopied {
+                            HStack(spacing: 3) {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 8, weight: .bold))
+                                Text("Copied")
+                                    .font(.system(size: Theme.TextSize.micro, weight: .semibold))
+                            }
+                            .foregroundStyle(Theme.chargingTint)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(Theme.chargingTint.opacity(0.16), in: Capsule(style: .continuous))
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                        }
                     }
                     .contentShape(Rectangle())
                 }

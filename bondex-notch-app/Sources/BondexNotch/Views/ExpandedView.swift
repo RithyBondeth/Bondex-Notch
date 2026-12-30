@@ -21,6 +21,9 @@ struct ExpandedView: View {
     @ObservedObject private var commandPalette: CommandPaletteService
     @ObservedObject private var keepAwake: KeepAwakeService
     @ObservedObject private var focusMode: FocusModeService
+    @ObservedObject private var audioRouting: AudioRoutingService
+    @ObservedObject private var cameraMirror: CameraMirrorService
+    @ObservedObject private var updates: UpdateService
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -29,6 +32,9 @@ struct ExpandedView: View {
         self.commandPalette = environment.commandPalette
         self.keepAwake = environment.keepAwake
         self.focusMode = environment.focusMode
+        self.audioRouting = environment.audioRouting
+        self.cameraMirror = environment.cameraMirror
+        self.updates = environment.updates
     }
 
     private var accent: Color { settings.effectiveAccentColor }
@@ -53,6 +59,9 @@ struct ExpandedView: View {
                 if commandPalette.isPresented {
                     CommandPaletteView(environment: environment)
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                } else if cameraMirror.isPresented {
+                    CameraMirrorCard(environment: environment)
+                        .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
                 } else {
                     tabStrip
                     // A system `Divider` renders as a light separator tuned for a light
@@ -150,6 +159,25 @@ struct ExpandedView: View {
                     .accessibilityLabel("Do Not Disturb active")
                     .transition(.scale.combined(with: .opacity))
                 }
+
+                if audioRouting.isMicMuted {
+                    NotchButton(systemImage: "mic.slash.fill", size: 8.5, tint: Theme.micMutedTint) {
+                        _ = environment.toggleMicMute()
+                    }
+                    .help("Microphone muted — click to unmute")
+                    .accessibilityLabel("Microphone muted, unmute")
+                    .transition(.scale.combined(with: .opacity))
+                }
+
+                if let waitingVersion = updates.waitingVersion {
+                    NotchButton(systemImage: "arrow.down.circle.fill", size: 9, tint: accent) {
+                        notch.collapse()
+                        updates.checkNow()
+                    }
+                    .help("Update available: Bondex Notch \(waitingVersion)")
+                    .accessibilityLabel("Install Bondex Notch \(waitingVersion)")
+                    .transition(.scale.combined(with: .opacity))
+                }
             }
             .frame(width: wingWidth, alignment: .leading)
 
@@ -158,6 +186,31 @@ struct ExpandedView: View {
 
             HStack(spacing: 6) {
                 NotchButton(
+                    systemImage: cameraMirror.isPresented ? "video.fill" : "video",
+                    size: 8.5,
+                    tint: cameraMirror.isPresented ? accent : Theme.secondaryText
+                ) {
+                    withAnimation(Motion.content(settings.motion)) {
+                        commandPalette.dismiss()
+                        cameraMirror.toggle()
+                    }
+                }
+                .help(cameraMirror.isPresented ? "Close camera mirror" : "Open pre-meeting camera mirror")
+                .accessibilityLabel(cameraMirror.isPresented ? "Close camera mirror" : "Open camera mirror")
+
+                NotchButton(
+                    systemImage: notch.isLockedOpen ? "pin.fill" : "pin",
+                    size: 8.5,
+                    tint: notch.isLockedOpen ? accent : Theme.secondaryText
+                ) {
+                    withAnimation(Motion.interactive) {
+                        notch.toggleLockOpen()
+                    }
+                }
+                .help(notch.isLockedOpen ? "Unpin panel" : "Keep panel open when clicking elsewhere")
+                .accessibilityLabel(notch.isLockedOpen ? "Unpin panel" : "Pin panel open")
+
+                NotchButton(
                     systemImage: "magnifyingglass",
                     size: 9,
                     tint: commandPalette.isPresented ? accent : Theme.secondaryText
@@ -165,6 +218,7 @@ struct ExpandedView: View {
                     if commandPalette.isPresented {
                         commandPalette.dismiss()
                     } else {
+                        cameraMirror.dismiss()
                         environment.presentCommandPalette()
                     }
                 }
@@ -189,6 +243,10 @@ struct ExpandedView: View {
         )
         .animation(Motion.content(settings.motion), value: keepAwake.isActive)
         .animation(Motion.content(settings.motion), value: focusMode.isDoNotDisturbActive)
+        .animation(Motion.content(settings.motion), value: audioRouting.isMicMuted)
+        .animation(Motion.content(settings.motion), value: cameraMirror.isPresented)
+        .animation(Motion.content(settings.motion), value: updates.waitingVersion)
+        .animation(Motion.interactive, value: notch.isLockedOpen)
     }
 
     // MARK: Tabs

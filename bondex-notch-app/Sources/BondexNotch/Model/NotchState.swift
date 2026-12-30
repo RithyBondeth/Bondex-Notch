@@ -46,6 +46,7 @@ struct SystemHUDPresentation: Equatable {
         case focusMode
         case capsLock
         case keepAwake
+        case microphone
     }
 
     var kind: Kind
@@ -67,7 +68,7 @@ struct SystemHUDPresentation: Equatable {
     var showsLevelRail: Bool {
         switch kind {
         case .volume, .brightness, .keyboardBrightness, .battery: return true
-        case .bluetooth, .focusMode, .capsLock, .keepAwake: return false
+        case .bluetooth, .focusMode, .capsLock, .keepAwake, .microphone: return false
         }
     }
 }

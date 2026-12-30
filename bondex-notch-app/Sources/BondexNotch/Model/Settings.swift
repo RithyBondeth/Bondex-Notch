@@ -38,6 +38,12 @@ struct Preferences: Codable, Equatable {
     var fileActivityEnabled = false
     var activityFeedEnabled = false
     var clipboardHistoryEnabled = true
+    /// Automatically clears macOS's system pasteboard after a delay or on
+    /// sleep/lock while keeping Bondex's in-memory session history.
+    var clipboardAutoClear: ClipboardAutoClear = .off
+    /// Automatically strips tracking query parameters (`utm_*`, `fbclid`, etc.)
+    /// when web links are copied.
+    var autoCleanCopiedURLs = false
     var quickCaptureEnabled = true
     /// User-triggered only. Capture text remains on device when the system
     /// Apple Intelligence model is available.
@@ -85,6 +91,12 @@ struct Preferences: Codable, Equatable {
 
     /// Expand when the pointer rests on the notch, versus requiring a click.
     var expandOnHover = true
+    /// Automatically hide the notch and suppress hover reveals while a
+    /// full-screen Space, movie, or game covers the display.
+    var hideInFullscreen = true
+    /// Trackpad and scroll-wheel gestures on the notch (swipe down to open,
+    /// swipe up to close, swipe sideways to switch tabs or skip tracks).
+    var gesturesEnabled = true
     /// How long the pointer has to dwell on the notch before it opens.
     ///
     /// Without this the panel fires open every time the pointer crosses the top
@@ -336,6 +348,25 @@ final class SettingsStore: ObservableObject {
         preferences.rimStrength = defaults.rimStrength
         preferences.shadowStrength = defaults.shadowStrength
         preferences.motionSpeed = defaults.motionSpeed
+    }
+
+    /// Exports current preferences as pretty-printed JSON suitable for backup,
+    /// syncing between Macs, or keeping in dotfiles.
+    func exportPreferencesJSON() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(preferences)
+    }
+
+    /// Validates and imports a preferences JSON backup, merging missing fields
+    /// safely with defaults so backups from older or newer versions always work.
+    @discardableResult
+    func importPreferencesJSON(_ data: Data) -> Bool {
+        guard var decoded = Self.decode(data) else { return false }
+        // Importing a backup implies the user has configured Bondex already.
+        decoded.hasCompletedOnboarding = true
+        preferences = decoded
+        return true
     }
 
     var motion: Motion.Speed { preferences.motionSpeed }

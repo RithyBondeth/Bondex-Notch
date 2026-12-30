@@ -110,21 +110,30 @@ struct HomeWidget: View {
             let mediaTint = ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
             VStack(spacing: 8) {
                 HStack(spacing: 10) {
-                    ArtworkView(image: track.artwork, cornerRadius: 8, tint: mediaTint)
-                        .id(track.trackKey)
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                        .frame(
-                            width: track.source.isBrowser ? 68 : 44,
-                            height: 44
-                        )
-                        .shadow(
-                            color: mediaTint.opacity(track.isPlaying ? 0.42 : 0.14),
-                            radius: track.isPlaying ? 11 : 4,
-                            y: track.isPlaying ? 4 : 1
-                        )
-                        .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.92)
-                        .animation(Motion.interactive, value: track.isPlaying)
-                        .animation(Motion.content(settings.motion), value: track.trackKey)
+                    Button {
+                        if nowPlaying.activateSourceApp() {
+                            environment.notch.collapse()
+                        }
+                    } label: {
+                        ArtworkView(image: track.artwork, cornerRadius: 8, tint: mediaTint)
+                            .id(track.trackKey)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                            .frame(
+                                width: track.source.isBrowser ? 68 : 44,
+                                height: 44
+                            )
+                            .shadow(
+                                color: mediaTint.opacity(track.isPlaying ? 0.42 : 0.14),
+                                radius: track.isPlaying ? 11 : 4,
+                                y: track.isPlaying ? 4 : 1
+                            )
+                            .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.92)
+                            .animation(Motion.interactive, value: track.isPlaying)
+                            .animation(Motion.content(settings.motion), value: track.trackKey)
+                    }
+                    .buttonStyle(NotchTileButtonStyle(pressedScale: 0.94))
+                    .help("Open \(track.source.displayName)")
+                    .accessibilityLabel("Open \(track.source.displayName)")
 
                     VStack(alignment: .leading, spacing: 5) {
                         Text(track.title.isEmpty ? "Unknown Track" : track.title)
