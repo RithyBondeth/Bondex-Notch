@@ -1,15 +1,31 @@
 # Bondex Notch — marketing site
 
 Next.js 16 (App Router, React 19, TypeScript), deployed on Vercel. Bondex Notch
-is free and open source under the MIT License, so the site has no checkout.
+is free and open source under the MIT License, so the site has no checkout —
+only a live 1:1 interactive replica of the macOS notch app, a 6-chapter
+interactive product tour, and direct `.dmg` + Homebrew Cask downloads.
 
-```
-app/layout.tsx      metadata, fonts, the wallpaper and the notch bar
-app/page.tsx        section order
-app/globals.css     the whole design system
-components/         one component per section, plus the three client ones
-content/site.ts     features, panel states and pricing as typed data
-lib/ribbonField.ts  the gradient maths, framework-free
+```text
+app/layout.tsx              metadata, self-hosted fonts, live wallpaper, and notch nav bar
+app/page.tsx                landing page section order
+app/download/page.tsx       release .dmg download + one-paste Homebrew Cask pill + install guide
+app/globals.css             global design tokens, Ribbon Field atmosphere, and page layout
+app/panel.css               1:1 macOS notch UI, Liquid Glass, recessed tab tray, and widgets
+components/
+  RibbonField.tsx           live GPU WebGL Liquid Silk wallpaper host (with 2D fallback)
+  NotchBar.tsx              top viewport navigation rendered as a seamless NotchShape
+  NotchDemo.tsx             hero macOS desktop mockup + hardware HUD & surface simulator bar
+  ShowcaseDemos.tsx         6 live interactive product tour chapters
+  AgentPlayground.tsx       7-agent interactive showcase with official logos & Needs You alerts
+  BrewInstallPill.tsx       one-click copy pill (copies full brew tap + brew install --cask)
+  panel/
+    notchPath.ts            TypeScript port of NotchShape.swift G2 cubic Bézier silhouette
+    NotchSurface.tsx        spring-morphed clip-path + clipped SVG specular rim host
+    AppPanel.tsx            full 12-widget interactive notch UI + Inline Live Notch Switcher
+    HardwareControls.tsx    Bluetooth drawer, audio/mic/brightness sliders, Camera Mirror, sparklines
+    useDemo.ts              full NotchViewModel state machine, peek precedence, and live ticks
+content/site.ts             features, panel states, FAQ, and pricing as typed data
+lib/ribbonField.ts          WebGL Liquid Silk fragment shader + 2D canvas fallback engine
 ```
 
 ## Run it
@@ -39,9 +55,11 @@ npx playwright install chromium # first local run only
 npm test
 ```
 
-The Playwright suite checks the landing page, every legal/support route,
-canonical metadata, the download and source links, and narrow-screen legal
-layout.
+The Playwright suite checks the landing page, full interactive notch simulator
+flows (multi-agent stack, hardware HUDs, Floating Island, Camera Mirror,
+Bluetooth drawer, 3 usage providers, Command Palette), zero console errors,
+every legal/support route, canonical metadata, security headers, and zero
+horizontal overflow on 390px mobile viewports.
 
 `.github/workflows/web-ci.yml` runs these checks for web pull requests and every
 push to `main`. A high-severity dependency advisory fails CI.
@@ -56,11 +74,8 @@ keeps framework detection explicit.
 
 `vercel.json` also applies the production security boundary to every route:
 Content Security Policy, MIME sniffing protection, a strict cross-origin
-referrer policy, a restrictive browser Permissions Policy, and framing
-protection. Next.js uses inline bootstrap scripts and inline component styles,
-so CSP permits inline scripts and styles but does not permit
-`eval`, third-party script origins, arbitrary network connections, plugins, or
-framing.
+referrer policy, a restrictive browser Permissions Policy (`camera=()`,
+`microphone=()`), and framing protection.
 
 ## Environment
 
@@ -81,101 +96,43 @@ If a production deployment is unhealthy:
 3. Verify the production domain again, then fix the source on a pull request so
    `main` matches the restored behavior.
 
-Vercel documents both the [monorepo Root Directory
-setting](https://vercel.com/docs/monorepos) and the [production rollback
-workflow](https://vercel.com/docs/deployments/rollback-production-deployment).
+## Design & motion architecture
 
-## The idea
+The product is a Liquid Glass & obsidian panel that lives on top of your
+wallpaper, so the page *is* the wallpaper:
 
-The product is a black panel that lives on top of your wallpaper, so the page
-*is* the wallpaper. Three things follow from that:
+- **Live Liquid Silk Wallpaper (`lib/ribbonField.ts`, `components/RibbonField.tsx`):**
+  A GPU-accelerated WebGL fragment shader rendering Bondex Notch's 135° Ribbon
+  Field palette (`Lagoon Blue → Mauve → Glazed Azure → Lapis → Cobalt`) with
+  multi-harmonic flowing silk waves, 3D satin crest lighting, pointer-reactive
+  Gaussian refraction, scroll-linked depth drift, and micro-dithering to prevent
+  banding. Layered beneath dual counter-drifting aurora blooms, diagonal satin
+  shimmer, rotating specular orbital arcs, starlight parallax, grain, and
+  vignette. Automatically falls back to a 24fps 2D canvas if WebGL is
+  unavailable, pauses when the tab is hidden, and renders a static frame under
+  `prefers-reduced-motion: reduce`.
+- **Seamless G2 Cubic Bézier Silhouettes (`components/panel/notchPath.ts`):**
+  Direct TypeScript port of native `NotchShape.swift` (`filletTension = 0.60`,
+  `cornerTension = 0.64`, `cornerLead = 1.08`). Every notch surface — the hero
+  panel, all 6 product tour chapters, the top `NotchBar`, and the `States`
+  diagrams — uses a single unified `clip-path: path(...)` for Liquid Glass
+  vibrancy and fills plus a clipped inner SVG `<path>` specular rim stroke with
+  zero corner seams. `NotchSurface` drives width, height, flare, and top/bottom
+  radii in lockstep via a framerate-independent sub-stepped spring.
+- **1:1 Native App Parity (`components/panel/`):**
+  The hero stage and 6 interactive tour chapters run the same state machine and
+  peek precedence as the macOS app: `collapsed → peek → expanded`, hover to
+  open, click to pin, `Escape` to dismiss, official logos for all 7 AI agents,
+  recessed dark-glass tab tray, Inline Live Notch Switcher, Dynamic-Island
+  hardware HUDs, Floating Island mode, Bluetooth drawer, audio/mic/brightness
+  sliders, simulated Camera Mirror, and Command Palette.
+- **Zero-reflow mobile scaling (`useFitZoom.ts`):**
+  Below 900px, notch panels zoom cleanly as a unit rather than reflowing into a
+  layout the macOS app never has, and outer glass slabs drop expensive full-page
+  backdrop blur for smooth mobile scrolling.
 
-- The **Ribbon Field** gradient runs full-bleed and fixed behind everything.
-- The **navigation is a notch** — a black pill hanging off the top edge of the
-  viewport with the same concave fillets the app draws, which collapses from
-  56px to 46px as you scroll, the way the panel collapses when you move the
-  pointer away.
-- Content sits on **black glass slabs** floating on the field, and the demo's
-  screen is transparent, so the wallpaper you see through it is the page's own.
+## Release links
 
-## The Ribbon Field
-
-`lib/ribbonField.ts` paints the 21st.dev "my gradient" Ribbon Field to a canvas.
-`components/RibbonField.tsx` is a thin client wrapper around it.
-
-The stop list in that file is the exact stripe layout 21st.dev computes from the
-source parameters (angle 135, scale 68, count 6, spread −20, softness 26,
-envelope `ramp`) — the short runs between flat colour runs are the feathered
-stripe edges, so sampling it linearly reproduces the published CSS exactly.
-
-What canvas adds, and a CSS gradient cannot, is `wave`: each band is bent by a
-cross-axis sine offset of `(wave / 100) * 0.35 * sin(cross * 2.4 * 2π + clock)`.
-
-Grain and vignette are layered on in CSS (`.field::before` / `::after`), in the
-reference's stacking order: noise in `overlay` over the vignette over the field.
-Two deliberate departures from the published values, both for legibility:
-
-- The grain layer is held at `opacity: .55` rather than full strength. The
-  bitmap itself is the reference texture, unmodified.
-- The hero, the download call to action and the states heading are the only copy
-  set directly on the bare field, so each pools a little shade under its own
-  text. White type on its own is not enough where the pale Mauve ribbon crosses.
-
-The field is static (`animated: false` in the source parameters), so it paints
-once on mount and again on a debounced resize, into a buffer capped at 1100px on
-its longest edge and upscaled. Roughly 0.7 MP of work, once.
-
-`.field` is promoted with `transform: translateZ(0)`. Without it a full-viewport
-fixed canvas sitting under blended and blurred content gets dropped by the
-compositor part-way down the page, and whole sections render as flat colour.
-
-## The demo
-
-The hero contains a working replica of the panel, driven by the same state
-machine as the app: `collapsed → peek → expanded`, hover to open, click to pin,
-`Escape` to close. It is keyboard reachable and announces its state via
-`aria-expanded`.
-
-`idleState` and `pinned` are refs rather than state — the ambient loop and the
-close timer both read them from callbacks that outlive a render, and neither
-should trigger one on its own.
-
-The concave fillets either side of the notch are drawn with `box-shadow` on two
-pseudo-elements rather than SVG, so the shape animates with the panel width. The
-same trick draws the notch bar at the top of the page and the three to-scale
-minis in the "Three states" section.
-
-Before the visitor touches it, an ambient loop alternates collapsed and peek so
-the hero reads as live rather than as a screenshot. It stops permanently on
-first interaction, and never starts under `prefers-reduced-motion`.
-
-## Conventions
-
-- **One global stylesheet, not CSS Modules.** The design is a small token system
-  with primitives (`.btn`, `.label`, `.title`, `.slab`) that cut across every
-  section. Scoping them per component would fragment the system without making
-  anything safer.
-- **Server components by default.** Only the wallpaper, the notch bar and the
-  demo are client components; every other section ships no JavaScript.
-- **Content lives in `content/site.ts`.** The panel-state diagram reads its
-  widths from there rather than from CSS, because those are facts about the
-  product, not styling.
-- **Type.** Ubuntu for display and body copy, paired with Ubuntu Mono for
-  compact technical labels and panel readouts where tabular figures matter.
-  Both families are self-hosted at build time by `next/font`, so the site makes
-  no third-party font requests.
-- **Palette is dark-on-saturated in every mode.** The product is a black panel
-  on a desktop, and a light rendering would misrepresent it.
-  `prefers-contrast: more` firms up text, slabs and hairlines and drops the
-  grain to `.3`.
-- Below 900px the slabs drop `backdrop-filter` and go near-opaque — blurring a
-  full-screen canvas is expensive on mobile GPUs and buys nothing there.
-- The demo panel is fixed-width by nature. Below 900px it is scaled rather than
-  reflowed, because a reflowed panel would no longer be the product.
-
-## Release notes
-
-- The download button links to the repository's latest GitHub Release carrying
-  `Bondex.Notch.dmg`.
-- The "Genuinely light" card deliberately does not quote a memory figure. Add
-  one only once it has been measured on a release build.
+- `/download/` links directly to the repository's latest GitHub Release carrying
+  `Bondex.Notch.dmg` and offers one-click copy of the full Homebrew tap + Cask
+  install command.

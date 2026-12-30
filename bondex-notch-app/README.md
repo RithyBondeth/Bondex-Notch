@@ -90,14 +90,14 @@ it says:
 Then, from an up-to-date `main`:
 
 ```bash
-./scripts/release.sh 1.1.0 --notes notes.md
+./scripts/release.sh 1.3.0 --notes notes.md
 ```
 
 It refuses to run on a dirty tree, an existing or older version, failing
 tests, an ad-hoc signature, or a keychain key that doesn't match the committed
 one. Then it builds the universal DMG into `build/release/` (never touching
 `build/Bondex Notch.app`), signs it and the appcast, renders a matching
-Homebrew Cask via `scripts/generate-cask.sh`, tags `v1.1.0` and creates
+Homebrew Cask via `scripts/generate-cask.sh`, tags `v1.3.0` and creates
 the GitHub release. `--dry-run` does everything but the tag and the release.
 To update the repository's tap after releasing, copy
 `build/release/bondex-notch.rb` to `../Casks/bondex-notch.rb`.
@@ -207,16 +207,23 @@ size while you are looking at it. The cap is applied by `HeightCap`, because a
 `.frame(maxHeight:)` grows to its maximum whenever it is offered more.
 
 Switching tabs slides the new widget in from the side of the strip it was picked
-from, and the selection pill slides between chips. Every label uses the five-step
-`Theme.TextSize` scale, list rows share `notchRow()`, and radii come from
-`Theme.Radius`, so widgets read as one surface rather than eleven.
+from inside a full-width recessed dark-glass tab tray whose frosted-glass
+selection pill glides between items (with hover-expanding labels and live status
+dots). Beneath the active widget, an **Inline Live Notch Switcher** lets you pin
+or return to `Auto` across Playing, Agents, Focus, Buddy, and Live peeks without
+opening Settings. Every label uses the five-step `Theme.TextSize` scale, list
+rows share `notchRow()`, and radii come from `Theme.Radius`, so widgets read as
+one cohesive Liquid Glass surface.
 
 ### Agent activity
 
-While a coding agent is working, the peek shows its mark on one side of the notch
-and how long it has been working on the other. What it is doing is one hover
-away: expanding the panel puts an agent card at the top of Home with a row per
-agent — status, project, model and the same clock.
+While a coding agent is working, the peek hugs the hardware notch with its
+official logo orb on the leading wing and how long it has been working on the
+trailing wing. When multiple agents work at once, the leading wing compresses
+into a clean overlapping logo stack (capped at 3) paired with a single-line
+active count (e.g. `3 active`) — widening on demand only when an agent triggers
+`Needs you`. Expanding the panel puts an agent card at the top of Home with a
+row per active session — status, project, model pill, and live timer.
 
 That split is deliberate. Status used to be crammed into the strip beside the
 notch, where it — the only part that changes every few seconds — was the first
@@ -367,26 +374,12 @@ blinking out.
 The orb is Core Animation, not SwiftUI, for the reason in *Keeping it cheap* —
 it is on screen for the entire length of a run.
 
-The marks inside it are geometry, not image assets, which is why this project
-still ships no image files. A mark drawn as a path scales without a set of
-`@2x`/`@3x` exports and is tinted by *fill* rather than by compositing — which
-matters on a near-black panel, where anything with a baked-in background shows as
-a pale rectangle around the glyph. Claude's is a grid of strings because it *is*
-a grid; the rest are curves, and the ones that are drawn as lines are stroked
-into outlines at build time so every renderer has one thing to draw and one place
-to set a colour.
-
-They are simplified rather than traced. The glyph is about 13pt across, so detail
-below roughly half a point is not resolvable and costs path complexity for
-nothing; what has to survive is the silhouette, because that is what makes a mark
-recognisable at a glance. Claude's grid is the one place this bites in the other
-direction — at that size a cell is under a point and the eyes are a single cell,
-so cells are drawn at exactly one cell with no overlap: dilating each one to hide
-seams instead closes the gaps that are the eyes.
-
-Geometry has no compile-time proof that it looks like anything, so
-`--render-previews` writes an `agent-marks` sheet of every mark. That is the only
-way to check the artwork — and no ordinary session has five agents running.
+The official brand logos for all 7 built-in agents (Claude Code, Codex,
+Antigravity, Cursor, Gemini CLI, OpenCode, and Ollama) are bundled under
+`Resources/AgentLogos/` and cached through `AgentLogoStore`, with clean vector
+fallback silhouettes (`AgentMarks`) when an unknown custom agent reports in.
+`--render-previews` writes an `agent-marks` sheet of every mark for quick visual
+review.
 
 Process discovery is still here, but only to answer "is this agent installed",
 which is what lets Settings show setup instructions for the agents you use and
@@ -460,21 +453,38 @@ identical totals, for a 719 KB file. A cache written by a different build or for
 different log folders is ignored and rebuilt, and turning the Agents tab off
 deletes it.
 
-### Customization
+### Customization, Liquid Glass & Floating Island
 
 Appearance settings apply live and persist as part of the version-tolerant
-preferences blob. Users can choose a preset or custom accent, pure-black,
-gradient, or accent-tinted panel treatment, panel width, opacity, bottom-corner
-and top-flare geometry, rim and shadow strength, and animation speed. Widget
-settings also control which tabs exist and their left-to-right order. New
-installs start with Home, Agents, Capture, Music, Clipboard and Shelf; System,
-Live, Files, Activity and Shortcuts are one toggle away. CPU,
-memory, battery, and network throughput live together in a dedicated System tab;
-an optional compact summary can also be shown on Home. The AppKit window always
-reserves the maximum footprint, so changing the width or shape does not resize
-the window or interrupt the panel animation.
+preferences blob. Users can choose a preset or custom accent, four panel
+materials (**Liquid Glass** with live behind-window vibrancy, Soft Gradient,
+Accent Tint, and Pure Black), **Hardware Notch** vs. detached **Floating
+Island** capsule silhouette, panel width, opacity, bottom-corner and top-flare
+geometry (rendered by continuous G2 cubic Bézier `NotchShape`), rim and shadow
+strength, and animation speed. Widget settings also control which tabs exist and
+their left-to-right order. New installs start with Home, Agents, Capture, Music,
+Clipboard and Shelf; System, Live, Files, Activity, Buddy, and Shortcuts are one
+toggle away.
 
-The full System widget includes a compact device-battery panel for the Mac and
+### System controls, Bluetooth & Camera Mirror
+
+CPU, memory, battery, and network throughput live together in the System tab
+with rolling sparkline graphs, paired with interactive hardware controls:
+
+- **Audio output & microphone input strips:** Event-driven CoreAudio sliders and
+  device pickers for switching speakers/AirPods/DACs, adjusting volume, selecting
+  the active microphone, and toggling system mic mute.
+- **Display brightness slider:** Interactive brightness adjustment directly
+  inside System, alongside the event-driven Dynamic-Island brightness HUD.
+- **Bluetooth drawer, Focus DND & Keep Awake:** Quick-toggle tiles at the top of
+  System with an expandable paired Bluetooth device list (`BluetoothService`) to
+  connect or disconnect headphones and accessories without opening System
+  Settings.
+- **Pre-meeting Camera Mirror (`CameraMirrorCard`):** A quick camera toggle in
+  the expanded notch header opens a live mirrored preview inside the notch so
+  you can check framing and lighting before joining a call.
+
+The full System widget also includes a compact device-battery panel for the Mac and
 connected accessories that publish battery levels through IORegistry, including
 supported keyboards, mice, trackpads, and headphones. Charging devices use a
 green bolt treatment, low devices use a warm warning colour, and every value has a VoiceOver

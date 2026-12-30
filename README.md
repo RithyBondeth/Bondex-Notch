@@ -2,14 +2,16 @@
 
 # Bondex Notch
 
-**A free, open-source macOS utility that turns the display notch into a live, Dynamic Island-style surface, plus the website that distributes it.**
+**A free, open-source macOS utility that turns the display notch into a live Liquid Glass & Floating Island surface, plus the interactive website that distributes it.**
 
-![Swift](https://img.shields.io/badge/Swift-F05138?style=for-the-badge&logo=swift&logoColor=white)
+[![Release](https://img.shields.io/github/v/release/RithyBondeth/Bondex-Notch?style=for-the-badge&color=3CC1F6&label=Release)](https://github.com/RithyBondeth/Bondex-Notch/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-6FE3B0?style=for-the-badge)](LICENSE)
+![Swift 6](https://img.shields.io/badge/Swift_6-F05138?style=for-the-badge&logo=swift&logoColor=white)
 ![SwiftUI](https://img.shields.io/badge/SwiftUI-0D96F6?style=for-the-badge&logo=swift&logoColor=white)
-![macOS](https://img.shields.io/badge/macOS-000000?style=for-the-badge&logo=apple&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
-![Next.js](https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)
-![React](https://img.shields.io/badge/React-61DAFB?style=for-the-badge&logo=react&logoColor=white)
+![macOS 14+](https://img.shields.io/badge/macOS_14+-000000?style=for-the-badge&logo=apple&logoColor=white)
+![Next.js 16](https://img.shields.io/badge/Next.js_16-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)
+
+[Website](https://bondex-notch.bondeth.site) · [Download Latest (.dmg)](https://github.com/RithyBondeth/Bondex-Notch/releases/latest) · [Install via Homebrew](#install-with-homebrew)
 
 </div>
 
@@ -20,14 +22,14 @@
 ## Product preview
 
 <p align="center">
-  <img src="docs/product-images/hero.png" alt="Bondex Notch — Music, activities, and everyday tools—one glance away." width="100%">
+  <img src="docs/product-images/hero.png" alt="Bondex Notch v1.3 — Liquid Glass notch & Floating Island for 7 AI agents, music, hardware controls, and daily tools." width="100%">
 </p>
 
 <table>
 <tr>
-  <td width="33%"><img src="docs/product-images/feature-01.png" alt="Know what’s happening. — A live view of music, downloads, meetings, and your Mac’s activity." width="100%"></td>
-  <td width="33%"><img src="docs/product-images/feature-02.png" alt="Keep your music within reach. — Control playback from Music, Spotify, and browser audio tabs." width="100%"></td>
-  <td width="33%"><img src="docs/product-images/feature-03.png" alt="Small tools. Less switching. — Bring temporary files and system information closer to what you’re doing." width="100%"></td>
+  <td width="33%"><img src="docs/product-images/feature-01.png" alt="Know what’s happening. — Live AI agents, music playback, focus timers, and an inline compact notch switcher in one view." width="100%"></td>
+  <td width="33%"><img src="docs/product-images/feature-02.png" alt="Every agent, one glance. — Follow 7 AI coding agents with live session clocks, rate limits, and 100% local spend tracking." width="100%"></td>
+  <td width="33%"><img src="docs/product-images/feature-03.png" alt="System controls. Zero switching. — Sparklines, Bluetooth, Focus DND, audio & mic routing, display brightness, and device batteries." width="100%"></td>
 </tr>
 </table>
 
@@ -35,49 +37,47 @@
 
 ## Overview
 
-Bondex Notch turns the MacBook display notch into a live view of what your Mac is doing: music, downloads, system status, meetings, AI coding-agent activity, and a drag-and-drop shelf. It runs as a menu-bar agent with no Dock icon, never steals focus, and lets clicks pass through to the apps underneath.
+Bondex Notch turns your MacBook's display notch — or a detached **Floating Island** capsule on external monitors — into a calm, Liquid Glass control surface for what your Mac is doing: AI coding agents, music playback, hardware controls, downloads, meetings, camera mirror, wellness nudges, and a drag-and-drop shelf. It runs as a lightweight menu-bar agent (`LSUIElement`) with no Dock icon, never steals focus, and passes clicks straight through to the apps underneath.
 
-This repository contains both the native app and its website:
+This repository contains the native app, its Homebrew Cask tap, and its interactive marketing site:
 
-| Directory                               | Contents                                                                            |
-| --------------------------------------- | ----------------------------------------------------------------------------------- |
-| [`bondex-notch-app`](bondex-notch-app/) | The macOS app: Swift 6, SwiftUI, AppKit, with Sparkle for updates                   |
-| [`bondex-notch-web`](bondex-notch-web/) | The website and download page: Next.js 16, React 19, TypeScript, deployed on Vercel |
-| [`Casks`](Casks/)                       | Homebrew Cask formula for installing Bondex Notch via `brew`                        |
-| [`docs`](docs/)                         | The original project proposal                                                       |
+| Directory                               | Contents                                                                                                 |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| [`bondex-notch-app`](bondex-notch-app/) | Native macOS app: Swift 6 (strict concurrency), SwiftUI, AppKit, and Sparkle EdDSA-signed updates        |
+| [`bondex-notch-web`](bondex-notch-web/) | Interactive website & download hub: Next.js 16, React 19, TypeScript, WebGL Liquid Silk wallpaper, Vercel |
+| [`Casks`](Casks/)                       | Homebrew Cask tap (`Casks/bondex-notch.rb`) for one-command installation and upgrades via `brew`         |
+| [`docs`](docs/)                         | Product artwork kit (`docs/product-images/`) and original project proposal                               |
 
 ## Features
 
-- **Now playing & audio controls:** controls, interactive timeline scrubbing for Music, Spotify, and browser audio tabs, plus an inline system volume slider and audio output device switcher (AirPods, speakers, DACs).
-- **Live activities:** downloads and custom-folder file activity, focus timers, Keep Awake (display sleep prevention), upcoming calendar meetings with calendar filtering and an expandable today's agenda (with join links across major providers), and device battery levels.
-- **Wellness Buddy:** gentle posture, hydration, and break reminders with a notch mascot and daily goals.
-- **System metrics** and an event-driven custom system HUD.
-- **Drag-and-drop shelf** for holding files temporarily, with Quick Look preview, direct AirDrop, macOS Share Sheet, and copy-path actions.
-- **Clipboard history** and **Quick Capture** with optional on-device Apple Intelligence tags and action items.
-- **Command palette** with global hotkeys and custom quick actions (apps, websites, Apple Shortcuts, Keep Awake, and widget toggles).
-- **AI agent activity:** multi-session live status, click-to-focus terminal/IDE jumping, "Needs you" alerts, and local token/spend tracking for Claude Code, Codex, and Antigravity.
-- **Privacy indicators** for camera and microphone activity (event-driven, no camera/mic permissions required).
-- **Smart profiles,** App Intents and Shortcuts support, clickable notifications, and an onboarding flow.
-- **Signed automatic updates** through Sparkle (EdDSA-verified, opt-in).
-- **Universal build** that runs natively on Apple Silicon and Intel Macs.
+- **Liquid Glass & Floating Island:** Four live panel styles (Liquid Glass with behind-window vibrancy, Soft Gradient, Accent Tint, and Pure Black) drawn with continuous G2 cubic Bézier `NotchShape` geometry — attached seamlessly to a MacBook hardware bezel or detached as a Floating Island capsule on external displays.
+- **Redesigned notch UI & Inline Live Notch Switcher:** Full-width recessed dark-glass tab tray with hover-expanding labels, live status badges, and an inline bottom switcher to toggle directly between Playing, Agents, Focus, Buddy, and Live peeks without leaving the notch.
+- **7 AI coding agents & local usage dashboard:** Live multi-session tracking with official brand logos, overlapping multi-agent compact peek stacks (`3 active`), click-to-focus terminal/IDE jumping, **"Needs you"** alerts, auto-synced hooks, and 100% on-device rate-limit & API-value spend analytics for **Claude Code**, **Codex**, and **Antigravity** (plus live presence & hooks for **Cursor**, **Gemini CLI**, **OpenCode**, and **Ollama**).
+- **Interactive hardware controls & Dynamic-Island HUDs:** Event-driven HUD readouts beside the notch for volume, mute, display brightness, keyboard backlight, battery/charging, Bluetooth, Focus DND, Caps Lock, Keep Awake, and microphone mute — plus full inline sliders, **audio output & microphone input switchers**, a **Bluetooth device drawer**, and live CPU/Memory/Battery/Network sparklines + connected accessory batteries in System.
+- **Pre-meeting Camera Mirror:** Toggle a quick live camera check directly inside the notch before joining calls.
+- **Now Playing & zero-setup browser media:** Interactive timeline scrubbing, artwork-tinted ambient glow, and inline volume/output routing for Apple Music, Spotify, and browser audio tabs — with automatic zero-setup CoreAudio detection plus an optional bundled **Companion Browser Extension** (Native Messaging) for Dia, Chrome, Arc, Brave, Edge, and Firefox.
+- **Drag-and-drop Shelf, Clipboard History & Quick Capture:** Persistent file shelf with **Quick Look**, direct **AirDrop**, Share Sheet, and Copy Path; memory-only privacy-first clipboard history with UTM stripping; and keyboard-first Quick Capture (`⌃⌥ C`) with optional on-device Apple Intelligence tagging and action items.
+- **Focus timers, Calendar meetings & Wellness Buddy:** Restart-safe focus timer with CLI/Shortcut control, opt-in upcoming meeting alerts with one-click Join links across major providers, Keep Awake presets, and a gentle posture/hydration/break companion.
+- **Command Palette, Shortcuts & Smart Profiles:** Global permission-free shortcuts (`⌃⌥ Space`, `⌃⌥ C`, `⌃⌥ P`), customizable quick actions, Apple Shortcuts App Intents, and automatic display/app/focus profiles.
+- **Privacy indicators & signed automatic updates:** Event-driven camera/microphone indicators (zero camera/mic permissions required), Sparkle EdDSA-verified auto-updates, and a universal Apple Silicon + Intel build.
 
 ## Tech Stack
 
-| Area           | Technology                                            |
-| -------------- | ----------------------------------------------------- |
-| App            | Swift 6, SwiftUI, AppKit, Swift Package Manager       |
-| Updates        | Sparkle (signed appcast and EdDSA-verified downloads) |
-| Website        | Next.js 16, React 19, TypeScript                      |
-| Testing        | XCTest (`swift test`), Playwright                     |
-| CI and hosting | GitHub Actions, GitHub Releases, Vercel               |
+| Area           | Technology                                                        |
+| -------------- | ----------------------------------------------------------------- |
+| App            | Swift 6, SwiftUI, AppKit, CoreAudio, IOKit, Swift Package Manager |
+| Updates        | Sparkle (EdDSA-signed appcast and update enclosures)              |
+| Distribution   | GitHub Releases (`.dmg`), Homebrew Cask tap (`Casks/`)            |
+| Website        | Next.js 16, React 19, TypeScript, WebGL shader, Playwright        |
+| Testing & CI   | XCTest (`swift test`), Playwright E2E, GitHub Actions, Vercel     |
 
 ## Getting Started
 
 ### Prerequisites
 
-- macOS 14 or later
-- Xcode 16 or later
-- Node.js and npm (for the website)
+- macOS 14 Sonoma or later (Apple Silicon or Intel)
+- Xcode 16 or later (for building the app from source)
+- Node.js and npm (for running the website)
 
 ### Install with Homebrew
 
@@ -86,7 +86,17 @@ brew tap rithybondeth/bondex-notch https://github.com/RithyBondeth/Bondex-Notch
 brew install --cask rithybondeth/bondex-notch/bondex-notch
 ```
 
-### Build the App
+To upgrade an existing Homebrew install to the latest release:
+
+```bash
+brew upgrade --cask bondex-notch
+```
+
+### Manual Download
+
+Download **`Bondex.Notch.dmg`** from the [latest GitHub Release](https://github.com/RithyBondeth/Bondex-Notch/releases/latest) (or via [bondex-notch.bondeth.site/download](https://bondex-notch.bondeth.site/download/)), open it, and drag **Bondex Notch** into **Applications**.
+
+### Build the App from Source
 
 ```bash
 git clone https://github.com/RithyBondeth/Bondex-Notch.git
@@ -95,12 +105,12 @@ cd Bondex-Notch/bondex-notch-app
 open "build/Bondex Notch.app"
 ```
 
-| Command                                           | Description                                                   |
-| ------------------------------------------------- | ------------------------------------------------------------- |
-| `./scripts/build-app.sh debug`                    | Faster build for the current Mac only                         |
-| `./scripts/build-dmg.sh`                          | Package a universal `.dmg` installer                          |
-| `swift test`                                      | Run the Swift 6 test suite                                    |
-| `./scripts/release.sh <version> --notes notes.md` | Sign, tag, generate the Homebrew Cask, and publish a release  |
+| Command                                           | Description                                                  |
+| ------------------------------------------------- | ------------------------------------------------------------ |
+| `./scripts/build-app.sh debug`                    | Faster build for the current Mac architecture only           |
+| `./scripts/build-dmg.sh`                          | Package a universal `.dmg` installer                         |
+| `swift test`                                      | Run the Swift 6 unit test suite                              |
+| `./scripts/release.sh <version> --notes notes.md` | Test, sign, tag, generate Homebrew Cask, and publish release |
 
 ### Run the Website
 
@@ -117,28 +127,28 @@ Open [http://localhost:4173](http://localhost:4173).
 
 - **Media is read from the playing app itself,** because macOS has no public system-wide Now Playing API. For browsers, Bondex automatically detects playing tabs with zero setup (via CoreAudio output detection + JS-free tab titles), and includes an optional one-time **Companion Browser Extension** (Native Messaging) in Settings › Widgets › Media for permanent artwork, scrubbing, and playback controls across Dia, Chrome, Arc, Brave, Edge, and Firefox without launch flags.
 - **The Activity widget** is a feed of events Bondex observes itself. No Mac app can read other applications' notifications.
-- **First install** of a build without an Apple Developer ID needs **Open Anyway** in Privacy & Security.
+- **First install** of a build signed with the local release certificate (not yet Apple-notarized) needs **Open Anyway** once in **System Settings → Privacy & Security** (or `xattr -dr com.apple.quarantine "/Applications/Bondex Notch.app"`).
 
-See the [app README](bondex-notch-app/README.md) for architecture details, release signing, and update internals.
+See the [app README](bondex-notch-app/README.md) for architecture details, release signing, and update internals, or the [web README](bondex-notch-web/README.md) for the interactive landing page and WebGL wallpaper.
 
 ## Project Structure
 
 ```text
 Bondex-Notch/
-├── .github/workflows/  # App CI (macOS Swift 6) and Web CI (Next.js + Playwright)
-├── Casks/              # Homebrew Cask formula (bondex-notch.rb)
+├── .github/workflows/       # App CI (macOS Swift 6) and Web CI (Next.js + Playwright)
+├── Casks/                   # Homebrew Cask formula (bondex-notch.rb)
 ├── bondex-notch-app/
 │   ├── Sources/BondexNotch/
-│   │   ├── App/        # Entry point, delegate, composition root, menu bar
-│   │   ├── Window/     # NSPanel, geometry, pointer tracking, panel state machine
-│   │   ├── Model/      # Preferences, events, wellness buddy, state
-│   │   ├── Services/   # Now playing, metrics, files, shelf, clipboard, agents, calendar, buddy
-│   │   ├── Views/      # Notch silhouette, widgets, settings, command palette
-│   │   └── Support/    # Theme, motion, logging, preview renderer
-│   ├── Resources/      # Info.plist, entitlements, Sparkle keys, app icon
-│   └── scripts/        # Build, DMG, Cask generator, and release scripts
-├── bondex-notch-web/   # Next.js website and download page
-└── docs/               # Project proposal
+│   │   ├── App/             # Entry point, delegate, composition root, CLI hooks, menu bar
+│   │   ├── Window/          # NSPanel, geometry, gesture interpreter, panel state machine
+│   │   ├── Model/           # Preferences, events, wellness buddy, agent usage, state
+│   │   ├── Services/        # Now playing, audio routing, Bluetooth, camera mirror, metrics, agents
+│   │   ├── Views/           # NotchShape, Liquid Glass & Floating Island, 12 widgets, settings, palette
+│   │   └── Support/         # Theme, motion, haptics, logo store, logging, preview renderer
+│   ├── Resources/           # Info.plist, entitlements, Sparkle keys, AgentLogos, BrowserExtension, icon
+│   └── scripts/             # Build, DMG, Cask generator, signing setup, and release scripts
+├── bondex-notch-web/        # Interactive Next.js 16 website, live notch simulator & download page
+└── docs/                    # Product preview artwork kit (docs/product-images/) & project proposal
 ```
 
 ## Author
