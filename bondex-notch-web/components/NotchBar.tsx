@@ -7,6 +7,7 @@ import { buildNotchPath } from '@/components/panel/notchPath';
 
 const links = [
   { href: '/#showcase', label: 'Tour' },
+  { href: '/#themes', label: 'Themes' },
   { href: '/#features', label: 'Features' },
   { href: '/#pricing', label: 'Free' },
   { href: '/#faq', label: 'FAQ' },

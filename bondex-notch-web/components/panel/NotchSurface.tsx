@@ -7,10 +7,11 @@ import BuddyMascot from './BuddyMascot';
 import { PrivacyMarks } from './HardwareControls';
 import { AgentLogoStack, AgentOrb } from './marks';
 import {
-  type PrivacyActivityState, type SystemHUDPresentation,
+  type PrivacyActivityState, type SystemHUDPresentation, type ThemeCardStyle,
   agentTint, buddyDuration, clockString, privacyLabel, systemHUDShowsRail, systemHUDTint,
 } from './model';
 import { buildNotchPath } from './notchPath';
+import NotchThemeBackdrop from './NotchThemeBackdrop';
 import Sym from './Symbol';
 import { type Demo, type NotchEvent, type WorkingAgent, EVENT_KINDS } from './useDemo';
 
@@ -86,6 +87,20 @@ function peekGlowColor(demo: Demo, peek: Peek | null): string {
 
 const NOTCH_HEIGHT = 32;
 const FLARE_RADIUS = 11;
+
+function cardRadiiFor(cardStyle: ThemeCardStyle) {
+  switch (cardStyle) {
+    case 'pixelBlock': return { card: '3px', tray: '3px', tile: '2px' };
+    case 'chamferedHUD': return { card: '8px', tray: '7px', tile: '5px' };
+    case 'cyberCut': return { card: '9px', tray: '7px', tile: '5px' };
+    case 'tactical': return { card: '6px', tray: '7px', tile: '5px' };
+    case 'royalGem': return { card: '17px', tray: '15px', tile: '12px' };
+    case 'pillowySoft': return { card: '19px', tray: '15px', tile: '12px' };
+    case 'editorialLuxury': return { card: '11px', tray: '9px', tile: '7px' };
+    case 'crystalline': return { card: '15px', tray: '11px', tile: '8px' };
+    case 'standard': return { card: '13px', tray: '11px', tile: '8px' };
+  }
+}
 
 interface ShapeValues {
   w: number;
@@ -263,9 +278,14 @@ export default function NotchSurface({
   }, []);
 
   const { geom: mountGeom, bodyStyle: mountBodyStyle, clipStyle: mountClipStyle } = mountSnapshot;
-  const rimTint = shownState === 'peek' && peek ? peekGlowColor(demo, peek) : demo.ambientAccentHex;
+  const theme = demo.themeMeta;
+  const isCustomTheme = theme.id !== 'obsidian';
+  const radii = cardRadiiFor(theme.cardStyle);
+  const rimTint = shownState === 'peek' && peek
+    ? peekGlowColor(demo, peek)
+    : (isCustomTheme ? theme.accentHex : demo.ambientAccentHex);
   const isHud = shownState === 'peek' && peek?.kind === 'systemHUD';
-  const rimStrokeWidth = dropTargeted ? 1.8 : (isHud || demo.hasAttention ? 1.25 : 1.05);
+  const rimStrokeWidth = dropTargeted ? 1.8 : (isHud || demo.hasAttention ? 1.25 : (isCustomTheme ? 1.25 : 1.05));
 
   return (
     <div
@@ -274,13 +294,40 @@ export default function NotchSurface({
       data-state={shownState}
       data-style={demo.panelStyle}
       data-silhouette={demo.silhouette}
+      data-theme={theme.id}
+      data-surface-light={theme.isLight ? 'true' : undefined}
+      data-card-style={theme.cardStyle}
+      data-font-design={theme.fontDesign}
       data-attention={demo.hasAttention || undefined}
       data-hud={isHud ? 'true' : undefined}
       data-drop={dropTargeted || undefined}
       style={{
         '--accent': demo.accentHex,
-        '--ambient': demo.ambientAccentHex,
+        '--ambient': isCustomTheme ? theme.accentHex : demo.ambientAccentHex,
         '--rim-tint': rimTint,
+        '--theme-top': theme.panelTop,
+        '--theme-mid': theme.panelMid,
+        '--theme-bottom': theme.panelBottom,
+        '--theme-card-raised': theme.cardRaised,
+        '--theme-card-elevated': theme.cardElevated,
+        '--theme-card-floor': theme.cardFloor,
+        '--theme-tab-tray': theme.tabTray,
+        '--theme-secondary': theme.secondaryHex,
+        '--ap-card-radius': radii.card,
+        '--ap-tray-radius': radii.tray,
+        '--ap-tile-radius': radii.tile,
+        ...(isCustomTheme ? {
+          '--ap-primary': theme.primaryInk,
+          '--ap-secondary': theme.secondaryInk,
+          '--ap-tertiary': theme.isLight
+            ? `color-mix(in srgb, ${theme.secondaryInk} 78%, transparent)`
+            : `color-mix(in srgb, ${theme.secondaryInk} 74%, transparent)`,
+          '--ap-elevated': theme.cardElevated,
+          '--ap-raised': theme.cardRaised,
+          '--ap-hairline': theme.isLight
+            ? `color-mix(in srgb, ${theme.primaryInk} 14%, transparent)`
+            : `color-mix(in srgb, ${theme.secondaryHex} 24%, rgba(255,255,255,.12))`,
+        } : {}),
         ...rest.style,
       } as CSSProperties}
       onDragOver={onDropFiles ? (event) => { event.preventDefault(); setDropTargeted(true); } : undefined}
@@ -306,6 +353,7 @@ export default function NotchSurface({
           className="ap-surface__clip"
           style={mountClipStyle}
         >
+          <NotchThemeBackdrop theme={theme} expanded={shownState === 'expanded'} />
           <div className="ap-surface__peek" aria-hidden={shownState !== 'peek'}>
             {peek && <PeekContent demo={demo} peek={peek} width={currentPeekWidth} isFloating={isFloating} />}
           </div>

@@ -43,6 +43,418 @@ export const PANEL_STYLES: Array<{ id: PanelStyle; name: string; detail: string 
 
 export type NotchSilhouette = 'attached' | 'floating';
 
+/* ── Full-Notch Theme Styles · Theme.Style (all 14 styles) ── */
+
+export type ThemeStyleId =
+  | 'obsidian'
+  | 'titanium'
+  | 'pixelArcade'
+  | 'pixelPastel'
+  | 'pixelPocket'
+  | 'pixelKingdom'
+  | 'reactor'
+  | 'shadowKnight'
+  | 'cyberNeon'
+  | 'princess'
+  | 'sakura'
+  | 'roseGold'
+  | 'matcha'
+  | 'enchanted';
+
+export type ThemeCategoryId = 'minimal' | 'pixel' | 'hero' | 'royal' | 'cozy';
+
+export type ThemeCardStyle =
+  | 'standard'
+  | 'pixelBlock'
+  | 'chamferedHUD'
+  | 'tactical'
+  | 'cyberCut'
+  | 'royalGem'
+  | 'pillowySoft'
+  | 'editorialLuxury'
+  | 'crystalline';
+
+export interface ThemeStyleMeta {
+  id: ThemeStyleId;
+  name: string;
+  tagline: string;
+  category: ThemeCategoryId;
+  badge?: string;
+  isLight: boolean;
+  cardStyle: ThemeCardStyle;
+  fontDesign: 'default' | 'mono' | 'rounded' | 'serif';
+  accentHex: string;
+  secondaryHex: string;
+  defaultPanelStyle: PanelStyle;
+  defaultCornerRadius: number;
+  buddySkinName: string;
+  panelTop: string;
+  panelMid: string;
+  panelBottom: string;
+  cardRaised: string;
+  cardElevated: string;
+  cardFloor: string;
+  tabTray: string;
+  primaryInk: string;
+  secondaryInk: string;
+  keywords: string[];
+}
+
+export const THEME_CATEGORIES: Array<{ id: ThemeCategoryId; label: string }> = [
+  { id: 'minimal', label: 'Minimal & Pro' },
+  { id: 'pixel', label: 'Pixel & 8-Bit' },
+  { id: 'hero', label: 'Hero & Sci-Fi' },
+  { id: 'royal', label: 'Royal & Aesthetic' },
+  { id: 'cozy', label: 'Cozy & Nature' },
+];
+
+export const THEME_STYLES: ThemeStyleMeta[] = [
+  {
+    id: 'obsidian',
+    name: 'Classic Dark',
+    tagline: 'Original stealth black notch that melts into the bezel',
+    category: 'minimal',
+    badge: 'DEFAULT',
+    isLight: false,
+    cardStyle: 'standard',
+    fontDesign: 'default',
+    accentHex: '#c7ccd4',
+    secondaryHex: '#c7ccd4',
+    defaultPanelStyle: 'gradient',
+    defaultCornerRadius: 22,
+    buddySkinName: 'Classic Sprout',
+    panelTop: '#000000',
+    panelMid: '#000000',
+    panelBottom: '#020203',
+    cardRaised: '#131314',
+    cardElevated: '#0a0a0b',
+    cardFloor: '#060607',
+    tabTray: '#000000',
+    primaryInk: '#ffffff',
+    secondaryInk: 'rgba(200, 204, 214, 0.84)',
+    keywords: ['default', 'original', 'classic', 'dark', 'obsidian', 'minimal', 'black'],
+  },
+  {
+    id: 'titanium',
+    name: 'Titanium Silver',
+    tagline: 'Brushed CNC silver-titanium & machined bevels',
+    category: 'minimal',
+    isLight: true,
+    cardStyle: 'standard',
+    fontDesign: 'default',
+    accentHex: '#2f5fa8',
+    secondaryHex: '#7a91b3',
+    defaultPanelStyle: 'glass',
+    defaultCornerRadius: 19,
+    buddySkinName: 'Titanium Eucalyptus',
+    panelTop: '#e8edf3',
+    panelMid: '#dae1ea',
+    panelBottom: '#c9d2de',
+    cardRaised: '#fbfdff',
+    cardElevated: '#f1f5fa',
+    cardFloor: '#e5ecf3',
+    tabTray: '#b8c4d6',
+    primaryInk: '#141c29',
+    secondaryInk: '#404f66',
+    keywords: ['silver', 'titanium', 'apple', 'light', 'aluminum', 'pro'],
+  },
+  {
+    id: 'pixelArcade',
+    name: 'Pixel Arcade',
+    tagline: 'Midnight 8-bit arcade, CRT scanlines & retro sprites',
+    category: 'pixel',
+    badge: '8-BIT',
+    isLight: false,
+    cardStyle: 'pixelBlock',
+    fontDesign: 'mono',
+    accentHex: '#4cff9e',
+    secondaryHex: '#ffd93d',
+    defaultPanelStyle: 'gradient',
+    defaultCornerRadius: 10,
+    buddySkinName: '8-Bit Pixel Pet',
+    panelTop: '#151238',
+    panelMid: '#1b174b',
+    panelBottom: '#271e61',
+    cardRaised: '#2b2669',
+    cardElevated: '#1e1a4e',
+    cardFloor: '#141137',
+    tabTray: '#0b0a25',
+    primaryInk: '#f7fffa',
+    secondaryInk: '#c2d6ff',
+    keywords: ['pixel', 'retro', '8-bit', '8bit', 'arcade', 'game', 'crt'],
+  },
+  {
+    id: 'pixelPastel',
+    name: 'Pixel Pastel',
+    tagline: 'Kawaii pastel pixel clouds, rainbow & berry hearts',
+    category: 'pixel',
+    badge: '8-BIT',
+    isLight: true,
+    cardStyle: 'pixelBlock',
+    fontDesign: 'mono',
+    accentHex: '#e43d8e',
+    secondaryHex: '#38c4b0',
+    defaultPanelStyle: 'gradient',
+    defaultCornerRadius: 10,
+    buddySkinName: 'Pixel Pastel Bunny',
+    panelTop: '#ffeef9',
+    panelMid: '#f2eaff',
+    panelBottom: '#dff5ff',
+    cardRaised: '#fffdff',
+    cardElevated: '#fdf5fb',
+    cardFloor: '#f8ebf7',
+    tabTray: '#dbb8e0',
+    primaryInk: '#3d1a47',
+    secondaryInk: '#753d7a',
+    keywords: ['pixel', 'pastel', 'kawaii', 'cute', 'pink', '8-bit', 'bunny'],
+  },
+  {
+    id: 'pixelPocket',
+    name: 'Pixel Pocket',
+    tagline: 'Retro backlit dot-matrix LCD, D-pad & power LED',
+    category: 'pixel',
+    badge: '8-BIT',
+    isLight: true,
+    cardStyle: 'pixelBlock',
+    fontDesign: 'mono',
+    accentHex: '#2a6a38',
+    secondaryHex: '#708f33',
+    defaultPanelStyle: 'gradient',
+    defaultCornerRadius: 10,
+    buddySkinName: 'Pocket Pixel Dino',
+    panelTop: '#dee9b5',
+    panelMid: '#cedc9a',
+    panelBottom: '#bbcd85',
+    cardRaised: '#ecf3d1',
+    cardElevated: '#dfe9bb',
+    cardFloor: '#d0dda4',
+    tabTray: '#99b06b',
+    primaryInk: '#14331a',
+    secondaryInk: '#335c30',
+    keywords: ['pixel', 'pocket', 'gameboy', 'handheld', 'lcd', '8-bit', 'retro'],
+  },
+  {
+    id: 'pixelKingdom',
+    name: 'Pixel Kingdom',
+    tagline: '16-bit RPG quest gold, pixel castle & voxel meadow',
+    category: 'pixel',
+    badge: '16-BIT',
+    isLight: false,
+    cardStyle: 'pixelBlock',
+    fontDesign: 'mono',
+    accentHex: '#f5c942',
+    secondaryHex: '#4de38c',
+    defaultPanelStyle: 'gradient',
+    defaultCornerRadius: 10,
+    buddySkinName: 'Pixel Slime Knight',
+    panelTop: '#121d44',
+    panelMid: '#1b2c5e',
+    panelBottom: '#133741',
+    cardRaised: '#22376b',
+    cardElevated: '#182855',
+    cardFloor: '#101b3f',
+    tabTray: '#0b1432',
+    primaryInk: '#fcfaf0',
+    secondaryInk: '#c7dbfa',
+    keywords: ['pixel', 'kingdom', '16-bit', '16bit', 'rpg', 'castle', 'knight'],
+  },
+  {
+    id: 'reactor',
+    name: 'Reactor HUD',
+    tagline: 'Crimson-gold armor, Arc Reactor HUD & chamfer plates',
+    category: 'hero',
+    isLight: false,
+    cardStyle: 'chamferedHUD',
+    fontDesign: 'default',
+    accentHex: '#35e8ff',
+    secondaryHex: '#fac442',
+    defaultPanelStyle: 'glass',
+    defaultCornerRadius: 12,
+    buddySkinName: 'Reactor Droid',
+    panelTop: '#570b11',
+    panelMid: '#38080e',
+    panelBottom: '#1d0710',
+    cardRaised: '#2d131b',
+    cardElevated: '#1d0b12',
+    cardFloor: '#11070c',
+    tabTray: '#140508',
+    primaryInk: '#fffaf5',
+    secondaryInk: '#d6e0eb',
+    keywords: ['avenger', 'hero', 'iron', 'stark', 'hud', 'sci-fi', 'reactor'],
+  },
+  {
+    id: 'shadowKnight',
+    name: 'Shadow Knight',
+    tagline: '3D carbon-fiber stealth weave & signal-amber crest',
+    category: 'hero',
+    isLight: false,
+    cardStyle: 'tactical',
+    fontDesign: 'default',
+    accentHex: '#f5b82e',
+    secondaryHex: '#9eadc7',
+    defaultPanelStyle: 'gradient',
+    defaultCornerRadius: 12,
+    buddySkinName: 'Shadow Sentinel',
+    panelTop: '#1b1d22',
+    panelMid: '#121317',
+    panelBottom: '#0e0e11',
+    cardRaised: '#2a2c32',
+    cardElevated: '#1d1e23',
+    cardFloor: '#131417',
+    tabTray: '#08090c',
+    primaryInk: '#fafaff',
+    secondaryInk: '#c2c9d9',
+    keywords: ['knight', 'hero', 'stealth', 'carbon', 'amber', 'tactical'],
+  },
+  {
+    id: 'cyberNeon',
+    name: 'Cyber Neon',
+    tagline: 'Synthwave sunset grid, circuit traces & neon rim',
+    category: 'hero',
+    isLight: false,
+    cardStyle: 'cyberCut',
+    fontDesign: 'default',
+    accentHex: '#00f0ff',
+    secondaryHex: '#ff2999',
+    defaultPanelStyle: 'glass',
+    defaultCornerRadius: 13,
+    buddySkinName: 'Cyber Neon Bot',
+    panelTop: '#1d0b46',
+    panelMid: '#150836',
+    panelBottom: '#2f0b4e',
+    cardRaised: '#2b1757',
+    cardElevated: '#1b0d3c',
+    cardFloor: '#100727',
+    tabTray: '#0a031f',
+    primaryInk: '#f7fcff',
+    secondaryInk: '#d1c7f5',
+    keywords: ['cyber', 'neon', 'gamer', 'synthwave', 'cyberpunk', 'magenta'],
+  },
+  {
+    id: 'princess',
+    name: 'Starlight Princess',
+    tagline: 'Rose-pearl silk, royal gold tiara filigree & stars',
+    category: 'royal',
+    isLight: true,
+    cardStyle: 'royalGem',
+    fontDesign: 'rounded',
+    accentHex: '#d9368b',
+    secondaryHex: '#dba32e',
+    defaultPanelStyle: 'glass',
+    defaultCornerRadius: 28,
+    buddySkinName: 'Starlight Tiara',
+    panelTop: '#fde6f4',
+    panelMid: '#f7d2eb',
+    panelBottom: '#edc4e8',
+    cardRaised: '#fff9fd',
+    cardElevated: '#fdf0f8',
+    cardFloor: '#f7e4f2',
+    tabTray: '#dba3c9',
+    primaryInk: '#38122e',
+    secondaryInk: '#70335c',
+    keywords: ['princess', 'royal', 'crown', 'tiara', 'pink', 'pastel', 'fairy'],
+  },
+  {
+    id: 'sakura',
+    name: 'Sakura Dream',
+    tagline: 'Blossom branches, drifting petals & strawberry cream',
+    category: 'royal',
+    isLight: true,
+    cardStyle: 'pillowySoft',
+    fontDesign: 'rounded',
+    accentHex: '#e64c82',
+    secondaryHex: '#ff8fb5',
+    defaultPanelStyle: 'gradient',
+    defaultCornerRadius: 28,
+    buddySkinName: 'Sakura Kitty',
+    panelTop: '#ffeef4',
+    panelMid: '#fedde9',
+    panelBottom: '#fbcadc',
+    cardRaised: '#fffbfd',
+    cardElevated: '#fef3f7',
+    cardFloor: '#fce8ef',
+    tabTray: '#ebb3c7',
+    primaryInk: '#401a29',
+    secondaryInk: '#7a3d54',
+    keywords: ['sakura', 'blossom', 'pink', 'kawaii', 'pastel', 'anime'],
+  },
+  {
+    id: 'roseGold',
+    name: 'Champagne Rose',
+    tagline: 'Champagne marble silk, Art Deco rose-gold & serif',
+    category: 'royal',
+    isLight: true,
+    cardStyle: 'editorialLuxury',
+    fontDesign: 'serif',
+    accentHex: '#b66a52',
+    secondaryHex: '#cc9470',
+    defaultPanelStyle: 'glass',
+    defaultCornerRadius: 23,
+    buddySkinName: 'Champagne Blossom',
+    panelTop: '#faf3ee',
+    panelMid: '#f3e4dc',
+    panelBottom: '#e9d5c9',
+    cardRaised: '#fffcfa',
+    cardElevated: '#faf3ef',
+    cardFloor: '#f3e8e1',
+    tabTray: '#d1b8a8',
+    primaryInk: '#301f1a',
+    secondaryInk: '#6b4d40',
+    keywords: ['rose', 'gold', 'champagne', 'luxury', 'elegant', 'editorial'],
+  },
+  {
+    id: 'matcha',
+    name: 'Matcha Cream',
+    tagline: 'Kyoto oat-cream, bamboo leaves & golden kintsugi',
+    category: 'cozy',
+    isLight: true,
+    cardStyle: 'pillowySoft',
+    fontDesign: 'rounded',
+    accentHex: '#3a7b49',
+    secondaryHex: '#8fad70',
+    defaultPanelStyle: 'glass',
+    defaultCornerRadius: 26,
+    buddySkinName: 'Matcha Sprout',
+    panelTop: '#f4f6ea',
+    panelMid: '#e6efdb',
+    panelBottom: '#d4e4c8',
+    cardRaised: '#fdfef9',
+    cardElevated: '#f4f8ee',
+    cardFloor: '#e9f1e1',
+    tabTray: '#bdd1ad',
+    primaryInk: '#1c3021',
+    secondaryInk: '#47664d',
+    keywords: ['matcha', 'cafe', 'cozy', 'green', 'sage', 'cream', 'calm'],
+  },
+  {
+    id: 'enchanted',
+    name: 'Enchanted Forest',
+    tagline: 'Northern Lights emerald aurora, ferns & fireflies',
+    category: 'cozy',
+    isLight: false,
+    cardStyle: 'crystalline',
+    fontDesign: 'rounded',
+    accentHex: '#3ce8a5',
+    secondaryHex: '#fad66b',
+    defaultPanelStyle: 'glass',
+    defaultCornerRadius: 24,
+    buddySkinName: 'Enchanted Sprout',
+    panelTop: '#082d27',
+    panelMid: '#072321',
+    panelBottom: '#0d3a30',
+    cardRaised: '#164138',
+    cardElevated: '#0d2e28',
+    cardFloor: '#081d1a',
+    tabTray: '#041412',
+    primaryInk: '#f5fffa',
+    secondaryInk: '#b8e3d6',
+    keywords: ['forest', 'emerald', 'aurora', 'firefly', 'nature', 'magic'],
+  },
+];
+
+export const themeStyleMeta = (id: ThemeStyleId): ThemeStyleMeta =>
+  THEME_STYLES.find((item) => item.id === id) ?? THEME_STYLES[0];
+
 /* ── Live peek switcher · LivePeekSource ─────────────────── */
 
 export type LivePeekSource = 'media' | 'agent' | 'focus' | 'meeting' | 'buddy' | 'live';

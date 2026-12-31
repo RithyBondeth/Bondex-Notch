@@ -4,11 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type AccentId, type AgentId, type BluetoothAccessory, type Command, type CustomAction,
   type LivePeekSource, type NotchSilhouette, type PanelStyle, type PrivacyActivityState,
-  type ProfileId, type SystemHUDPresentation, type TabId, type UsageRange,
+  type ProfileId, type SystemHUDPresentation, type TabId, type ThemeStyleId, type UsageRange,
   AUDIO_INPUT_DEVICES, AUDIO_OUTPUT_DEVICES, BUDDY_GOALS, BUDDY_WATER_CREDIT, CAMERAS,
   CUSTOM_ACTIONS, INITIAL_BLUETOOTH_DEVICES, PANEL_STYLES, PROFILES, SETTINGS_PAGES,
-  TAB_ORDER, TABS, accentHex, actionSubtitle, actionSymbol, agentMeta, agentName,
-  buddyEnergy, clockString, searchCommands,
+  TAB_ORDER, TABS, THEME_STYLES, accentHex, actionSubtitle, actionSymbol, agentMeta, agentName,
+  buddyEnergy, clockString, searchCommands, themeStyleMeta,
 } from './model';
 
 /* Full client-side state machine mirroring NotchViewModel + AppEnvironment
@@ -92,6 +92,7 @@ export interface DemoSeed {
   build: boolean;
   meeting: boolean;
   initialTab?: TabId;
+  initialTheme?: ThemeStyleId;
   initialStyle?: PanelStyle;
   initialSilhouette?: NotchSilhouette;
   initialAccent?: AccentId;
@@ -216,7 +217,9 @@ export function useDemo(seed: DemoSeed) {
   const [tab, setTabState] = useState<TabId>(seed.initialTab ?? 'home');
   const [tabAdvances, setTabAdvances] = useState(true);
   const [disabledTabs, setDisabledTabs] = useState<Set<TabId>>(() => new Set());
-  const [accent, setAccent] = useState<AccentId>(seed.initialAccent ?? 'ocean');
+  const [themeStyle, setThemeStyleState] = useState<ThemeStyleId>(seed.initialTheme ?? 'obsidian');
+  const [accentOverride, setAccentOverride] = useState<boolean>(seed.initialTheme === undefined || seed.initialTheme === 'obsidian');
+  const [accent, setAccentState] = useState<AccentId>(seed.initialAccent ?? 'ocean');
   const [panelStyle, setPanelStyle] = useState<PanelStyle>(seed.initialStyle ?? 'glass');
   const [silhouette, setSilhouette] = useState<NotchSilhouette>(seed.initialSilhouette ?? 'attached');
   const [customWidth, setCustomWidth] = useState<number>(seed.initialPanelWidth ?? 540);
@@ -707,9 +710,32 @@ export function useDemo(seed: DemoSeed) {
   /* ── Tabs & Smart Profiles ── */
 
   const activeProfile = profile ? PROFILES.find((item) => item.id === profile) ?? null : null;
+  const themeMeta = themeStyleMeta(themeStyle);
   const effectiveAccent = activeProfile?.accent ?? accent;
+  const resolvedAccentHex = activeProfile
+    ? accentHex(activeProfile.accent)
+    : (themeStyle !== 'obsidian' && !accentOverride ? themeMeta.accentHex : accentHex(effectiveAccent));
   const effectiveStyle = activeProfile?.style ?? panelStyle;
   const effectiveWidth = activeProfile?.width ?? customWidth;
+
+  const setAccent = useCallback((next: AccentId) => {
+    setAccentOverride(true);
+    setAccentState(next);
+  }, []);
+
+  const setThemeStyle = useCallback((next: ThemeStyleId, announce = false) => {
+    const meta = themeStyleMeta(next);
+    setProfile(null);
+    setProfileMode('off');
+    setThemeStyleState(next);
+    setAccentOverride(false);
+    setPanelStyle(meta.defaultPanelStyle);
+    setCornerRadius(meta.defaultCornerRadius);
+    if (next === 'obsidian') {
+      setAccentState('graphite');
+    }
+    if (announce) showToast(`${meta.name} theme active`);
+  }, [showToast]);
 
   const tabs = useMemo(() => {
     const order = activeProfile ? activeProfile.order : TAB_ORDER;
@@ -904,6 +930,11 @@ export function useDemo(seed: DemoSeed) {
       () => { setProfile(null); setPanelStyle(styleItem.id); showToast(`${styleItem.name} enabled`); },
     ));
 
+    THEME_STYLES.forEach((themeItem, index) => add(
+      { id: `theme-${themeItem.id}`, title: `Switch theme to ${themeItem.name}`, subtitle: themeItem.tagline, symbol: 'sparkles', category: 'Theme', keywords: ['theme', 'style', themeItem.category, ...themeItem.keywords], priority: 14 + index },
+      () => setThemeStyle(themeItem.id, true),
+    ));
+
     if (isEnabled('buddy')) {
       add({ id: 'buddy-water', title: 'Log a glass of water', subtitle: `${buddy.glasses} of ${BUDDY_GOALS.water} today`, symbol: 'drop.fill', category: 'Action', keywords: ['drink', 'hydrate', 'buddy', 'wellness', 'glass'], priority: 12 },
         logWater);
@@ -965,7 +996,7 @@ export function useDemo(seed: DemoSeed) {
     setTab, perform, startFocus, toggleFocusRunning, buddy.glasses, buddy.breaks,
     logWater, takeBreak, cameraMirrorOpen, toggleCameraMirror, keepAwake.active,
     keepAwake.label, toggleKeepAwake, dndActive, toggleDnd, micMuted, toggleMicMute,
-    silhouette, selectProfile, showToast,
+    silhouette, selectProfile, setThemeStyle, showToast,
   ]);
 
   const results = useMemo(() => searchCommands(query, commandList) as Array<Command & { run: Run }>, [query, commandList]);
@@ -1003,7 +1034,7 @@ export function useDemo(seed: DemoSeed) {
   const hasAttention = agents.some((agent) => agent.attention);
   const ambientAccentHex = hasAttention
     ? '#ffb838'
-    : (music.playing && (shownTab === 'home' || shownTab === 'music') ? track.ambientHex : accentHex(effectiveAccent));
+    : (music.playing && (shownTab === 'home' || shownTab === 'music') ? track.ambientHex : resolvedAccentHex);
 
   const sampleIndex = Math.floor(tick / 2);
   const currentCpu = cpuHistory[cpuHistory.length - 1];
@@ -1015,7 +1046,8 @@ export function useDemo(seed: DemoSeed) {
     setRoot, tick, loadedAt,
     // panel & appearance
     tab: shownTab, setTab, tabAdvances, tabs, isEnabled,
-    accent: effectiveAccent, accentHex: accentHex(effectiveAccent), ambientAccentHex, setAccent,
+    themeStyle, themeMeta, setThemeStyle,
+    accent: effectiveAccent, accentHex: resolvedAccentHex, ambientAccentHex, setAccent,
     panelStyle: effectiveStyle, setPanelStyle,
     silhouette, setSilhouette,
     panelWidth: effectiveWidth, setCustomWidth,

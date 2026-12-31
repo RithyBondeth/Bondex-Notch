@@ -2,13 +2,23 @@
 
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { type DockAction, DesktopWidgets, Dock, Menubar } from './DesktopChrome';
-import { PANEL_STYLES } from './panel/model';
+import { PANEL_STYLES, type ThemeStyleId, themeStyleMeta } from './panel/model';
 import NotchSurface, { type SurfaceState, peekFor } from './panel/NotchSurface';
 import useFitZoom from './panel/useFitZoom';
 import { useDemo } from './panel/useDemo';
 
 const HOVER_DELAY = 170;
 const CLOSE_DELAY = 280;
+
+const HERO_THEME_PRESETS: ThemeStyleId[] = [
+  'obsidian',
+  'pixelArcade',
+  'pixelPastel',
+  'reactor',
+  'cyberNeon',
+  'princess',
+  'matcha',
+];
 
 /**
  * The hero stage: the real Bondex Notch running live on a mock MacBook desktop.
@@ -252,6 +262,34 @@ export default function NotchDemo() {
             >
               ⌃⌥P Palette
             </button>
+          </div>
+        </div>
+
+        <div className="stage-sim__group stage-sim__group--themes">
+          <span className="stage-sim__label">Theme Styles</span>
+          <div className="stage-sim__keys">
+            {HERO_THEME_PRESETS.map((id) => {
+              const item = themeStyleMeta(id);
+              const active = demo.themeStyle === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={`stage-sim__theme-btn${active ? ' is-active' : ''}`}
+                  style={{ '--swatch-a': item.panelTop, '--swatch-b': item.accentHex } as CSSProperties}
+                  onClick={() => {
+                    demo.setThemeStyle(id);
+                    expand(true);
+                  }}
+                >
+                  <i className="stage-sim__swatch" aria-hidden="true" />
+                  <span>{item.name}</span>
+                </button>
+              );
+            })}
+            <a className="stage-sim__more" href="#themes">
+              All 14 ↓
+            </a>
           </div>
         </div>
       </div>

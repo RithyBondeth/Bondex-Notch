@@ -3147,6 +3147,44 @@ html[data-motion-ready="true"] .state.is-visible .mini-wrap {
 .stage-sim__sep {
   display: none;
 }
+.stage-sim__group--themes {
+  width: 100%;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, .10);
+}
+.stage-sim__theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.stage-sim__swatch {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--swatch-a) 35%, var(--swatch-b) 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .36), 0 0 6px color-mix(in srgb, var(--swatch-b) 45%, transparent);
+}
+.stage-sim__more {
+  height: 27px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 8px;
+  border: 1px dashed rgba(126, 215, 255, .36);
+  background: rgba(60, 193, 246, .08);
+  color: rgba(182, 234, 255, .94);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background .16s var(--ease), border-color .16s var(--ease), transform .16s var(--ease);
+}
+.stage-sim__more:hover {
+  background: rgba(60, 193, 246, .20);
+  border-color: rgba(126, 215, 255, .72);
+  color: #fff;
+  transform: translateY(-1px);
+}
 
 /* Reworked Live Product Tour Showcases */
 .stories .story {
@@ -3211,9 +3249,9 @@ html[data-motion-ready="true"] .state.is-visible .mini-wrap {
 }
 .real-product--personalize {
   background:
-    radial-gradient(circle at 86% 6%, color-mix(in srgb, var(--demo-accent) 26%, transparent), transparent 40%),
-    radial-gradient(circle at 16% 88%, rgba(195, 207, 234, .18), transparent 44%),
-    linear-gradient(145deg, #1d4ed8, #1e429f 48%, #0f172a 100%);
+    radial-gradient(circle at 86% 6%, color-mix(in srgb, var(--demo-accent) 30%, transparent), transparent 44%),
+    radial-gradient(circle at 14% 90%, color-mix(in srgb, var(--demo-secondary, #c3cfea) 22%, transparent), transparent 46%),
+    linear-gradient(145deg, rgba(16, 24, 52, .97), rgba(8, 12, 26, .98));
 }
 
 .real-stage {
@@ -3284,7 +3322,7 @@ html[data-motion-ready="true"] .state.is-visible .mini-wrap {
   color: rgba(242, 246, 255, .78);
 }
 .real-controls button.is-active:not(.real-swatches button) {
-  color: #030b16;
+  color: var(--demo-accent-ink, #030b16);
   font-weight: 600;
 }
 .real-controls .real-swatches button {
@@ -3344,6 +3382,164 @@ html[data-motion-ready="true"] .state.is-visible .mini-wrap {
 }
 .real-range-field--swatches {
   align-items: flex-end;
+}
+
+/* Interactive 14-Theme Styles Gallery inside Product Tour */
+.theme-studio__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.theme-studio__cats,
+.theme-studio__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.real-controls .theme-studio__cats button,
+.real-controls .theme-studio__tabs button {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 9px;
+  border-radius: 7px;
+}
+.real-controls .theme-studio__tabs button {
+  background: rgba(255, 255, 255, .04);
+  border-color: rgba(255, 255, 255, .08);
+  color: rgba(242, 246, 255, .64);
+}
+.real-controls .theme-studio__tabs button.is-active:not(.real-swatches button) {
+  background: rgba(255, 255, 255, .94);
+  color: #060913;
+}
+
+.theme-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+}
+.real-controls button.theme-card {
+  min-height: 0;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, .11);
+  background: rgba(255, 255, 255, .045);
+  color: rgba(242, 246, 255, .86);
+  text-align: left;
+  transition: transform .16s var(--ease), border-color .16s var(--ease), background .16s var(--ease), box-shadow .16s var(--ease);
+}
+.real-controls button.theme-card:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--tc-accent) 60%, rgba(255, 255, 255, .3));
+  background: rgba(255, 255, 255, .08);
+}
+.real-controls button.theme-card.is-selected {
+  color: #fff;
+  border-color: var(--tc-accent);
+  background: color-mix(in srgb, var(--tc-accent) 18%, rgba(12, 16, 30, .9));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tc-accent) 52%, transparent), 0 6px 16px -6px color-mix(in srgb, var(--tc-accent) 55%, transparent);
+}
+.theme-card__preview {
+  position: relative;
+  height: 40px;
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-radius: 7px;
+  background: linear-gradient(155deg, var(--tc-top) 0%, var(--tc-mid) 52%, var(--tc-bottom) 100%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tc-secondary) 42%, rgba(255, 255, 255, .18));
+  overflow: hidden;
+}
+.theme-card__notch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.theme-card__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.theme-card__dot--a {
+  background: var(--tc-accent);
+  box-shadow: 0 0 5px var(--tc-accent);
+}
+.theme-card__dot--b {
+  background: var(--tc-secondary);
+}
+.theme-card__lens {
+  width: 18px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .42);
+}
+.theme-card__mini-cards {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 4px;
+}
+.theme-card__mini-card {
+  height: 15px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--tc-card) 86%, transparent);
+  box-shadow: inset 0 0 0 .6px color-mix(in srgb, var(--tc-secondary) 36%, transparent);
+}
+.theme-card__mini-card--accent {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--tc-accent) 34%, var(--tc-card)), var(--tc-card));
+}
+.theme-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+.theme-card__meta b {
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.theme-card__meta em {
+  flex: none;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: var(--tc-accent);
+  background: color-mix(in srgb, var(--tc-accent) 18%, rgba(0, 0, 0, .35));
+}
+
+.real-control-block--appearance-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.theme-studio__sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(96px, 1fr));
+  gap: 10px;
+  flex: 1 1 200px;
+}
+
+@media (max-width: 640px) {
+  .theme-gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* Interactive Floating Island toggle inside States section */

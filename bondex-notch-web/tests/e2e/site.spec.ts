@@ -190,6 +190,34 @@ test('landing page notch simulator supports full native app interactions with ze
   await heroNotch.getByRole('button', { name: /Command Palette/ }).click();
   await expect(heroNotch.getByRole('dialog', { name: 'Command Palette' })).toBeVisible();
 
+  // Switch full-notch theme styles live from the Hero simulator bar
+  await sim.getByRole('button', { name: 'Pixel Arcade' }).click();
+  await expect(heroNotch).toHaveAttribute('data-theme', 'pixelArcade');
+  await expect(heroNotch).toHaveAttribute('data-card-style', 'pixelBlock');
+
+  await sim.getByRole('button', { name: 'Starlight Princess' }).click();
+  await expect(heroNotch).toHaveAttribute('data-theme', 'princess');
+  await expect(heroNotch).toHaveAttribute('data-surface-light', 'true');
+
+  // Verify the dedicated 14-Theme Styles Studio in the Product Tour
+  const themeSection = page.locator('#themes');
+  const studioNotch = themeSection.getByLabel('Live Theme Styles studio notch preview');
+  await expect(studioNotch).toHaveAttribute('data-theme', 'pixelArcade');
+  await expect(themeSection.locator('.theme-card')).toHaveCount(14);
+
+  // Filter to the 4-theme Pixel & 8-Bit collection
+  await themeSection.getByRole('tab', { name: 'Pixel' }).click();
+  await expect(themeSection.locator('.theme-card')).toHaveCount(4);
+
+  // Switch back to All and test a luminous light theme & Hero theme live
+  await themeSection.getByRole('tab', { name: 'All (14)' }).click();
+  await themeSection.getByRole('button', { name: 'Sakura Dream' }).click();
+  await expect(studioNotch).toHaveAttribute('data-theme', 'sakura');
+  await expect(studioNotch).toHaveAttribute('data-surface-light', 'true');
+
+  await themeSection.getByRole('button', { name: 'Reactor HUD' }).click();
+  await expect(studioNotch).toHaveAttribute('data-theme', 'reactor');
+
   expect(errors).toEqual([]);
 });
 

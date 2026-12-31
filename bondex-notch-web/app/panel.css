@@ -5,7 +5,6 @@
    AudioInputStrip.swift, and CameraMirrorCard.swift.
    ============================================================ */
 
-.ap,
 .ap-surface {
   --ap-primary: #fff;
   --ap-secondary: rgba(255, 255, 255, .68);
@@ -13,6 +12,13 @@
   --ap-hairline: rgba(255, 255, 255, .15);
   --ap-elevated: #16171c;
   --ap-raised: #22242c;
+  --ap-card-radius: 13px;
+  --ap-tray-radius: 11px;
+  --ap-tile-radius: 8px;
+}
+
+.ap,
+.ap-surface {
   --ap-attention: #ffb838;
   --ap-warning: #fa5959;
   --ap-charging: #4cd68a;
@@ -20,6 +26,7 @@
   --ap-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
   --ap-rounded: ui-rounded, "SF Pro Rounded", var(--ap-font);
   --ap-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --ap-serif: ui-serif, Georgia, "New York", serif;
   --ap-panel-ease: cubic-bezier(.28, 1.24, .52, 1);
   --ap-content-ease: cubic-bezier(.22, 1, .36, 1);
   --ap-tab-ease: cubic-bezier(.25, 1.15, .45, 1);
@@ -143,7 +150,7 @@
   display: flex;
   align-items: center;
   gap: 3px;
-  border-radius: 11px;
+  border-radius: var(--ap-tray-radius);
   background: linear-gradient(180deg, rgba(0, 0, 0, .48) 0%, rgba(255, 255, 255, .028) 48%, rgba(255, 255, 255, .055) 100%);
   box-shadow:
     inset 0 .75px 0 rgba(255, 255, 255, .05),
@@ -158,7 +165,7 @@
   top: 3px;
   bottom: 3px;
   left: 0;
-  border-radius: 8px;
+  border-radius: var(--ap-tile-radius);
   background: linear-gradient(180deg, rgba(255, 255, 255, .14) 0%, color-mix(in srgb, var(--accent) 22%, transparent) 26%, color-mix(in srgb, var(--accent) 10%, transparent) 100%);
   box-shadow:
     inset 0 .8px 0 rgba(255, 255, 255, .36),
@@ -318,7 +325,7 @@
   box-shadow: inset 0 0 0 .65px rgba(255, 255, 255, .16);
   transition: background .14s ease-out, color .14s ease-out;
 }
-.ap .ap-switcher__auto:hover:not(:disabled) { color: #fff; background: rgba(255, 255, 255, .14); }
+.ap .ap-switcher__auto:hover:not(:disabled) { color: var(--ap-primary); background: rgba(255, 255, 255, .14); }
 .ap .ap-switcher__auto.is-current,
 .ap .ap-switcher__auto:disabled {
   color: var(--ap-tertiary);
@@ -338,7 +345,7 @@
 /* ── Controls & Obsidian Cards ───────────────────────────── */
 
 .ap-button {
-  --tint: #fff;
+  --tint: var(--ap-primary);
   width: var(--size);
   height: var(--size);
   flex: none;
@@ -399,7 +406,7 @@
   position: relative;
   padding: 9.5px;
   border: .85px solid transparent;
-  border-radius: 13px;
+  border-radius: var(--ap-card-radius);
   background:
     linear-gradient(180deg, rgba(255, 255, 255, .05), transparent 28%) padding-box,
     linear-gradient(145deg, rgba(36, 38, 46, .82), rgba(22, 23, 28, .96) 50%, rgba(14, 15, 19, .98) 100%) padding-box,
@@ -2235,6 +2242,227 @@
 }
 
 .ap-peek__buddy { display: grid; place-items: center; width: 24px; height: 24px; }
+
+/* ── Full-Notch Theme Style Engine (14 Curated Styles) ──── */
+
+.ap-theme-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: .72;
+  transition: opacity .28s ease-out;
+}
+.ap-theme-backdrop.is-expanded { opacity: 1; }
+.ap-theme-backdrop__svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.ap-surface__peek,
+.ap-surface__panel { z-index: 1; }
+
+.ap-theme-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: -1px;
+  box-shadow: inset 0 0 0 .7px rgba(255, 255, 255, .35);
+}
+
+/* Custom dark & luminous light notch fills when a non-Classic theme is active */
+.ap-surface[data-theme]:not([data-theme="obsidian"]) .ap-surface__clip {
+  background: linear-gradient(180deg, var(--theme-top) 0%, var(--theme-mid) 48%, var(--theme-bottom) 100%);
+}
+.ap-surface[data-theme]:not([data-theme="obsidian"])[data-style="glass"] .ap-surface__clip {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--theme-top) 92%, transparent) 0%,
+    color-mix(in srgb, var(--theme-mid) 86%, transparent) 52%,
+    color-mix(in srgb, var(--theme-bottom) 84%, transparent) 100%
+  );
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+}
+.ap-surface[data-theme]:not([data-theme="obsidian"])[data-style="tinted"] .ap-surface__clip {
+  background: linear-gradient(
+    180deg,
+    var(--theme-top) 0%,
+    var(--theme-mid) 40%,
+    color-mix(in srgb, var(--accent) 22%, var(--theme-bottom)) 100%
+  );
+}
+.ap-surface[data-theme]:not([data-theme="obsidian"]) {
+  color: var(--ap-primary);
+}
+
+/* Theme typography personality */
+.ap-surface[data-font-design="mono"] .ap,
+.ap-surface[data-font-design="mono"] .ap-peek {
+  font-family: var(--ap-mono);
+  letter-spacing: -.02em;
+}
+.ap-surface[data-font-design="rounded"] .ap,
+.ap-surface[data-font-design="rounded"] .ap-peek {
+  font-family: var(--ap-rounded);
+}
+.ap-surface[data-font-design="serif"] .ap-card b,
+.ap-surface[data-font-design="serif"] .ap-tab__label {
+  font-family: var(--ap-serif);
+}
+
+/* Themed cards (dark custom themes + pixel/hero/royal/cozy geometries) */
+.ap-surface[data-theme]:not([data-theme="obsidian"]) .ap-card {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .07), transparent 32%) padding-box,
+    linear-gradient(145deg, color-mix(in srgb, var(--theme-card-raised) 92%, transparent), color-mix(in srgb, var(--theme-card-elevated) 96%, transparent) 52%, var(--theme-card-floor) 100%) padding-box,
+    linear-gradient(180deg, color-mix(in srgb, var(--theme-secondary) 48%, rgba(255, 255, 255, .22)), color-mix(in srgb, var(--theme-secondary) 16%, transparent) 100%) border-box;
+}
+.ap-surface[data-theme]:not([data-theme="obsidian"]) .ap-card--tinted {
+  background:
+    radial-gradient(circle 220px at 14% 14%, color-mix(in srgb, var(--card-tint, var(--accent)) 18%, transparent), transparent 72%) padding-box,
+    linear-gradient(145deg, color-mix(in srgb, var(--theme-card-raised) 94%, transparent), var(--theme-card-elevated) 55%, var(--theme-card-floor) 100%) padding-box,
+    linear-gradient(180deg, color-mix(in srgb, var(--card-tint, var(--accent)) 45%, var(--theme-secondary)), color-mix(in srgb, var(--theme-secondary) 18%, transparent) 100%) border-box;
+}
+.ap-surface[data-theme]:not([data-theme="obsidian"]) .ap-tabs {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--theme-tab-tray) 84%, transparent) 0%, color-mix(in srgb, var(--theme-tab-tray) 58%, transparent) 100%);
+  box-shadow: inset 0 0 0 .8px color-mix(in srgb, var(--theme-secondary) 32%, transparent);
+}
+.ap-surface[data-theme]:not([data-theme="obsidian"]) .ap-switcher {
+  border-radius: var(--ap-tray-radius);
+  background: color-mix(in srgb, var(--theme-tab-tray) 76%, transparent);
+  box-shadow: inset 0 0 0 .75px color-mix(in srgb, var(--theme-secondary) 28%, transparent);
+}
+.ap-surface[data-theme]:not([data-theme="obsidian"]) .ap-row {
+  border-radius: calc(var(--ap-card-radius) - 2px);
+  background: color-mix(in srgb, var(--theme-card-elevated) 88%, transparent);
+  box-shadow: inset 0 0 0 .7px color-mix(in srgb, var(--theme-secondary) 24%, transparent);
+}
+
+/* Pixel & 8-Bit crisp stepped borders */
+.ap-surface[data-card-style="pixelBlock"] .ap-card {
+  border-width: 1.5px;
+  box-shadow: 2px 2px 0 color-mix(in srgb, var(--theme-tab-tray) 85%, #000);
+}
+.ap-surface[data-card-style="pixelBlock"] .ap-button,
+.ap-surface[data-card-style="pixelBlock"] .ap-pill,
+.ap-surface[data-card-style="pixelBlock"] .ap-switcher__pill,
+.ap-surface[data-card-style="pixelBlock"] .ap-meter,
+.ap-surface[data-card-style="pixelBlock"] .ap-meter i {
+  border-radius: 3px;
+}
+
+/* Light-surface themes (Titanium, Pixel Pastel, Pixel Pocket, Princess, Sakura, Champagne Rose, Matcha) */
+.ap-surface[data-surface-light="true"] .ap-card {
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ap-primary) 11%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-media-card__blur img { opacity: .20; }
+.ap-surface[data-surface-light="true"] .ap-media-card__blur::after {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--theme-card-raised) 58%, transparent) 0%,
+    color-mix(in srgb, var(--theme-card-elevated) 76%, transparent) 52%,
+    color-mix(in srgb, var(--theme-card-floor) 88%, transparent) 100%
+  );
+}
+.ap-surface[data-surface-light="true"] .ap-tabs {
+  background: color-mix(in srgb, var(--theme-tab-tray) 54%, rgba(255, 255, 255, .36));
+  box-shadow:
+    inset 0 1px 2px color-mix(in srgb, var(--ap-primary) 10%, transparent),
+    inset 0 0 0 .8px color-mix(in srgb, var(--ap-primary) 12%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-tabs__pill {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .94) 0%, color-mix(in srgb, var(--accent) 14%, #fff) 100%);
+  box-shadow:
+    inset 0 0 0 .8px color-mix(in srgb, var(--accent) 38%, transparent),
+    0 2px 6px color-mix(in srgb, var(--ap-primary) 12%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-tab.is-hovered {
+  background: rgba(255, 255, 255, .52);
+  box-shadow: inset 0 0 0 .65px color-mix(in srgb, var(--ap-primary) 12%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-switcher {
+  background: color-mix(in srgb, var(--theme-tab-tray) 46%, rgba(255, 255, 255, .4));
+  box-shadow: inset 0 0 0 .7px color-mix(in srgb, var(--ap-primary) 12%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap .ap-switcher__pill {
+  background: rgba(255, 255, 255, .48);
+  box-shadow: inset 0 0 0 .65px color-mix(in srgb, var(--ap-primary) 10%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap .ap-switcher__pill.is-active {
+  background: rgba(255, 255, 255, .92);
+  box-shadow:
+    inset 0 0 0 .8px color-mix(in srgb, var(--pill-tint) 48%, transparent),
+    0 1px 4px color-mix(in srgb, var(--ap-primary) 12%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap .ap-switcher__auto {
+  background: rgba(255, 255, 255, .58);
+  box-shadow: inset 0 0 0 .65px color-mix(in srgb, var(--ap-primary) 14%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-button:not(.is-prominent) {
+  --tint: var(--ap-primary);
+  background: color-mix(in srgb, var(--ap-primary) 8%, rgba(255, 255, 255, .52));
+  box-shadow: inset 0 0 0 .7px color-mix(in srgb, var(--ap-primary) 14%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-button:not(.is-prominent):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ap-primary) 14%, rgba(255, 255, 255, .7));
+}
+.ap-surface[data-surface-light="true"] .ap .ap-button.is-prominent,
+.ap-surface[data-surface-light="true"] .ap .ap-pill.is-prominent {
+  color: #fff;
+  background: var(--tint);
+}
+.ap-surface[data-surface-light="true"] .ap .ap-pill {
+  background: color-mix(in srgb, var(--ap-primary) 8%, rgba(255, 255, 255, .64));
+  box-shadow: inset 0 0 0 .7px color-mix(in srgb, var(--ap-primary) 14%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-meter,
+.ap-surface[data-surface-light="true"] .ap-goal__pips i,
+.ap-surface[data-surface-light="true"] .ap-hud-rail,
+.ap-surface[data-surface-light="true"] .ap-slider__rail {
+  background: color-mix(in srgb, var(--ap-primary) 14%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-ring circle:first-child {
+  stroke: color-mix(in srgb, var(--ap-primary) 15%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-device,
+.ap-surface[data-surface-light="true"] .ap-quick-pill,
+.ap-surface[data-surface-light="true"] .ap-hw-picker,
+.ap-surface[data-surface-light="true"] .ap-hw-icon-btn,
+.ap-surface[data-surface-light="true"] .ap-shelf__tile,
+.ap-surface[data-surface-light="true"] .ap-palette__field,
+.ap-surface[data-surface-light="true"] .ap .ap-settings-inline__pills button {
+  color: var(--ap-primary);
+  background: color-mix(in srgb, var(--theme-card-raised) 86%, transparent);
+  box-shadow: inset 0 0 0 .75px color-mix(in srgb, var(--ap-primary) 16%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-quick-pill.is-active {
+  background: color-mix(in srgb, var(--tint) 14%, var(--theme-card-raised));
+  box-shadow: inset 0 0 0 .8px color-mix(in srgb, var(--tint) 42%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-slider__thumb {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .35), 0 0 0 1px color-mix(in srgb, var(--ap-primary) 18%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-agent-model {
+  color: var(--ap-primary);
+  background: color-mix(in srgb, var(--agent-tint, var(--accent)) 18%, rgba(255, 255, 255, .75));
+}
+.ap-surface[data-surface-light="true"] .ap .ap-settings-inline__pills button.is-active {
+  color: var(--ap-primary);
+  background: color-mix(in srgb, var(--accent) 18%, #fff);
+  box-shadow: inset 0 0 0 .8px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.ap-surface[data-surface-light="true"] .ap-peek__floating-title,
+.ap-surface[data-surface-light="true"] .ap-peek__active-count b {
+  color: var(--ap-primary);
+}
+.ap-surface[data-surface-light="true"] .ap-surface__camera {
+  background: radial-gradient(circle at 38% 35%, #2b3f5e, #0d1118 72%);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .52), inset 0 0 0 1px rgba(0, 0, 0, .35);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .ap *,

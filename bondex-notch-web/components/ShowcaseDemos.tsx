@@ -1,7 +1,9 @@
 'use client';
 
 import { type CSSProperties, useRef, useState } from 'react';
-import { ACCENTS, PANEL_STYLES, PROFILES } from './panel/model';
+import {
+  PANEL_STYLES, THEME_CATEGORIES, THEME_STYLES, type TabId, type ThemeCategoryId,
+} from './panel/model';
 import NotchSurface, { type SurfaceState, peekFor } from './panel/NotchSurface';
 import useFitZoom from './panel/useFitZoom';
 import { useDemo } from './panel/useDemo';
@@ -349,29 +351,57 @@ export function BuddyShowcase() {
   );
 }
 
+const THEME_PREVIEW_TABS: Array<{ id: TabId; label: string }> = [
+  { id: 'home', label: 'Home' },
+  { id: 'music', label: 'Music' },
+  { id: 'system', label: 'System' },
+  { id: 'agents', label: 'Agents' },
+  { id: 'buddy', label: 'Buddy' },
+];
+
 export function AppearanceShowcase() {
   const { setRoot, ...demo } = useDemo({
-    agents: ['claude'],
+    agents: ['claude', 'antigravity'],
     build: false,
     meeting: false,
     initialTab: 'home',
-    initialStyle: 'glass',
-    initialSilhouette: 'floating',
-    initialAccent: 'ocean',
+    initialTheme: 'pixelArcade',
+    initialStyle: 'gradient',
+    initialSilhouette: 'attached',
     initialPlaying: true,
     initialKeepAwake: true,
+    initialCornerRadius: 10,
   });
+  const [category, setCategory] = useState<'all' | ThemeCategoryId>('all');
   const stage = useRef<HTMLDivElement>(null);
   const zoom = useFitZoom(stage, 620);
 
+  const visibleThemes = category === 'all'
+    ? THEME_STYLES
+    : THEME_STYLES.filter((item) => item.category === category);
+  const activeTheme = demo.themeMeta;
+
   return (
-    <div ref={setRoot} className="product-shot real-product real-product--personalize" style={{ '--demo-accent': demo.accentHex } as CSSProperties}>
+    <div
+      ref={setRoot}
+      className="product-shot real-product real-product--personalize"
+      style={{
+        '--demo-accent': demo.accentHex,
+        '--demo-secondary': activeTheme.secondaryHex,
+        '--demo-accent-ink': activeTheme.isLight ? '#ffffff' : '#030b16',
+      } as CSSProperties}
+    >
       <div className="real-demo-top">
         <span className="real-demo-top__status">
           <i />
           <span>
-            <b>Live Appearance &amp; Profiles Studio</b>
-            <small>Every slider &amp; material updates the real notch instantly</small>
+            <b>
+              {activeTheme.name}
+              {activeTheme.badge ? ` · ${activeTheme.badge}` : ''}
+            </b>
+            <small>
+              {activeTheme.tagline} · Buddy: {activeTheme.buddySkinName}
+            </small>
           </span>
         </span>
         <button
@@ -388,14 +418,95 @@ export function AppearanceShowcase() {
           <NotchSurface
             demo={demo}
             state="expanded"
+            aria-label="Live Theme Styles studio notch preview"
             onClose={() => demo.setTab('home')}
           />
         </div>
       </div>
 
-      <div className="real-controls real-controls--appearance" aria-label="Appearance studio controls">
+      <div className="real-controls real-controls--appearance" aria-label="Theme Styles studio controls">
         <div className="real-control-block">
-          <span className="real-control-label">Panel Material</span>
+          <div className="theme-studio__bar">
+            <div className="theme-studio__cats" role="tablist" aria-label="Filter themes by collection">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={category === 'all'}
+                className={category === 'all' ? 'is-active' : undefined}
+                onClick={() => setCategory('all')}
+              >
+                All ({THEME_STYLES.length})
+              </button>
+              {THEME_CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={category === cat.id}
+                  className={category === cat.id ? 'is-active' : undefined}
+                  onClick={() => setCategory(cat.id)}
+                >
+                  {cat.label.split(' ')[0]}
+                </button>
+              ))}
+            </div>
+
+            <div className="theme-studio__tabs" role="group" aria-label="Preview widget tab">
+              {THEME_PREVIEW_TABS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={demo.tab === item.id ? 'is-active' : undefined}
+                  onClick={() => demo.setTab(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="theme-gallery" role="group" aria-label="Choose a full-notch theme style">
+            {visibleThemes.map((item) => {
+              const selected = demo.themeStyle === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={selected}
+                  className={`theme-card${selected ? ' is-selected' : ''}${item.isLight ? ' is-light' : ''}`}
+                  style={{
+                    '--tc-top': item.panelTop,
+                    '--tc-mid': item.panelMid,
+                    '--tc-bottom': item.panelBottom,
+                    '--tc-card': item.cardRaised,
+                    '--tc-accent': item.accentHex,
+                    '--tc-secondary': item.secondaryHex,
+                    '--tc-ink': item.primaryInk,
+                  } as CSSProperties}
+                  onClick={() => demo.setThemeStyle(item.id)}
+                >
+                  <span className="theme-card__preview" aria-hidden="true">
+                    <span className="theme-card__notch-bar">
+                      <i className="theme-card__dot theme-card__dot--a" />
+                      <i className="theme-card__lens" />
+                      <i className="theme-card__dot theme-card__dot--b" />
+                    </span>
+                    <span className="theme-card__mini-cards">
+                      <span className="theme-card__mini-card" />
+                      <span className="theme-card__mini-card theme-card__mini-card--accent" />
+                    </span>
+                  </span>
+                  <span className="theme-card__meta">
+                    <b>{item.name}</b>
+                    {item.badge && <em>{item.badge}</em>}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="real-control-block real-control-block--appearance-foot">
           <div className="real-hud-triggers">
             {PANEL_STYLES.map((style) => (
               <button
@@ -408,87 +519,46 @@ export function AppearanceShowcase() {
               </button>
             ))}
           </div>
-        </div>
 
-        <div className="real-control-block">
-          <span className="real-control-label">Smart Profiles</span>
-          <div className="real-hud-triggers">
-            <button
-              type="button"
-              className={!demo.activeProfile ? 'is-active' : undefined}
-              onClick={() => demo.selectProfile(null)}
-            >
-              Standard
-            </button>
-            {PROFILES.map((profile) => (
-              <button
-                key={profile.id}
-                type="button"
-                className={demo.activeProfile?.id === profile.id ? 'is-active' : undefined}
-                onClick={() => demo.selectProfile(profile.id)}
-              >
-                {profile.name}
-              </button>
-            ))}
-          </div>
-        </div>
+          <div className="theme-studio__sliders">
+            <div className="real-range-field">
+              <label htmlFor="demo-width">
+                <span>Width</span>
+                <b>{demo.panelWidth} pt</b>
+              </label>
+              <input
+                id="demo-width"
+                type="range"
+                min={480}
+                max={600}
+                step={10}
+                value={demo.panelWidth}
+                onChange={(event) => {
+                  demo.selectProfile(null);
+                  demo.setCustomWidth(Number(event.target.value));
+                }}
+              />
+            </div>
 
-        <div className="real-control-block real-control-block--sliders">
-          <div className="real-range-field">
-            <label htmlFor="demo-width">
-              <span>Width</span>
-              <b>{demo.panelWidth} pt</b>
-            </label>
-            <input
-              id="demo-width"
-              type="range"
-              min={480}
-              max={600}
-              step={10}
-              value={demo.panelWidth}
-              onChange={(event) => {
-                demo.selectProfile(null);
-                demo.setCustomWidth(Number(event.target.value));
-              }}
-            />
-          </div>
-
-          <div className="real-range-field">
-            <label htmlFor="demo-radius">
-              <span>Corner radius</span>
-              <b>{demo.cornerRadius} pt</b>
-            </label>
-            <input
-              id="demo-radius"
-              type="range"
-              min={12}
-              max={32}
-              step={2}
-              value={demo.cornerRadius}
-              onChange={(event) => demo.setCornerRadius(Number(event.target.value))}
-            />
-          </div>
-
-          <div className="real-range-field real-range-field--swatches">
-            <span>Accent</span>
-            <span className="real-swatches" role="group" aria-label="Appearance accent colour">
-              {ACCENTS.map((accent) => (
-                <button
-                  key={accent.id}
-                  type="button"
-                  className={demo.accent === accent.id ? 'is-active' : ''}
-                  aria-pressed={demo.accent === accent.id}
-                  style={{ '--swatch': accent.hex } as CSSProperties}
-                  onClick={() => { demo.selectProfile(null); demo.setAccent(accent.id); }}
-                  aria-label={`${accent.name} accent`}
-                  title={accent.name}
-                />
-              ))}
-            </span>
+            <div className="real-range-field">
+              <label htmlFor="demo-radius">
+                <span>Radius</span>
+                <b>{demo.cornerRadius} pt</b>
+              </label>
+              <input
+                id="demo-radius"
+                type="range"
+                min={8}
+                max={32}
+                step={2}
+                value={demo.cornerRadius}
+                onChange={(event) => demo.setCornerRadius(Number(event.target.value))}
+              />
+            </div>
           </div>
         </div>
       </div>
-      <p className="real-demo-note">Toggle Floating Island for external monitors · Test Liquid Glass translucency over the wallpaper</p>
+      <p className="real-demo-note">Click any of the 14 themes above to transform the entire notch live · Switch tabs or toggle Floating Island</p>
     </div>
   );
 }

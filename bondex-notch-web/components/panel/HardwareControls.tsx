@@ -3,7 +3,7 @@
 import { type CSSProperties, useId, useRef, useState } from 'react';
 import {
   type PrivacyActivityState,
-  ACCENTS, AUDIO_INPUT_DEVICES, AUDIO_OUTPUT_DEVICES, HUD_TINTS, PANEL_STYLES, PROFILES,
+  ACCENTS, AUDIO_INPUT_DEVICES, AUDIO_OUTPUT_DEVICES, HUD_TINTS, PANEL_STYLES, PROFILES, THEME_STYLES,
 } from './model';
 import Sym from './Symbol';
 import { type Demo } from './useDemo';
@@ -531,6 +531,30 @@ export function QuickSettingsCard({ demo }: { demo: Demo }) {
         >
           Done
         </button>
+      </div>
+
+      <div className="ap-settings-inline__group">
+        <small>Theme style ({demo.themeMeta.name})</small>
+        <div className="ap-settings-inline__pills">
+          {THEME_STYLES.slice(0, 10).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={demo.themeStyle === item.id ? 'is-active' : undefined}
+              onClick={(event) => {
+                event.stopPropagation();
+                demo.setThemeStyle(item.id);
+              }}
+            >
+              <span
+                className="ap-theme-dot"
+                style={{ background: `linear-gradient(135deg, ${item.panelTop}, ${item.accentHex})` }}
+                aria-hidden="true"
+              />
+              {item.name}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="ap-settings-inline__grid">

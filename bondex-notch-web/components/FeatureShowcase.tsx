@@ -4,9 +4,9 @@ import {
 } from './ShowcaseDemos';
 
 const trustItems = [
+  ['14 Notch Themes', 'Classic · Pixel · Hero · Royal'],
   ['7 AI Agents', 'Official logos + hooks'],
-  ['Liquid Glass', 'Obsidian vibrancy + rim'],
-  ['Floating Island', 'Notched & external displays'],
+  ['Liquid Glass', 'Vibrancy + Floating Island'],
   ['Hardware HUDs', 'Vol · Bright · Mic · BT'],
   ['Camera Mirror', 'Pre-meeting check + mute'],
   ['Media Bridge', 'Spotify · Music · Browsers'],
@@ -20,8 +20,8 @@ export default function FeatureShowcase() {
           <p className="label label--light">Interactive product tour</p>
           <h2 className="title title--light title--xl">Try the real Mac panel, right here.</h2>
           <p className="lede lede--light">
-            Every demo below runs the exact layout, controls, hardware HUDs, and state
-            machine of Bondex Notch — zero static mockups.
+            Every demo below runs the exact layout, 14 themes, controls, hardware HUDs, and
+            state machine of Bondex Notch — zero static mockups.
           </p>
         </header>
 
@@ -56,9 +56,30 @@ export default function FeatureShowcase() {
             <AgentPlayground />
           </article>
 
+          <article id="themes" className="story story--personalize">
+            <div className="story__copy">
+              <p className="label">02 · 14 Full-Notch Theme Styles</p>
+              <h3>One notch. Fourteen worlds — from Classic Dark to 8-Bit Pixel &amp; Royal Silk.</h3>
+              <p>
+                Every theme transforms the entire notch — backdrop art, light or dark glass,
+                card geometry, typography, recessed tab tray, and matching Wellness Buddy
+                skin. Keep the true-black Classic Dark bezel match, switch into 4 retro
+                Pixel &amp; 8-Bit worlds, or explore Hero, Royal and Cozy collections —
+                attached to your MacBook notch or detached as a Floating Island.
+              </p>
+              <ul className="story__points">
+                <li>5 curated collections: Minimal &amp; Pro, Pixel &amp; 8-Bit, Hero &amp; Sci-Fi, Royal &amp; Aesthetic, Cozy &amp; Nature</li>
+                <li>14 theme-matched Wellness Buddy skins plus Liquid Glass, Floating Island &amp; Smart Profiles</li>
+                <li>Switch instantly from Settings, Menu Bar, right-click menu, or Command Palette</li>
+              </ul>
+            </div>
+
+            <AppearanceShowcase />
+          </article>
+
           <article className="story story--media">
             <div className="story__copy">
-              <p className="label">02 · Hardware controls + HUDs</p>
+              <p className="label">03 · Hardware controls + HUDs</p>
               <h3>Volume, brightness, Bluetooth and mic mute—without opening Control Center.</h3>
               <p>
                 Every hardware key press glides out from behind the camera as a color-matched
@@ -78,7 +99,7 @@ export default function FeatureShowcase() {
 
           <article className="story story--context">
             <div className="story__copy">
-              <p className="label">03 · Media, meetings &amp; mirror</p>
+              <p className="label">04 · Media, meetings &amp; mirror</p>
               <h3>Scrub tracks, expand today&apos;s agenda, and check your camera before joining.</h3>
               <p>
                 Atmospheric blurred album-art cards pull dominant colors straight from
@@ -98,7 +119,7 @@ export default function FeatureShowcase() {
 
           <article className="story story--productivity">
             <div className="story__copy">
-              <p className="label">04 · Capture, clipboard &amp; shelf</p>
+              <p className="label">05 · Capture, clipboard &amp; shelf</p>
               <h3>Catch the thought. Clean the link. AirDrop the file.</h3>
               <p>
                 Quick Capture saves notes and links above any app with optional on-device
@@ -118,41 +139,22 @@ export default function FeatureShowcase() {
 
           <article className="story story--buddy">
             <div className="story__copy">
-              <p className="label">05 · Wellness buddy</p>
-              <h3>A tiny plant that wants you to take a break.</h3>
+              <p className="label">06 · Wellness buddy</p>
+              <h3>A tiny companion that wants you to take a break.</h3>
               <p>
                 Your buddy wilts the longer you work without stepping away, and perks up
-                when you rest your eyes or drink a glass of water. No alarms to swipe away:
-                when a break is due, the drooping buddy quietly appears beside the notch.
+                when you rest your eyes or drink a glass of water. Pairs automatically with
+                14 custom theme skins — from 8-Bit Pixel Pet and Reactor Droid to Starlight
+                Tiara and Matcha Sprout.
               </p>
               <ul className="story__points">
-                <li>Daily water and break goals, streaks, and six unlockable milestone badges</li>
+                <li>Daily water and break goals, streaks, 14 theme skins, and six unlockable badges</li>
                 <li>Follows your pointer and hops with hearts whenever you click to say hi</li>
                 <li>Reads only idle time since your last keystroke — zero permissions required</li>
               </ul>
             </div>
 
             <BuddyShowcase />
-          </article>
-
-          <article className="story story--personalize">
-            <div className="story__copy">
-              <p className="label">06 · Liquid Glass &amp; Floating Island</p>
-              <h3>Sculpted obsidian glass for notched and external displays alike.</h3>
-              <p>
-                Switch between Liquid Glass behind-window vibrancy, Soft Gradient, Accent
-                Tint, or Pure Black. On external monitors or pre-2021 Macs, detach into a
-                Floating Island capsule with full specular rims and centered media titles,
-                or automate layouts with Smart Profiles.
-              </p>
-              <ul className="story__points">
-                <li>Four native materials including Liquid Glass with recessed glass tab channel</li>
-                <li>Detached Floating Island mode + sub-point camera-fit calibration for scaled displays</li>
-                <li>Automatic Smart Profiles for Work, Meeting, Media and Gaming contexts</li>
-              </ul>
-            </div>
-
-            <AppearanceShowcase />
           </article>
         </div>
       </div>
