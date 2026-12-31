@@ -264,7 +264,7 @@ enum AgentHookInput {
 
         let resolved: AgentHookAction
         switch event {
-        case "PreToolUse", "preToolUse":
+        case "PreToolUse", "preToolUse", "BeforeTool":
             if let tool = toolName {
                 // Tools whose whole purpose is to hand the turn back to the user.
                 if let waiting = waitingMessage(tool: tool) {
@@ -275,13 +275,13 @@ enum AgentHookInput {
             } else {
                 resolved = .busy(status: nil)
             }
-        case "PostToolUse", "postToolUse", "postToolUseFailure":
+        case "PostToolUse", "PostToolUseFailure", "postToolUse", "postToolUseFailure", "AfterTool":
             if let tool = toolName {
                 resolved = .busy(status: status(tool: tool, input: toolInput))
             } else {
                 resolved = .busy(status: nil)
             }
-        case "UserPromptSubmit", "PreInvocation", "PostInvocation", "beforeSubmitPrompt", "afterAgentThought":
+        case "UserPromptSubmit", "BeforeAgent", "PreInvocation", "PostInvocation", "beforeSubmitPrompt", "afterAgentThought":
             resolved = .busy(status: "Thinking")
         case "PermissionRequest":
             // Claude Code or Codex is showing an approval dialog for this tool.
@@ -292,8 +292,9 @@ enum AgentHookInput {
             }
         case "Notification":
             resolved = notificationAction(object)
-        // StopFailure: the turn ended on an API error, which sends no Stop.
-        case "Stop", "StopFailure", "SessionEnd", "stop", "sessionEnd":
+        // StopFailure / Interrupt: the turn ended early without sending Stop.
+        // AfterAgent is Gemini CLI's end of a turn.
+        case "Stop", "StopFailure", "Interrupt", "AfterAgent", "SessionEnd", "stop", "sessionEnd":
             resolved = .idle
         default:
             resolved = .ignore
@@ -301,16 +302,20 @@ enum AgentHookInput {
         return AgentHookPayload(action: resolved, sessionID: sessionID, project: project, cwd: cwd)
     }
 
-    /// Claude Code's `Notification` hook covers several things, only some of
-    /// which mean "come back": a permission prompt or a question does; the
-    /// reminder that an idle session is waiting for its next prompt does not —
-    /// the turn already ended, and the `Stop` hook said so.
+    /// Claude Code and Gemini CLI's `Notification` hooks cover several things,
+    /// only some of which mean "come back": a permission prompt or a question
+    /// does; the reminder that an idle session is waiting for its next prompt
+    /// does not — the turn already ended, and the `Stop` hook said so.
     private static func notificationAction(_ object: [String: Any]) -> AgentHookAction {
         let message = clean(object["message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         if let type = object["notification_type"] as? String {
             switch type {
             case "permission_prompt", "elicitation_dialog":
                 return .attention(message: message ?? "Needs your approval")
+            case "ToolPermission":
+                // Gemini CLI's own message reads "Tool Shell requires execution";
+                // its details say what the tool is about to do.
+                return .attention(message: geminiApproval(object["details"] as? [String: Any]))
             default:
                 return .ignore
             }
@@ -324,11 +329,34 @@ enum AgentHookInput {
         return .attention(message: message)
     }
 
+    /// What a Gemini CLI approval prompt is asking for, in the form Claude Code's
+    /// prompts take ("Approve: Running swift test").
+    private static func geminiApproval(_ details: [String: Any]?) -> String {
+        let details = details ?? [:]
+        let action: String?
+        switch details["type"] as? String {
+        case "exec":
+            let command = clean(details["command"] as? String)
+            action = command.flatMap { $0.isEmpty ? nil : "Running \($0)" } ?? "Running a command"
+        case "edit":
+            let path = (details["filePath"] as? String) ?? (details["fileName"] as? String)
+            action = fileStatus("Editing", path: path)
+        case "mcp":
+            let tool = clean(details["toolDisplayName"] as? String)
+                ?? clean(details["toolName"] as? String)
+            action = tool.flatMap { $0.isEmpty ? nil : "Using \(humanize($0))" }
+        default:
+            let title = clean(details["title"] as? String)
+            action = title.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        return action.map { "Approve: \($0)" } ?? "Needs your approval"
+    }
+
     private static func waitingMessage(tool: String) -> String? {
         switch tool {
-        case "AskUserQuestion", "ask_question":
+        case "AskUserQuestion", "AskQuestion", "ask_question", "ask_user":
             return "Has a question for you"
-        case "ExitPlanMode":
+        case "ExitPlanMode", "exit_plan_mode":
             return "Plan ready for review"
         case let name where name.hasPrefix("request_user_input"):
             return "Waiting for your input"
@@ -347,16 +375,25 @@ enum AgentHookInput {
            !description.isEmpty {
             return description
         }
+        if tool == "call_mcp_tool",
+           let mcpTool = clean(input["ToolName"] as? String), !mcpTool.isEmpty {
+            return "Using \(humanize(mcpTool))"
+        }
 
         let filePath = (input["file_path"] as? String)
+            ?? (input["notebook_path"] as? String)
+            ?? (input["target_file"] as? String)
+            ?? (input["path"] as? String)
             ?? (input["Path"] as? String)
             ?? (input["TargetFile"] as? String)
             ?? (input["AbsolutePath"] as? String)
 
         switch tool {
-        case "Bash", "run_command", "Shell", "run_terminal_cmd":
+        case "Bash", "run_command", "run_shell_command", "Shell", "shell", "shell_command",
+             "exec_command", "run_terminal_cmd":
             let command = clean(input["command"] as? String)
                 ?? clean(input["CommandLine"] as? String)
+                ?? clean(input["cmd"] as? String)
             guard let command, !command.isEmpty else {
                 return "Running a command"
             }
@@ -364,25 +401,30 @@ enum AgentHookInput {
         case "apply_patch":
             return patchStatus(input["command"] as? String) ?? "Editing code"
         // File tools carry the path, which says far more than the tool's name.
-        case "Edit", "MultiEdit", "edit_file", "replace_file_content", "multi_replace_file_content":
+        case "Edit", "MultiEdit", "StrReplace", "NotebookEdit", "replace",
+             "edit_file", "replace_file_content", "multi_replace_file_content":
             return fileStatus("Editing", path: filePath)
         case "Write", "write_file", "write_to_file":
             return fileStatus("Writing", path: filePath)
+        case "Delete":
+            return fileStatus("Deleting", path: filePath)
         case "Read", "read_file", "view_file":
             return fileStatus("Reading", path: filePath)
-        case "Grep", "Glob", "grep_search", "find_by_name":
+        case "read_many_files":
+            return "Reading files"
+        case "Grep", "Glob", "glob", "grep_search", "search_file_content", "find_by_name", "SemanticSearch":
             return "Searching the code"
-        case "list_dir":
+        case "LS", "list_dir", "list_directory":
             return "Looking through files"
-        case "WebSearch", "search_web":
+        case "WebSearch", "search_web", "google_web_search":
             return "Searching the web"
-        case "WebFetch", "read_url_content":
+        case "WebFetch", "read_url_content", "web_fetch":
             return "Reading the web"
         case "view_image":
             return fileStatus("Inspecting", path: (input["path"] as? String) ?? filePath)
-        case "Agent", "spawn_agent", "invoke_subagent", "run_workflow":
+        case "Agent", "Task", "spawn_agent", "invoke_subagent", "run_workflow":
             return "Delegating work"
-        case "update_plan", "TodoWrite", "update_steps":
+        case "update_plan", "TodoWrite", "update_steps", "write_todos":
             return "Updating the plan"
         default:
             let component = tool.split(separator: "__").last.map(String.init) ?? tool

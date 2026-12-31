@@ -491,15 +491,15 @@ final class TabPolishTests: XCTestCase {
         let store = SettingsStore(defaults: defaults)
 
         let enabled = store.orderedTabs.filter(store.isTabEnabled)
-        XCTAssertEqual(enabled, [.home, .agents, .capture, .music, .clipboard, .shelf])
+        XCTAssertEqual(enabled, [.home, .agents, .capture, .music, .system, .clipboard, .shelf])
     }
 
     /// Someone who already chose their tabs keeps them: stored values win over
     /// the new defaults.
     func testExistingChoicesSurviveTheNewDefaults() throws {
-        let stored = #"{"systemWidgetEnabled":true,"activityFeedEnabled":true}"#
+        let stored = #"{"systemWidgetEnabled":false,"activityFeedEnabled":true}"#
         let decoded = try XCTUnwrap(SettingsStore.decode(Data(stored.utf8)))
-        XCTAssertTrue(decoded.systemWidgetEnabled)
+        XCTAssertFalse(decoded.systemWidgetEnabled)
         XCTAssertTrue(decoded.activityFeedEnabled)
         XCTAssertFalse(decoded.fileActivityEnabled)
     }

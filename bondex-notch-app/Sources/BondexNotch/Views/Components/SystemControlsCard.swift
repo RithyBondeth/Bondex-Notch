@@ -116,7 +116,7 @@ struct BrightnessControlStrip: View {
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.white.opacity(interactive ? 0.16 : 0.12))
+                    .fill(Theme.trackFill)
                     .frame(height: railHeight)
 
                 Capsule()
@@ -477,12 +477,14 @@ private struct QuickTogglePillSurface: View {
     let isHovering: Bool
     var chevronExpanded: Bool? = nil
 
+    @Environment(\.notchTheme) private var theme
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        let shape = NotchCardShape(style: theme.cardStyle)
         HStack(spacing: 8) {
             ZStack {
                 Circle()
-                    .fill(isActive ? tint : Color.white.opacity(isHovering ? 0.14 : 0.08))
+                    .fill(isActive ? tint : (isHovering ? theme.controlFillHover : theme.controlFill))
                 Image(systemName: symbolName)
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(isActive ? Color.white : Theme.secondaryText)
@@ -521,11 +523,11 @@ private struct QuickTogglePillSurface: View {
                     LinearGradient(
                         stops: [
                             .init(
-                                color: Theme.surfaceRaised.opacity(isHovering ? 0.90 : 0.76),
+                                color: theme.cardRaisedColor.opacity(isHovering ? 0.96 : 0.88),
                                 location: 0
                             ),
-                            .init(color: Theme.surfaceElevated.opacity(0.96), location: 0.55),
-                            .init(color: Color(white: 0.065), location: 1)
+                            .init(color: theme.cardElevatedColor.opacity(0.95), location: 0.55),
+                            .init(color: theme.cardFloorColor, location: 1)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -535,7 +537,7 @@ private struct QuickTogglePillSurface: View {
                     shape.fill(
                         RadialGradient(
                             stops: [
-                                .init(color: tint.opacity(0.20), location: 0),
+                                .init(color: tint.opacity(theme.isLightSurface ? 0.14 : 0.22), location: 0),
                                 .init(color: tint.opacity(0.05), location: 0.65),
                                 .init(color: .clear, location: 1)
                             ],
@@ -552,20 +554,19 @@ private struct QuickTogglePillSurface: View {
                 LinearGradient(
                     stops: [
                         .init(
-                            color: (isActive ? tint : Color.white)
-                                .opacity(isActive ? 0.42 : (isHovering ? 0.26 : 0.18)),
+                            color: (isActive ? tint : (theme.isLightSurface ? Color.white : theme.secondaryAccent))
+                                .opacity(isActive ? 0.48 : (theme.isLightSurface ? 0.90 : (isHovering ? 0.34 : 0.22))),
                             location: 0
                         ),
-                        .init(color: Color.white.opacity(0.09), location: 0.45),
-                        .init(color: Theme.hairline.opacity(0.45), location: 1)
+                        .init(color: theme.controlStroke, location: 1)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 ),
-                lineWidth: 0.85
+                lineWidth: theme.isLightSurface ? 1.0 : 0.85
             )
         )
-        .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+        .shadow(color: theme.cardShadowColor, radius: 8, y: 3)
         .contentShape(shape)
     }
 }

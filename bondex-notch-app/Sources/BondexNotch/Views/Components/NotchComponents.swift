@@ -570,8 +570,9 @@ final class AudioBarView: NSView {
 
 // MARK: - Meters
 
-/// Thin capsule meter with subtle luminous gradient fill.
+/// Thin capsule or themed segmented energy meter with luminous gradient fill.
 struct MeterBar: View {
+    @Environment(\.notchTheme) private var theme
     var value: Double        // 0...1
     var tint: Color
     var height: CGFloat = 4
@@ -579,18 +580,79 @@ struct MeterBar: View {
     var body: some View {
         let clamped = min(max(value, 0), 1)
         GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.11))
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [tint.opacity(0.72), tint],
-                            startPoint: .leading,
-                            endPoint: .trailing
+            switch theme.meterStyle {
+            case .segmentedHUD:
+                let segments = max(Int(proxy.size.width / 10), 8)
+                let filled = Int((Double(segments) * clamped).rounded(.up))
+                HStack(spacing: 2) {
+                    ForEach(0..<segments, id: \.self) { index in
+                        let isLit = clamped > 0 && index < filled
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .fill(isLit ? AnyShapeStyle(tint) : AnyShapeStyle(theme.trackFill))
+                            .shadow(color: isLit ? tint.opacity(0.45) : .clear, radius: 2)
+                    }
+                }
+            case .dualNeon:
+                ZStack(alignment: .leading) {
+                    Capsule().fill(theme.trackFill)
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [theme.accent, theme.secondaryAccent],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
                         )
-                    )
-                    .frame(width: max(proxy.size.width * clamped, clamped > 0 ? 3 : 0))
-                    .shadow(color: tint.opacity(clamped > 0 ? 0.28 : 0), radius: 3)
+                        .frame(width: max(proxy.size.width * clamped, clamped > 0 ? 3 : 0))
+                        .shadow(color: theme.secondaryAccent.opacity(clamped > 0 ? 0.55 : 0), radius: 4)
+                }
+            case .royalShimmer:
+                ZStack(alignment: .leading) {
+                    Capsule().fill(theme.trackFill)
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [tint, theme.secondaryAccent],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(proxy.size.width * clamped, clamped > 0 ? 3 : 0))
+                        .shadow(color: tint.opacity(clamped > 0 ? 0.32 : 0), radius: 3)
+                }
+            case .pixelBlocks:
+                let blockCount = max(Int(proxy.size.width / 8), 8)
+                let filled = Int((Double(blockCount) * clamped).rounded(.up))
+                HStack(spacing: 2) {
+                    ForEach(0..<blockCount, id: \.self) { index in
+                        let isLit = clamped > 0 && index < filled
+                        let blockColor = index == filled - 1 ? theme.secondaryAccent : tint
+                        ZStack(alignment: .top) {
+                            Rectangle()
+                                .fill(isLit ? blockColor : theme.trackFill)
+                            if isLit {
+                                Rectangle()
+                                    .fill(Color.white.opacity(0.45))
+                                    .frame(height: max(height * 0.34, 1))
+                            }
+                        }
+                        .shadow(color: isLit ? blockColor.opacity(0.45) : .clear, radius: 1.5)
+                    }
+                }
+            case .smooth:
+                ZStack(alignment: .leading) {
+                    Capsule().fill(theme.trackFill)
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [tint.opacity(0.75), tint],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(proxy.size.width * clamped, clamped > 0 ? 3 : 0))
+                        .shadow(color: tint.opacity(clamped > 0 ? 0.28 : 0), radius: 3)
+                }
             }
         }
         .frame(height: height)
@@ -599,6 +661,7 @@ struct MeterBar: View {
 
 /// Circular gauge for CPU/memory/focus with subtle luminous sweep gradient.
 struct ProgressRing: View {
+    @Environment(\.notchTheme) private var theme
     var value: Double
     var tint: Color
     var lineWidth: CGFloat = 4
@@ -606,7 +669,7 @@ struct ProgressRing: View {
     var body: some View {
         let clamped = min(max(value, 0), 1)
         ZStack {
-            Circle().stroke(Color.white.opacity(0.10), lineWidth: lineWidth)
+            Circle().stroke(theme.trackFill, lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: clamped)
                 .stroke(
@@ -736,19 +799,20 @@ struct SparklineView: View {
 /// a dark readability scrim, giving Music and Home cards genuine depth while
 /// keeping white typography crisp and accessible.
 struct MediaCardBackdrop: View {
+    @Environment(\.notchTheme) private var theme
     var artwork: NSImage?
     var tint: Color
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        let shape = NotchCardShape(style: theme.cardStyle)
         GeometryReader { proxy in
             ZStack {
                 shape.fill(
                     LinearGradient(
                         stops: [
-                            .init(color: Theme.surfaceRaised.opacity(0.82), location: 0),
-                            .init(color: Theme.surfaceElevated.opacity(0.96), location: 0.48),
-                            .init(color: Color(white: 0.06), location: 1)
+                            .init(color: theme.cardRaisedColor.opacity(theme.isLightSurface ? 0.96 : 0.86), location: 0),
+                            .init(color: theme.cardElevatedColor.opacity(theme.isLightSurface ? 0.94 : 0.96), location: 0.50),
+                            .init(color: theme.cardFloorColor.opacity(theme.isLightSurface ? 0.92 : 0.98), location: 1)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -761,31 +825,44 @@ struct MediaCardBackdrop: View {
                         .aspectRatio(contentMode: .fill)
                         .frame(width: proxy.size.width * 1.15, height: proxy.size.height * 1.15)
                         .blur(radius: 30)
-                        .saturation(1.35)
-                        .opacity(0.28)
+                        .saturation(theme.isLightSurface ? 1.1 : 1.35)
+                        .opacity(theme.isLightSurface ? 0.14 : 0.28)
                         .clipShape(shape)
 
-                    // Readability scrim: lets warm artwork colour breathe on
-                    // the left while guaranteeing crisp contrast under text and
-                    // transport controls.
-                    shape.fill(
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.black.opacity(0.26), location: 0),
-                                .init(color: Color.black.opacity(0.54), location: 0.52),
-                                .init(color: Color.black.opacity(0.70), location: 1)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
+                    // Readability scrim tuned to theme polarity: luminous frosted
+                    // milk scrim on bright/pastel themes, deep dark scrim on dark themes.
+                    if theme.isLightSurface {
+                        shape.fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: theme.cardRaisedColor.opacity(0.45), location: 0),
+                                    .init(color: theme.cardRaisedColor.opacity(0.76), location: 0.52),
+                                    .init(color: theme.cardElevatedColor.opacity(0.86), location: 1)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
                         )
-                    )
+                    } else {
+                        shape.fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.black.opacity(0.24), location: 0),
+                                    .init(color: Color.black.opacity(0.52), location: 0.52),
+                                    .init(color: Color.black.opacity(0.68), location: 1)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                    }
                 }
 
                 shape.fill(
                     RadialGradient(
                         stops: [
-                            .init(color: tint.opacity(0.22), location: 0),
-                            .init(color: tint.opacity(0.06), location: 0.52),
+                            .init(color: (theme.style == .obsidian ? tint : theme.accent).opacity(theme.isLightSurface ? 0.14 : 0.20), location: 0),
+                            .init(color: theme.secondaryAccent.opacity(theme.isLightSurface ? 0.06 : 0.06), location: 0.52),
                             .init(color: .clear, location: 1)
                         ],
                         center: UnitPoint(x: 0.12, y: 0.18),
@@ -797,8 +874,8 @@ struct MediaCardBackdrop: View {
                 shape.fill(
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(0.06), location: 0),
-                            .init(color: .clear, location: 0.28)
+                            .init(color: Color.white.opacity(theme.isLightSurface ? 0.60 : 0.06), location: 0),
+                            .init(color: .clear, location: 0.30)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -814,26 +891,28 @@ struct MediaCardBackdrop: View {
 
 extension View {
     /// Media card treatment with a masked, softly blurred album-art backdrop
-    /// and crisp specular rim lighting.
+    /// and theme-matched architectural card geometry & rim lighting.
     func notchMediaCard(padding: CGFloat = 11, artwork: NSImage?, tint: Color) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-        return self.padding(padding)
+        modifier(NotchMediaCardModifier(padding: padding, artwork: artwork, tint: tint))
+    }
+}
+
+private struct NotchMediaCardModifier: ViewModifier {
+    @Environment(\.notchTheme) private var theme
+    let padding: CGFloat
+    let artwork: NSImage?
+    let tint: Color
+
+    func body(content: Content) -> some View {
+        let rimAccent = theme.style == .obsidian ? tint : theme.accent
+        content
+            .padding(padding)
             .background(MediaCardBackdrop(artwork: artwork, tint: tint))
-            .overlay(
-                shape.strokeBorder(
-                    LinearGradient(
-                        stops: [
-                            .init(color: tint.opacity(0.44), location: 0),
-                            .init(color: Color.white.opacity(0.14), location: 0.34),
-                            .init(color: Theme.hairline.opacity(0.48), location: 1)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.9
-                )
-            )
-            .shadow(color: .black.opacity(0.30), radius: 12, y: 5)
+            .overlay {
+                NotchCardBorderChrome(theme: theme, tint: rimAccent)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: theme.cardShadowColor, radius: 11, y: 4)
     }
 }
 
@@ -895,22 +974,50 @@ struct NotchButton: View {
     let systemImage: String
     var size: CGFloat = 13
     var isProminent = false
-    var tint: Color = .white
+    var tint: Color = Theme.primaryText
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.notchTheme) private var theme
     @State private var isHovering = false
     @FocusState private var isFocused: Bool
 
     var body: some View {
+        let isPixel = theme.cardStyle == .pixelBlock
+        let isTactical = theme.cardStyle == .chamferedHUD || theme.cardStyle == .tactical || theme.cardStyle == .cyberCut
+        let isRoyal = theme.cardStyle == .royalGem || theme.cardStyle == .editorialLuxury
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: size, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
-                .foregroundStyle(isProminent ? Color.black : (isHovering ? Theme.primaryText : tint))
+                .foregroundStyle(
+                    isProminent
+                        ? theme.prominentForeground
+                        : (isHovering ? Theme.primaryText : tint)
+                )
                 .frame(width: size + 15, height: size + 15)
                 .background {
-                    if isProminent {
+                    if isPixel {
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(
+                                isProminent
+                                    ? AnyShapeStyle(tint)
+                                    : AnyShapeStyle(isHovering ? theme.controlFillHover : theme.controlFill)
+                            )
+                    } else if isTactical {
+                        NotchCardShape(style: .chamferedHUD)
+                            .fill(
+                                isProminent
+                                    ? AnyShapeStyle(
+                                        LinearGradient(
+                                            colors: [tint.opacity(0.98), tint.opacity(0.84)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    : AnyShapeStyle(isHovering ? theme.controlFillHover : theme.controlFill)
+                            )
+                    } else if isProminent {
                         Circle()
                             .fill(
                                 LinearGradient(
@@ -921,24 +1028,68 @@ struct NotchButton: View {
                             )
                             .brightness(isHovering ? 0.06 : 0)
                     } else {
-                        Circle().fill(Color.white.opacity(isHovering ? 0.16 : 0.06))
+                        Circle().fill(isHovering ? theme.controlFillHover : theme.controlFill)
                     }
                 }
-                .overlay(
-                    Circle().stroke(
-                        isFocused
-                            ? Color.white.opacity(0.9)
-                            : Color.white.opacity(isProminent ? 0.24 : (isHovering ? 0.18 : 0.07)),
-                        lineWidth: isFocused ? 2 : 0.75
-                    )
-                )
+                .overlay {
+                    if isPixel {
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .stroke(
+                                isFocused
+                                    ? theme.accent
+                                    : (isProminent ? theme.secondaryAccent : theme.accent.opacity(isHovering ? 0.85 : 0.45)),
+                                lineWidth: isFocused ? 2 : 1.35
+                            )
+                    } else if isTactical {
+                        NotchCardShape(style: .chamferedHUD)
+                            .stroke(
+                                LinearGradient(
+                                    colors: isFocused
+                                        ? [theme.accent, theme.accent]
+                                        : (isProminent
+                                            ? [Color.white.opacity(0.65), theme.secondaryAccent.opacity(0.85)]
+                                            : [theme.secondaryAccent.opacity(isHovering ? 0.85 : 0.48), theme.accent.opacity(isHovering ? 0.72 : 0.34)]),
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: isFocused ? 2 : 1.05
+                            )
+                    } else if isRoyal {
+                        ZStack {
+                            Circle().stroke(
+                                LinearGradient(
+                                    colors: isFocused
+                                        ? [theme.accent, theme.accent]
+                                        : [Color.white.opacity(0.92), theme.secondaryAccent.opacity(isProminent ? 0.85 : 0.62)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: isFocused ? 2 : 1.05
+                            )
+                            if isProminent {
+                                Circle()
+                                    .inset(by: 2.2)
+                                    .stroke(Color.white.opacity(0.45), lineWidth: 0.6)
+                            }
+                        }
+                    } else {
+                        Circle().stroke(
+                            isFocused
+                                ? theme.accent.opacity(0.9)
+                                : (isProminent
+                                    ? Color.white.opacity(theme.isLightSurface ? 0.45 : 0.24)
+                                    : (isHovering ? theme.secondaryAccent.opacity(0.45) : theme.controlStroke)),
+                            lineWidth: isFocused ? 2 : 0.8
+                        )
+                    }
+                }
                 .shadow(
-                    color: isProminent ? tint.opacity(isHovering ? 0.36 : 0.22) : .clear,
+                    color: isProminent ? tint.opacity(isHovering ? 0.36 : 0.24) : .clear,
                     radius: isHovering ? 9 : 6,
                     y: isHovering ? 2 : 1
                 )
                 .scaleEffect(!reduceMotion && isHovering ? 1.05 : 1)
-                .contentShape(Circle())
+                .contentShape(Rectangle())
                 .animation(Motion.hover, value: isHovering)
         }
         .buttonStyle(NotchPressButtonStyle())

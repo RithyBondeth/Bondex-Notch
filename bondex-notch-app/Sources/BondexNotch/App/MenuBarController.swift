@@ -140,6 +140,34 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         keepAwakeItem.submenu = keepAwakeMenu
         menu.addItem(keepAwakeItem)
 
+        let activeStyle = environment.settings.effectiveThemeStyle
+        let themeItem = NSMenuItem(
+            title: "Theme Style (\(activeStyle.displayName))",
+            action: nil,
+            keyEquivalent: ""
+        )
+        themeItem.image = NSImage(systemSymbolName: "paintbrush.pointed.fill", accessibilityDescription: nil)
+        let themeMenu = NSMenu()
+        for (catIndex, category) in Theme.StyleCategory.allCases.enumerated() {
+            if catIndex > 0 { themeMenu.addItem(.separator()) }
+            let header = NSMenuItem.sectionHeader(title: category.displayName)
+            themeMenu.addItem(header)
+            for style in Theme.Style.allCases where style.category == category {
+                let item = NSMenuItem(
+                    title: style.displayName,
+                    action: #selector(selectThemeStyle(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = style.rawValue
+                item.state = style == activeStyle ? .on : .off
+                item.image = NSImage(systemSymbolName: style.systemImage, accessibilityDescription: nil)
+                themeMenu.addItem(item)
+            }
+        }
+        themeItem.submenu = themeMenu
+        menu.addItem(themeItem)
+
         menu.addItem(.separator())
 
         // An update a scheduled check found waits here instead of popping up
@@ -372,6 +400,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func enableKeepAwakePreset(_ sender: NSMenuItem) {
         let duration = sender.representedObject as? TimeInterval
         _ = environment.keepAwake.enable(duration: duration)
+    }
+
+    @objc private func selectThemeStyle(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String,
+              let style = Theme.Style(rawValue: rawValue) else { return }
+        Haptics.alignment()
+        environment.settings.applyThemeStyle(style)
     }
 
     @objc private func quit() {

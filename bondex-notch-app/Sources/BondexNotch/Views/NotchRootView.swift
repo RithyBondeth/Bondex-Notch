@@ -35,6 +35,11 @@ struct NotchRootView: View {
     }
 
     private var accent: Color { settings.effectiveAccentColor }
+    private var resolvedTheme: Theme.Resolved { settings.effectiveTheme }
+    private var themeStyle: Theme.Style { resolvedTheme.style }
+    private var themeSecondaryTint: Color? {
+        themeStyle == .obsidian ? nil : resolvedTheme.secondaryAccent
+    }
     private var geometry: NotchGeometry { notch.geometry }
     private var state: NotchState { notch.state }
     private var isFloatingCapsule: Bool { geometry.isFloatingCapsule }
@@ -44,13 +49,14 @@ struct NotchRootView: View {
     }
 
     /// Ambient colour driving the subtle glow below the hardware notch:
-    /// warm amber when an agent needs attention, album-art hue when music is
-    /// playing on Home/Music, otherwise the user's chosen accent.
+    /// warm amber when an agent needs attention, album-art hue on the default
+    /// Obsidian Pro theme while music plays, otherwise the active theme accent.
     private var ambientAccent: Color {
         if notch.attentionAgentCount > 0 && settings.preferences.agentActivityEnabled {
             return Theme.attention
         }
-        if let track = nowPlaying.nowPlaying,
+        if themeStyle == .obsidian,
+           let track = nowPlaying.nowPlaying,
            track.isPlaying,
            let artwork = track.artwork,
            !state.isExpanded || notch.tab == .home || notch.tab == .music {
@@ -142,6 +148,9 @@ struct NotchRootView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.notchTheme, resolvedTheme)
+        .environment(\.colorScheme, resolvedTheme.colorScheme)
+        .fontDesign(resolvedTheme.fontDesign)
     }
 
     // MARK: Silhouette
@@ -165,48 +174,87 @@ struct NotchRootView: View {
         // 38pt peek strip just reads as having a defined bottom edge.
         return ZStack {
             if isGlassStyle && !isRenderingOffscreen {
-                PanelGlassBackdrop()
+                PanelGlassBackdrop(isLightSurface: resolvedTheme.isLightSurface)
                     .clipShape(shape)
             }
             shape
                 .fill(Theme.panelFill(
                     style: settings.effectivePanelStyle,
                     accent: ambientAccent,
-                    opacity: settings.preferences.panelOpacity
+                    opacity: settings.preferences.panelOpacity,
+                    theme: themeStyle,
+                    isFloating: isFloatingCapsule
                 ))
         }
         .overlay {
             if state.isExpanded {
                 shape
-                    .fill(Theme.panelGlow(accent: ambientAccent))
-                    .opacity(settings.effectivePanelStyle == .black ? 0.65 : 1)
+                    .fill(Theme.panelGlow(
+                        accent: ambientAccent,
+                        secondary: themeSecondaryTint,
+                        isLightSurface: resolvedTheme.isLightSurface
+                    ))
+                    .opacity(settings.effectivePanelStyle == .black && themeStyle == .obsidian ? 0.65 : 1)
                     .animation(Motion.ambient, value: ambientAccent)
             } else if state == .peek {
                 shape
-                    .fill(Theme.peekAmbientGlow(accent: peekGlowAccent))
-                    .opacity(settings.effectivePanelStyle == .black ? 0.55 : 0.9)
+                    .fill(Theme.peekAmbientGlow(accent: peekGlowAccent, secondary: themeSecondaryTint))
+                    .opacity(settings.effectivePanelStyle == .black && themeStyle == .obsidian ? 0.55 : 0.92)
                     .animation(Motion.ambient, value: peekGlowAccent)
             }
         }
         .overlay {
             if isGlassStyle {
                 shape
-                    .fill(Theme.panelSpecularSheen(accent: ambientAccent, isFloating: isFloatingCapsule))
+                    .fill(Theme.panelSpecularSheen(
+                        accent: ambientAccent,
+                        secondary: themeSecondaryTint,
+                        isFloating: isFloatingCapsule,
+                        isLightSurface: resolvedTheme.isLightSurface
+                    ))
                     .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if resolvedTheme.motif != .none,
+               state != .collapsed,
+               !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                NotchThemeDecorationOverlay(
+                    motif: resolvedTheme.motif,
+                    primary: ambientAccent,
+                    secondary: resolvedTheme.secondaryAccent,
+                    isExpanded: state.isExpanded,
+                    isFloating: isFloatingCapsule,
+                    flareInset: flareRadius,
+                    cornerRadius: bottomRadius
+                )
+                .clipShape(shape)
+                .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .top) {
+            if geometry.hasHardwareNotch,
+               themeStyle != .obsidian,
+               state != .collapsed {
+                NotchCameraCutoutFrame(
+                    notchSize: geometry.notchSize,
+                    theme: resolvedTheme
+                )
             }
         }
         .overlay(
             shape.stroke(
                 strokeStyle,
                 lineWidth: notch.isDropTargeted
-                    ? 1.6
-                    : (notch.isHoveringTrigger && !state.isExpanded ? 1.25 : (hasAttention ? 1.15 : (isGlassStyle || isFloatingCapsule ? 1.05 : 1)))
+                    ? 1.7
+                    : (notch.isHoveringTrigger && !state.isExpanded ? 1.35 : (hasAttention ? 1.25 : (themeStyle != .obsidian || isGlassStyle || isFloatingCapsule ? 1.2 : 1)))
             )
         )
         .frame(width: silhouetteWidth, height: contentSize.height)
         .scaleEffect(hoverScale, anchor: .top)
         .shadow(
-            color: .black.opacity(shadowOpacity),
+            color: (resolvedTheme.isLightSurface ? resolvedTheme.primaryInk : Color.black)
+                .opacity(resolvedTheme.isLightSurface ? shadowOpacity * 0.48 : shadowOpacity),
             radius: shadowRadius,
             y: shadowY
         )
@@ -242,26 +290,33 @@ struct NotchRootView: View {
             return Theme.panelRim(
                 strength: max(settings.preferences.rimStrength, 0.92),
                 tint: hudTint,
+                secondaryTint: themeSecondaryTint,
                 isFloating: isFloatingCapsule,
-                isGlass: isGlassStyle
+                isGlass: isGlassStyle,
+                isLightSurface: resolvedTheme.isLightSurface
             )
         }
         if !state.isExpanded, notch.isHoveringTrigger {
             return Theme.panelRim(
                 strength: max(settings.preferences.rimStrength, 0.96),
                 tint: ambientAccent,
+                secondaryTint: themeSecondaryTint,
                 isFloating: isFloatingCapsule,
-                isGlass: isGlassStyle
+                isGlass: isGlassStyle,
+                isLightSurface: resolvedTheme.isLightSurface
             )
         }
         let rimTint: Color? = hasAttention
             ? Theme.attention
             : (state.isExpanded || state == .peek ? ambientAccent : nil)
+        let rimSecondary: Color? = hasAttention ? Theme.attention : themeSecondaryTint
         return Theme.panelRim(
             strength: hasAttention ? max(settings.preferences.rimStrength, 0.85) : settings.preferences.rimStrength,
             tint: rimTint,
+            secondaryTint: rimSecondary,
             isFloating: isFloatingCapsule,
-            isGlass: isGlassStyle
+            isGlass: isGlassStyle,
+            isLightSurface: resolvedTheme.isLightSurface
         )
     }
 
@@ -336,24 +391,30 @@ struct NotchRootView: View {
     }
 }
 
-/// True behind-window frosted obsidian vibrancy used for the Liquid Glass
-/// panel style. Never instantiated during offscreen rendering or when Reduce
-/// Transparency is active.
+/// True behind-window frosted vibrancy used for the Liquid Glass panel style,
+/// adapting its material and appearance polarity to both dark and bright/pastel
+/// Theme Styles.
 private struct PanelGlassBackdrop: NSViewRepresentable {
+    var isLightSurface: Bool = false
+
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        view.appearance = NSAppearance(named: .darkAqua)
-        view.isEmphasized = true
+        apply(to: view)
         return view
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        if nsView.material != .hudWindow { nsView.material = .hudWindow }
-        if nsView.blendingMode != .behindWindow { nsView.blendingMode = .behindWindow }
-        if nsView.state != .active { nsView.state = .active }
+        apply(to: nsView)
+    }
+
+    private func apply(to view: NSVisualEffectView) {
+        let desiredMaterial: NSVisualEffectView.Material = isLightSurface ? .popover : .hudWindow
+        let desiredAppearance = NSAppearance(named: isLightSurface ? .aqua : .darkAqua)
+        if view.material != desiredMaterial { view.material = desiredMaterial }
+        if view.blendingMode != .behindWindow { view.blendingMode = .behindWindow }
+        if view.state != .active { view.state = .active }
+        if view.appearance?.name != desiredAppearance?.name { view.appearance = desiredAppearance }
+        view.isEmphasized = true
     }
 }
 
@@ -405,6 +466,29 @@ private struct NotchContextMenuModifier: ViewModifier {
                         Label("Open Notch Panel", systemImage: "chevron.down")
                     }
                     Divider()
+                }
+
+                Menu {
+                    ForEach(Theme.StyleCategory.allCases) { category in
+                        Section(category.displayName) {
+                            ForEach(Theme.Style.allCases.filter { $0.category == category }) { style in
+                                Button {
+                                    Haptics.alignment()
+                                    withAnimation(Motion.ambient) {
+                                        environment.settings.applyThemeStyle(style)
+                                    }
+                                } label: {
+                                    let isActive = environment.settings.effectiveThemeStyle == style
+                                    Label(
+                                        isActive ? "\(style.displayName) ✓" : style.displayName,
+                                        systemImage: style.systemImage
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Theme Style", systemImage: "paintbrush.pointed")
                 }
 
                 Button {

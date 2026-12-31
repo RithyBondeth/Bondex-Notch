@@ -622,20 +622,37 @@ enum AntigravityLogParser {
 }
 
 /// Reads non-sensitive account/plan metadata from Antigravity's local files
-/// (`~/Library/Logs/Antigravity/language_server.log`,
-/// `~/.gemini/config/config.json`, and
+/// (`~/Library/Logs/Antigravity/*.log`, `~/.gemini/antigravity/log/*.log`, and
 /// `~/Library/Application Support/Antigravity/app_storage.json`).
 ///
-/// Only the resolved plan tier (e.g. `g1-pro-tier` -> "Pro"), Cloud-ToS, and
-/// AI-Credits flags are inspected; tokens, usernames, emails, and other
-/// settings are ignored.
+/// Only the resolved plan tier (e.g. `g1-pro-tier` -> "Pro", `g1-ultra-tier`
+/// -> "Ultra", `g1-plus-tier` -> "Plus") and Cloud-ToS flag are inspected;
+/// tokens, usernames, emails, and other settings are ignored. AI Credits
+/// overage settings are intentionally never treated as a subscription plan.
 enum AntigravityConfigReader {
+
+    /// Extracts the latest Antigravity plan name logged during sign-in across
+    /// one or more log files (ordered oldest to newest).
+    static func planFromLogs(_ logs: [Data]) -> String? {
+        var latest: String?
+        for data in logs {
+            if let plan = planFromLog(data) {
+                latest = plan
+            }
+        }
+        return latest
+    }
 
     /// Extracts the latest Antigravity plan name logged during sign-in
     /// (for example `Unified sign-in chose "g1-pro-tier"` -> `"Pro"`).
     static func planFromLog(_ data: Data) -> String? {
         var latestTier: String?
-        let marker = Array("plans.go".utf8)
+        let markers = [
+            Array("plans.go".utf8),
+            Array("Unified sign-in".utf8),
+            Array("user_tier".utf8),
+            Array("tier_id".utf8)
+        ]
         data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
             guard let base = buffer.baseAddress else { return }
             var start = 0
@@ -649,7 +666,9 @@ enum AntigravityConfigReader {
                 }
                 let length = end - start
                 if length > 0,
-                   marker.withUnsafeBytes({ memmem(base + start, length, $0.baseAddress, $0.count) != nil }),
+                   markers.contains(where: { marker in
+                       marker.withUnsafeBytes { memmem(base + start, length, $0.baseAddress, $0.count) != nil }
+                   }),
                    let line = String(data: Data(bytes: base + start, count: length), encoding: .utf8),
                    let tier = extractTierIdentifier(from: line) {
                     latestTier = tier
@@ -684,7 +703,18 @@ enum AntigravityConfigReader {
     }
 
     private static func extractTierIdentifier(from line: String) -> String? {
-        for cue in ["chose \"", "selected \"", "tier \""] {
+        for cue in [
+            "chose \"",
+            "selected \"",
+            "tier \"",
+            "tier_id: \"",
+            "tier_id\":\"",
+            "user_tier: \"",
+            "user_tier\":\"",
+            "plan_type: \"",
+            "plan_type\":\"",
+            "plan \""
+        ] {
             guard let startRange = line.range(of: cue, options: .caseInsensitive) else { continue }
             let rest = line[startRange.upperBound...]
             guard let endQuote = rest.firstIndex(of: "\"") else { continue }
@@ -694,13 +724,19 @@ enum AntigravityConfigReader {
         return nil
     }
 
+    /// Resolves Antigravity's plan badge automatically from local sign-in logs,
+    /// Cloud-ToS state, or the last auto-detected tier, without ever falling
+    /// back to non-plan toggles such as `useAiCredits` ("Credits").
     static func badge(
-        configData: Data?,
+        configData: Data? = nil,
         appStorageData: Data?,
         logData: Data? = nil,
+        logDatas: [Data] = [],
         cachedPlan: String? = nil
     ) -> String? {
-        if let logData, let plan = planFromLog(logData) {
+        var logs = logDatas
+        if let logData { logs.append(logData) }
+        if let plan = planFromLogs(logs) {
             return plan
         }
         if let appStorageData, let json = LogJSON.object(appStorageData) {
@@ -709,15 +745,11 @@ enum AntigravityConfigReader {
                 return "Cloud"
             }
         }
-        if let cachedPlan, !cachedPlan.isEmpty {
+        if let cachedPlan, !cachedPlan.isEmpty,
+           cachedPlan.caseInsensitiveCompare("Credits") != .orderedSame {
             return cachedPlan
         }
-        if let configData,
-           let json = LogJSON.object(configData),
-           let settings = json["userSettings"] as? [String: Any],
-           (settings["useAiCredits"] as? Bool) == true {
-            return "Credits"
-        }
+        _ = configData
         return nil
     }
 }

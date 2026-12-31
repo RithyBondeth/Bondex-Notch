@@ -10,11 +10,13 @@ enum AgentUsageReport {
 
     static func run() -> Int32 {
         let started = Date()
+        let preferences = SettingsStore.storedPreferences()
         // The same cache the tab uses, so a second run shows what a launch
         // after the first costs.
         let snapshot = AgentUsageScanner(
             roots: .standard(),
-            cacheURL: AgentUsageScanner.standardCacheURL
+            cacheURL: AgentUsageScanner.standardCacheURL,
+            persistedAntigravityPlan: preferences.antigravityDetectedPlan
         ).scanNow()
         let elapsed = Date().timeIntervalSince(started)
         print(render(snapshot))

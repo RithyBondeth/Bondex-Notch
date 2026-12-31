@@ -563,7 +563,7 @@ final class AgentUsageLedgerTests: XCTestCase {
     }
 
     func testCodexUsageAndLimitsFlowIntoTheSnapshot() throws {
-        let limits = #"{"primary":{"used_percent":20,"window_minutes":300,"resets_in_seconds":600},"plan_type":"pro"}"#
+        let limits = #"{"primary":{"used_percent":20,"window_minutes":300,"resets_in_seconds":3600},"plan_type":"pro"}"#
         try write([
             codexTurnContext,
             codexTokenCount(total: (10_000, 8_000, 500), last: (10_000, 8_000, 500), limits: limits)
@@ -586,6 +586,34 @@ final class AgentUsageLedgerTests: XCTestCase {
         // gpt-5.1-codex: 2,000 × $1.25 + 8,000 × $0.125 + 500 × $10, per million.
         XCTAssertEqual(tally.cost, 0.0085, accuracy: 0.000_001)
         XCTAssertEqual(today.cacheShare!, 0.8, accuracy: 0.000_1)
+    }
+
+    func testExpiredCodexSessionWindowIsDroppedWhileActiveWeekRemains() throws {
+        // Primary 5h session resets at 03:30 (30m before `now` = 04:00),
+        // while the weekly window resets days later. Only the live weekly
+        // window should appear; the plan badge stays intact.
+        let limits = """
+        {"primary":{"used_percent":29,"window_minutes":300,"resets_in_seconds":600},\
+        "secondary":{"used_percent":20,"window_minutes":10080,"resets_in_seconds":432000},\
+        "plan_type":"plus"}
+        """
+        try write([
+            #"{"timestamp":"2026-10-02T03:19:00.000Z","type":"turn_context","payload":{"cwd":"/tmp","model":"gpt-6.3-astra"}}"#,
+            codexTokenCount(total: (10_000, 8_000, 500), last: (10_000, 8_000, 500), limits: limits)
+        ], to: "codex/2026/10/02/rollout-expired.jsonl")
+
+        let ledger = AgentUsageLedger()
+        ledger.scan(roots, now: now)
+        let snapshot = ledger.snapshot(now: now, claudeLimits: nil, calendar: utc)
+
+        let codex = snapshot.status(for: .codex)
+        XCTAssertEqual(codex.plan, "Plus")
+        XCTAssertEqual(codex.limits?.windows.map(\.label), ["Week"])
+        XCTAssertEqual(codex.limits?.windows.first?.usedPercent, 20)
+        // gpt-6.3-astra is priced ($8 in, $40 out, $0.40 cache read).
+        let tally = try XCTUnwrap(snapshot.summary(for: .today).byProvider[.codex])
+        XCTAssertEqual(tally.unpricedTokens, 0)
+        XCTAssertEqual(tally.cost, (2_000 * 8.0 + 8_000 * 0.4 + 500 * 40.0) / 1_000_000, accuracy: 1e-9)
     }
 
     func testUnpricedModelsMakeTheTotalALowerBound() throws {
@@ -708,11 +736,11 @@ final class AgentUsageLedgerTests: XCTestCase {
 
         let ledger = AgentUsageLedger()
         ledger.scan(roots, now: now)
-        let snapshot = ledger.snapshot(now: now, claudeLimits: nil, antigravityBadge: "Credits", calendar: utc)
+        let snapshot = ledger.snapshot(now: now, claudeLimits: nil, antigravityBadge: "Pro", calendar: utc)
 
         let agyStatus = snapshot.status(for: .antigravity)
         XCTAssertTrue(agyStatus.hasLogs)
-        XCTAssertEqual(agyStatus.plan, "Credits")
+        XCTAssertEqual(agyStatus.plan, "Pro")
         XCTAssertEqual(snapshot.visibleProviders, [.antigravity])
 
         let activity = try XCTUnwrap(agyStatus.activity)
@@ -752,26 +780,38 @@ final class AgentUsageLedgerTests: XCTestCase {
         XCTAssertEqual(AgentModelName.display("gemini-4-neon-xhigh"), "Gemini 4 Neon")
         XCTAssertEqual(AgentModelName.display("gemini-4-hydrogen-tiered-high"), "Gemini 4 Hydrogen")
         XCTAssertEqual(AgentModelName.display("gemini-helium-high"), "Gemini Helium")
+        XCTAssertEqual(AgentModelName.display("claude-opus-5-6"), "Opus 5.6")
+        XCTAssertEqual(AgentModelName.display("claude-opus-5-5-high"), "Opus 5.5")
+        XCTAssertEqual(AgentModelName.display("claude-sonnet-5-5-medium"), "Sonnet 5.5")
+        XCTAssertEqual(AgentModelName.display("claude-haiku-5-5"), "Haiku 5.5")
+        XCTAssertEqual(AgentModelName.display("gpt-6.3-astra"), "GPT-6.3 Astra")
         XCTAssertEqual(AgentPricing.normalized("models/gemini-2.5-pro-preview-05-06"), "gemini-2.5-pro-preview")
         XCTAssertEqual(AgentPricing.normalized("gemini-4-neon-xhigh"), "gemini-4-neon")
         XCTAssertEqual(AgentPricing.normalized("gemini-4-hydrogen-tiered-high"), "gemini-4-hydrogen")
         XCTAssertEqual(AgentPricing.normalized("gemini-helium-high"), "gemini-helium")
+        XCTAssertEqual(AgentPricing.normalized("claude-opus-5-5-high"), "claude-opus-5-5")
+        XCTAssertEqual(AgentPricing.normalized("claude-sonnet-5-5-medium"), "claude-sonnet-5-5")
         XCTAssertNotNil(AgentPricing.rates(for: "models/gemini-2.5-pro-preview-05-06"))
         XCTAssertNotNil(AgentPricing.rates(for: "gemini-3.1-pro-preview"))
         XCTAssertEqual(AgentPricing.rates(for: "gemini-4-neon-xhigh"), .google(3, 15, cacheRead: 0.15))
         XCTAssertEqual(AgentPricing.rates(for: "gemini-4-carbon-high"), .google(4, 20, cacheRead: 0.2))
         XCTAssertEqual(AgentPricing.rates(for: "gemini-4-hydrogen-tiered-high"), .google(1.5, 7.5, cacheRead: 0.075))
         XCTAssertEqual(AgentPricing.rates(for: "gemini-helium-high"), .google(1.5, 7.5, cacheRead: 0.075))
+        XCTAssertEqual(AgentPricing.rates(for: "claude-opus-5-6"), .anthropic(4, 20, cacheRead: 0.2, fast: 2))
+        XCTAssertEqual(AgentPricing.rates(for: "claude-opus-5-5-high"), .anthropic(4, 20, cacheRead: 0.2, fast: 2))
+        XCTAssertEqual(AgentPricing.rates(for: "claude-sonnet-5-5-medium"), .anthropic(2, 10, cacheRead: 0.2))
+        XCTAssertEqual(AgentPricing.rates(for: "claude-haiku-5-5"), .anthropic(0.1, 0.5, cacheRead: 0.01))
+        XCTAssertEqual(AgentPricing.rates(for: "gpt-6.3-astra"), .openAI(8, 40, cacheRead: 0.4))
         XCTAssertEqual(
             AntigravityLogParser.projectName(fromWorkspaceURIs: #"["file:///Users/me/Projects/Bondex-Notch"]"#),
             "Bondex-Notch"
         )
-        XCTAssertEqual(
+        // AI Credits overage toggle is NEVER treated as a plan tier.
+        XCTAssertNil(
             AntigravityConfigReader.badge(
                 configData: Data(#"{"userSettings":{"useAiCredits":true}}"#.utf8),
                 appStorageData: Data(#"{"agy.onboarding.lastLoginIsGcpTos":"false"}"#.utf8)
-            ),
-            "Credits"
+            )
         )
         XCTAssertEqual(
             AntigravityConfigReader.badge(
@@ -787,27 +827,26 @@ final class AgentUsageLedgerTests: XCTestCase {
             )
         )
 
-        // Real plan tier from Antigravity's language_server.log outranks the
-        // Credits overage toggle, and maps tier IDs consistently with Claude/Codex.
-        let proLog = Data("""
-            I1230 10:46:56.910678  532913 plans.go:618] Unified sign-in chose "free-tier" for the account
-            I1230 13:20:35.433880 1176852 plans.go:618] Unified sign-in chose "g1-pro-tier" for the account without asking
-            """.utf8)
+        // Real plan tier from Antigravity's language_server.log maps tier IDs
+        // consistently with Claude/Codex, and newer log files win over older ones.
+        let freeLog = Data(#"I1230 10:46:56.910678  532913 plans.go:618] Unified sign-in chose "free-tier" for the account"#.utf8)
+        let proLog = Data(#"I1230 13:20:35.433880 1176852 plans.go:618] Unified sign-in chose "g1-pro-tier" for the account without asking"#.utf8)
         XCTAssertEqual(
             AntigravityConfigReader.badge(
                 configData: Data(#"{"userSettings":{"useAiCredits":true}}"#.utf8),
                 appStorageData: Data(#"{"agy.onboarding.lastLoginIsGcpTos":"false"}"#.utf8),
-                logData: proLog
+                logDatas: [freeLog, proLog]
             ),
             "Pro"
         )
         XCTAssertEqual(AntigravityConfigReader.planName("g1-ultra-tier"), "Ultra")
         XCTAssertEqual(AntigravityConfigReader.planName("g1-plus-tier"), "Plus")
+        XCTAssertEqual(AntigravityConfigReader.planName("team-standard"), "Team")
         XCTAssertEqual(AntigravityConfigReader.planName("team-premium"), "Team")
         XCTAssertEqual(AntigravityConfigReader.planName("gemini-enterprise"), "Enterprise")
         XCTAssertEqual(AntigravityConfigReader.planName("standard-tier"), "Free")
 
-        // Cached plan survives log rotation without reverting to "Credits".
+        // Cached plan survives log rotation, while a legacy "Credits" cache is ignored.
         XCTAssertEqual(
             AntigravityConfigReader.badge(
                 configData: Data(#"{"userSettings":{"useAiCredits":true}}"#.utf8),
@@ -816,6 +855,14 @@ final class AgentUsageLedgerTests: XCTestCase {
                 cachedPlan: "Pro"
             ),
             "Pro"
+        )
+        XCTAssertNil(
+            AntigravityConfigReader.badge(
+                configData: Data(#"{"userSettings":{"useAiCredits":true}}"#.utf8),
+                appStorageData: nil,
+                logData: nil,
+                cachedPlan: "Credits"
+            )
         )
     }
 }

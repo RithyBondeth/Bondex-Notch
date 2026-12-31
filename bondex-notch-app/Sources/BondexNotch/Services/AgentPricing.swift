@@ -59,6 +59,7 @@ enum AgentPricing {
         "claude-fable-5": .anthropic(10, 50, cacheRead: 1),
         "claude-mythos-5": .anthropic(10, 50, cacheRead: 1),
         "claude-mythos-preview": .anthropic(25, 125, cacheRead: 2.5),
+        "claude-opus-5-6": .anthropic(4, 20, cacheRead: 0.2, fast: 2),
         "claude-opus-5-5": .anthropic(4, 20, cacheRead: 0.2, fast: 2),
         "claude-opus-5": .anthropic(5, 25, cacheRead: 0.5, fast: 2),
         "claude-opus-4-8": .anthropic(5, 25, cacheRead: 0.5, fast: 2),
@@ -74,12 +75,14 @@ enum AgentPricing {
         "claude-sonnet-4": .anthropic(3, 15, cacheRead: 0.3),
         "claude-3-7-sonnet": .anthropic(3, 15, cacheRead: 0.3),
         "claude-3-5-sonnet": .anthropic(3, 15, cacheRead: 0.3),
+        "claude-haiku-5-5": .anthropic(0.1, 0.5, cacheRead: 0.01),
         "claude-haiku-4-5": .anthropic(1, 5, cacheRead: 0.1),
         "claude-3-5-haiku": .anthropic(0.8, 4, cacheRead: 0.08),
         "claude-3-opus": .anthropic(15, 75, cacheRead: 1.5),
         "claude-3-haiku": .anthropic(0.25, 1.25, cacheRead: 0.03),
 
         // OpenAI models Codex runs
+        "gpt-6.3-astra": .openAI(8, 40, cacheRead: 0.4),
         "gpt-6-astra": .openAI(10, 50, cacheRead: 1),
         "gpt-6.1-sol": .openAI(2, 10, cacheRead: 0.1),
         "gpt-6-sol": .openAI(2, 10, cacheRead: 0.2),
@@ -163,17 +166,16 @@ enum AgentPricing {
         if let range = id.range(of: #"-\d{2}-\d{2}$"#, options: .regularExpression) {
             id.removeSubrange(range)
         }
-        // Antigravity appends thinking-effort and tier tags (`-tiered`,
-        // `-xhigh`, `-high`, `-medium`, `-low`) to Gemini model IDs without
-        // changing their per-token API list rates.
-        if id.hasPrefix("gemini-") {
-            for suffix in ["-xhigh", "-high", "-medium", "-low"] where id.hasSuffix(suffix) {
-                id.removeLast(suffix.count)
-                break
-            }
-            if id.hasSuffix("-tiered") {
-                id.removeLast("-tiered".count)
-            }
+        // Antigravity (and reasoning hosts) append thinking-effort and tier
+        // tags (`-tiered`, `-xhigh`, `-high`, `-medium`, `-low`) to Gemini and
+        // third-party model IDs (e.g. `claude-opus-5-5-high`,
+        // `claude-sonnet-5-5-medium`) without changing per-token API rates.
+        for suffix in ["-xhigh", "-high", "-medium", "-low"] where id.hasSuffix(suffix) {
+            id.removeLast(suffix.count)
+            break
+        }
+        if id.hasSuffix("-tiered") {
+            id.removeLast("-tiered".count)
         }
         return id
     }

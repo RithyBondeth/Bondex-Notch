@@ -77,7 +77,9 @@ final class AppEnvironment: ObservableObject {
         self.clipboard = ClipboardHistoryService()
         self.shelf = ShelfService(events: events, defaults: defaults)
         self.agents = AgentActivityService(events: events)
-        self.agentUsage = AgentUsageService()
+        self.agentUsage = AgentUsageService(
+            persistedAntigravityPlan: settings.preferences.antigravityDetectedPlan
+        )
         self.liveActivities = LiveActivityService(events: events)
         self.notifications = NotificationService(events: events)
         self.updates = UpdateService()
@@ -196,6 +198,11 @@ final class AppEnvironment: ObservableObject {
         }
         agents.onFinished = { [weak self] kind, elapsed in
             self?.agentFinished(kind, after: elapsed)
+        }
+        agentUsage.onDetectedAntigravityPlan = { [weak self] detected in
+            guard let self,
+                  self.settings.preferences.antigravityDetectedPlan != detected else { return }
+            self.settings.preferences.antigravityDetectedPlan = detected
         }
 
         // A turn that just ended has just written its usage, so the Agents tab
@@ -566,6 +573,9 @@ final class AppEnvironment: ObservableObject {
     /// live-activity or Downloads watchers and mix this Mac's state into the
     /// shots.
     var activatesServices = true
+    /// Ensures installed agent hooks are synced once per launch as soon as
+    /// onboarding is complete and agent activity is enabled.
+    private var hasSyncedAgentHooks = false
 
     private var isDisplayAsleep = false
     private var isScreenLocked = false
@@ -762,10 +772,22 @@ final class AppEnvironment: ObservableObject {
             // Keep hook DispatchSource active while asleep/locked so long runs
             // still notify, but pause periodic process presence polling.
             agents.setPresencePollingPaused(!displayActive)
+            if mayAskForPermissions, !hasSyncedAgentHooks {
+                hasSyncedAgentHooks = true
+                DispatchQueue.global(qos: .utility).async {
+                    let synced = AgentHookSetup.syncInstalledAgents()
+                    if !synced.isEmpty {
+                        Log.agent.info(
+                            "Synced agent hooks for \(synced.map(\.id).joined(separator: ", "), privacy: .public)"
+                        )
+                    }
+                }
+            }
         } else {
             agents.stop()
         }
 
+        agentUsage.setPersistedAntigravityPlan(preferences.antigravityDetectedPlan)
         if !settings.isTabEnabled(.agents) {
             agentUsage.stop()
         } else if displayActive {
@@ -997,6 +1019,11 @@ final class AppEnvironment: ObservableObject {
             smartProfiles.turnOff()
             commandPalette.dismiss()
             accessibilityAnnouncements.announce("Smart profiles off")
+
+        case let .applyThemeStyle(style):
+            settings.applyThemeStyle(style)
+            commandPalette.dismiss()
+            accessibilityAnnouncements.announce("Theme switched to \(style.displayName)")
 
         case let .openSettings(page):
             commandPalette.dismiss()
@@ -1295,6 +1322,22 @@ final class AppEnvironment: ObservableObject {
                 priority: 89,
                 action: .disableProfiles
             ))
+        }
+
+        commands += Theme.Style.allCases.enumerated().map { index, style in
+            CommandPaletteCommand(
+                id: "theme-\(style.rawValue)",
+                title: "Theme: \(style.displayName)",
+                subtitle: settings.effectiveThemeStyle == style
+                    ? "Currently active · \(style.tagline)"
+                    : style.tagline,
+                systemImage: style.systemImage,
+                category: "Theme",
+                keywords: ["theme", "style", "skin", "appearance", style.category.displayName]
+                    + style.searchKeywords,
+                priority: 95 + index,
+                action: .applyThemeStyle(style)
+            )
         }
 
         commands += SettingsPage.allCases.enumerated().map { index, page in

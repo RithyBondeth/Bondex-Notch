@@ -101,7 +101,7 @@ struct AudioOutputStrip: View {
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.white.opacity(interactive ? 0.16 : 0.12))
+                    .fill(Theme.trackFill)
                     .frame(height: railHeight)
 
                 Capsule()
@@ -219,14 +219,14 @@ struct AudioOutputStrip: View {
                     .fill(
                         isShowingOutputs
                             ? accent.opacity(0.16)
-                            : Color.white.opacity(isHoveringPicker ? 0.12 : 0.065)
+                            : (isHoveringPicker ? Theme.controlFillHover : Theme.controlFill)
                     )
             )
             .overlay(
                 Capsule(style: .continuous)
                     .strokeBorder(
-                        isShowingOutputs ? accent.opacity(0.35) : Color.white.opacity(0.08),
-                        lineWidth: 0.7
+                        isShowingOutputs ? accent.opacity(0.35) : Theme.controlStroke,
+                        lineWidth: 0.75
                     )
             )
             .contentShape(Capsule())

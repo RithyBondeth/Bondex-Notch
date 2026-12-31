@@ -32,17 +32,30 @@ struct AgentHookSetup {
         let kind: AgentKind
         let file: URL
         let events: [String]
-        /// Written on each new hook, in seconds. A hook that hangs holds the
-        /// agent up, and Bondex's returns in about 12 ms.
+        /// Written on each new hook, in the agent's own unit: seconds for
+        /// Claude Code, Codex, Antigravity, and Cursor; milliseconds for Gemini
+        /// CLI. A hook that hangs holds the agent up, and Bondex's returns in
+        /// about 12 ms.
         let timeout: Int?
         /// The agent holds back new or changed hooks until they are reviewed,
         /// so the person should expect that rather than be surprised by it.
         let asksToTrustChanges: Bool
         var format: Format = .standard
+        /// Optional marker files that prove this specific agent is installed
+        /// when its parent directory is shared with another tool (for example,
+        /// Antigravity and Gemini CLI both live under `~/.gemini`).
+        var presenceFiles: [URL]? = nil
 
         /// The folder the agent keeps its settings in. Its absence means the
         /// agent is not on this Mac, so there is nothing to set up.
         var agentDirectory: URL { file.deletingLastPathComponent() }
+
+        func isAgentInstalled(fileManager: FileManager = .default) -> Bool {
+            if let presenceFiles {
+                return presenceFiles.contains { fileManager.fileExists(atPath: $0.path) }
+            }
+            return fileManager.fileExists(atPath: agentDirectory.path)
+        }
 
         /// The path the way people write it, for display.
         var displayPath: String {
@@ -123,6 +136,31 @@ struct AgentHookSetup {
                     timeout: 2,
                     asksToTrustChanges: false,
                     format: .flatHooks(version: 1)
+                )
+            case AgentKind.gemini.id:
+                // GEMINI_CLI_HOME holds a .gemini folder, as the home folder does.
+                let root = environment["GEMINI_CLI_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+                    .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? home
+                let directory = root.appendingPathComponent(".gemini", isDirectory: true)
+                let file = directory.appendingPathComponent("settings.json")
+                return Target(
+                    kind: kind,
+                    file: file,
+                    // Gemini CLI's names for the same moments: BeforeAgent is a
+                    // prompt, AfterAgent the end of a turn, and Notification
+                    // carries its tool-permission prompts.
+                    events: ["BeforeAgent", "BeforeTool", "AfterTool", "Notification", "AfterAgent", "SessionEnd"],
+                    // Milliseconds: a 2 here would kill the hook after 2 ms.
+                    timeout: 2000,
+                    asksToTrustChanges: false,
+                    // Antigravity also creates `~/.gemini/` (`antigravity/` and
+                    // `config/`), so require a Gemini CLI-specific file before
+                    // treating Gemini CLI as installed on this Mac.
+                    presenceFiles: [
+                        file,
+                        directory.appendingPathComponent("oauth_creds.json"),
+                        directory.appendingPathComponent("google_accounts.json")
+                    ]
                 )
             default:
                 return nil
@@ -214,7 +252,7 @@ struct AgentHookSetup {
     // MARK: Files
 
     func state() -> State {
-        guard FileManager.default.fileExists(atPath: target.agentDirectory.path) else { return .agentMissing }
+        guard target.isAgentInstalled() else { return .agentMissing }
         let file = target.file.resolvingSymlinksInPath()
         guard FileManager.default.fileExists(atPath: file.path) else { return .notSetUp }
         guard let data = FileManager.default.contents(atPath: file.path) else {

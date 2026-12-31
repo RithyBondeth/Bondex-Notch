@@ -272,18 +272,11 @@ struct FocusStartChip: View {
             .frame(height: 24)
             .background(
                 Capsule(style: .continuous)
-                    .fill(Color.white.opacity(isHovering ? 0.12 : 0.06))
+                    .fill(isHovering ? Theme.controlFillHover : Theme.controlFill)
             )
             .overlay(
                 Capsule(style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(isHovering ? 0.22 : 0.12), Color.white.opacity(0.05)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.7
-                    )
+                    .strokeBorder(Theme.controlStroke, lineWidth: 0.8)
             )
             .contentShape(Capsule())
         }
@@ -338,7 +331,7 @@ struct KeepAwakeChip: View {
                     .fill(
                         keepAwake.isActive
                             ? activeTint.opacity(isHovering ? 0.22 : 0.15)
-                            : Color.white.opacity(isHovering ? 0.12 : 0.06)
+                            : (isHovering ? Theme.controlFillHover : Theme.controlFill)
                     )
             )
             .overlay(
@@ -346,8 +339,8 @@ struct KeepAwakeChip: View {
                     .strokeBorder(
                         keepAwake.isActive
                             ? activeTint.opacity(isHovering ? 0.48 : 0.34)
-                            : Color.white.opacity(isHovering ? 0.18 : 0.09),
-                        lineWidth: 0.7
+                            : Theme.controlStroke,
+                        lineWidth: 0.8
                     )
             )
             .shadow(color: keepAwake.isActive ? activeTint.opacity(0.22) : .clear, radius: 6)

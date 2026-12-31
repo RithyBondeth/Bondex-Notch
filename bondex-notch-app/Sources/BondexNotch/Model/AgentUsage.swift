@@ -124,6 +124,29 @@ struct ProviderLimits: Equatable, Sendable, Codable {
     /// runs, so this is shown once it is no longer fresh.
     var observedAt: Date
     var source: Source
+
+    /// Keeps only allowance windows that have not yet renewed at `now`.
+    ///
+    /// Codex writes rate-limit snapshots into its session log only while it is
+    /// running, so an older 5-hour session window stays in the file long after
+    /// it has reset. Dropping expired windows prevents frozen "renews in 1m"
+    /// bars while leaving still-valid weekly windows intact.
+    func active(at now: Date) -> ProviderLimits? {
+        guard observedAt <= now.addingTimeInterval(300),
+              now.timeIntervalSince(observedAt) < 7 * 86_400
+        else { return nil }
+        let live = windows.filter { window in
+            if let resetsAt = window.resetsAt {
+                return resetsAt > now
+            }
+            if window.minutes > 0 {
+                return now.timeIntervalSince(observedAt) < TimeInterval(window.minutes) * 60
+            }
+            return true
+        }
+        guard !live.isEmpty else { return nil }
+        return ProviderLimits(windows: live, observedAt: observedAt, source: source)
+    }
 }
 
 enum UsageRange: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -240,8 +263,8 @@ struct ProviderStatus: Equatable, Sendable {
     var limits: ProviderLimits?
     /// Local rolling telemetry, used by providers without server quota files.
     var activity: ProviderActivity?
-    /// The plan's marketing name or billing badge, when a local file states it
-    /// ("Plus", "Pro", "Credits", "Cloud").
+    /// The plan's marketing name when a local file states it
+    /// ("Free", "Plus", "Pro", "Ultra", "Max", "Team", "Enterprise", "Cloud").
     var plan: String?
     /// The model of the newest request, as a raw ID.
     var model: String?

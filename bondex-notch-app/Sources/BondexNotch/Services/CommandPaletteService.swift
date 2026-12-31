@@ -24,6 +24,7 @@ struct CommandPaletteCommand: Identifiable, Equatable {
         case activateProfile(UUID)
         case automaticProfiles
         case disableProfiles
+        case applyThemeStyle(Theme.Style)
         case openSettings(SettingsPage)
     }
 

@@ -60,7 +60,12 @@ struct SettingsView: View {
 
     var body: some View {
         ZStack {
-            SettingsGlassBackdrop(accent: settings.effectiveAccentColor)
+            SettingsGlassBackdrop(
+                accent: settings.effectiveAccentColor,
+                secondary: settings.effectiveThemeStyle == .obsidian
+                    ? Color.blue
+                    : settings.effectiveThemeStyle.secondaryAccentColor
+            )
 
             HStack(spacing: 0) {
                 sidebar
@@ -236,18 +241,19 @@ private struct SettingsSidebarButton: View {
 
 private struct SettingsGlassBackdrop: View {
     let accent: Color
+    var secondary: Color = .blue
 
     var body: some View {
         ZStack {
             Color(red: 0.055, green: 0.06, blue: 0.075)
             RadialGradient(
-                colors: [accent.opacity(0.13), accent.opacity(0.035), .clear],
+                colors: [accent.opacity(0.14), accent.opacity(0.035), .clear],
                 center: .topTrailing,
                 startRadius: 0,
                 endRadius: 430
             )
             RadialGradient(
-                colors: [Color.blue.opacity(0.055), .clear],
+                colors: [secondary.opacity(0.075), .clear],
                 center: .bottomLeading,
                 startRadius: 0,
                 endRadius: 360
@@ -841,9 +847,9 @@ private struct WidgetSettings: View {
                 Text("Agent Activity")
             } footer: {
                 Text("""
-                Shows a mark beside the notch while Claude Code, Codex or \
-                Antigravity is working, with what it is doing and how long it \
-                has been at it.
+                Shows a mark beside the notch while Claude Code, Codex, \
+                Antigravity, Cursor, or Gemini CLI is working, with what it is \
+                doing and how long it has been at it.
                 """)
                 .font(.caption)
             }
@@ -854,8 +860,9 @@ private struct WidgetSettings: View {
                 Codex's and Antigravity's own local transcripts. Codex records \
                 its plan and limits in the same logs; Claude's limits come from \
                 the Claude desktop app, which keeps them while it runs, and its \
-                plan from the account profile Claude Code caches. Spend is what \
-                the tokens would cost at public API prices.
+                plan from the account profile Claude Code caches. Antigravity's \
+                plan is detected automatically from its local sign-in logs. \
+                Spend is what the tokens would cost at public API prices.
                 """)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -1227,28 +1234,61 @@ private struct ShortcutSettings: View {
 
 private struct AppearanceSettings: View {
     @ObservedObject var settings: SettingsStore
-    @State private var previewExpanded = true
+    @State private var previewMode: AppearancePreviewMode = .expanded
 
     var body: some View {
         Form {
             Section {
                 NotchAppearancePreview(
                     settings: settings,
-                    isExpanded: $previewExpanded
+                    mode: previewMode
                 )
                 .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
             } header: {
                 HStack {
                     Text("Live preview")
                     Spacer()
-                    Picker("Preview state", selection: $previewExpanded) {
-                        Text("Expanded").tag(true)
-                        Text("Peek").tag(false)
+                    Picker("Preview state", selection: $previewMode) {
+                        ForEach(AppearancePreviewMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(width: 148)
+                    .frame(width: 210)
+                }
+            }
+
+            Section {
+                ThemeStyleGallery(settings: settings)
+
+                Toggle("Theme decorative accents", isOn: binding(\.themeDecorationsEnabled))
+                Text("Adds subtle edge details such as HUD brackets, starlight sparkles, sakura petals, and dual-tone neon rails without affecting idle CPU.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 10) {
+                    BuddyMascot(
+                        energy: 0.92,
+                        isAnimated: false,
+                        skin: settings.effectiveBuddySkin
+                    )
+                    .frame(width: 30, height: 30)
+
+                    Picker("Wellness buddy style", selection: binding(\.buddySkinOverride)) {
+                        ForEach(Theme.BuddySkinPreference.allCases) { option in
+                            Text(option.displayName).tag(option)
+                        }
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("Theme style")
+                    Spacer()
+                    Text(settings.preferences.themeStyle.displayName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(settings.effectiveAccentColor)
                 }
             }
 
@@ -1428,15 +1468,23 @@ private struct AppearanceSettings: View {
 }
 
 /// Interactive miniature desktop stage showing the user's live notch shape,
-/// material, accent, rim, corner radii, and shadow in real time.
+/// theme palette, motifs, material, accent, rim, corner radii, shadow, and
+/// companion buddy in real time.
 private struct NotchAppearancePreview: View {
     @ObservedObject var settings: SettingsStore
-    @Binding var isExpanded: Bool
+    let mode: AppearancePreviewMode
 
     private var prefs: Preferences { settings.preferences }
+    private var resolvedTheme: Theme.Resolved { settings.effectiveTheme }
+    private var themeStyle: Theme.Style { resolvedTheme.style }
     private var accent: Color { settings.effectiveAccentColor }
+    private var secondaryAccent: Color { resolvedTheme.secondaryAccent }
+    private var secondaryRimTint: Color? {
+        themeStyle == .obsidian ? nil : secondaryAccent
+    }
     private var isFloating: Bool { prefs.notchSilhouette == .floatingIsland }
     private var isGlass: Bool { prefs.panelStyle == .glass }
+    private var isExpanded: Bool { mode != .peek }
 
     private var scaledWidth: CGFloat {
         if !isExpanded { return 188 }
@@ -1491,7 +1539,7 @@ private struct NotchAppearancePreview: View {
                 }
                 .overlay {
                     RadialGradient(
-                        colors: [Color(red: 0.34, green: 0.56, blue: 0.98).opacity(0.22), .clear],
+                        colors: [secondaryAccent.opacity(0.24), .clear],
                         center: UnitPoint(x: 0.80, y: 0.72),
                         startRadius: 6,
                         endRadius: 150
@@ -1527,20 +1575,54 @@ private struct NotchAppearancePreview: View {
                     .fill(Theme.panelFill(
                         style: prefs.panelStyle,
                         accent: accent,
-                        opacity: prefs.panelOpacity
+                        opacity: prefs.panelOpacity,
+                        theme: themeStyle,
+                        isFloating: isFloating
                     ))
                     .overlay {
                         if isExpanded {
                             shape
-                                .fill(Theme.panelGlow(accent: accent))
-                                .opacity(prefs.panelStyle == .black ? 0.65 : 1)
+                                .fill(Theme.panelGlow(
+                                    accent: accent,
+                                    secondary: secondaryRimTint,
+                                    isLightSurface: resolvedTheme.isLightSurface
+                                ))
+                                .opacity(prefs.panelStyle == .black && themeStyle == .obsidian ? 0.65 : 1)
                         } else {
-                            shape.fill(Theme.peekAmbientGlow(accent: accent))
+                            shape.fill(Theme.peekAmbientGlow(accent: accent, secondary: secondaryRimTint))
                         }
                     }
                     .overlay {
                         if isGlass {
-                            shape.fill(Theme.panelSpecularSheen(accent: accent, isFloating: isFloating))
+                            shape.fill(Theme.panelSpecularSheen(
+                                accent: accent,
+                                secondary: secondaryRimTint,
+                                isFloating: isFloating,
+                                isLightSurface: resolvedTheme.isLightSurface
+                            ))
+                        }
+                    }
+                    .overlay {
+                        if resolvedTheme.motif != .none {
+                            NotchThemeDecorationOverlay(
+                                motif: resolvedTheme.motif,
+                                primary: accent,
+                                secondary: secondaryAccent,
+                                isExpanded: isExpanded,
+                                isFloating: isFloating,
+                                flareInset: scaledFlare,
+                                cornerRadius: scaledBottomRadius,
+                                isAnimated: false
+                            )
+                            .clipShape(shape)
+                        }
+                    }
+                    .overlay(alignment: .top) {
+                        if !isFloating && themeStyle != .obsidian {
+                            NotchCameraCutoutFrame(
+                                notchSize: CGSize(width: 72, height: 13),
+                                theme: resolvedTheme
+                            )
                         }
                     }
                     .overlay(
@@ -1548,16 +1630,18 @@ private struct NotchAppearancePreview: View {
                             Theme.panelRim(
                                 strength: prefs.rimStrength,
                                 tint: accent,
+                                secondaryTint: secondaryRimTint,
                                 isFloating: isFloating,
-                                isGlass: isGlass
+                                isGlass: isGlass,
+                                isLightSurface: resolvedTheme.isLightSurface
                             ),
-                            lineWidth: isGlass || isFloating ? 1.0 : 0.9
+                            lineWidth: themeStyle != .obsidian || isGlass || isFloating ? 1.15 : 0.9
                         )
                     )
                     .frame(width: scaledWidth + scaledFlare * 2, height: scaledHeight)
                     .shadow(
-                        color: .black.opacity(
-                            (isExpanded ? 0.58 : (isFloating ? 0.44 : 0.15))
+                        color: (resolvedTheme.isLightSurface ? resolvedTheme.primaryInk : Color.black).opacity(
+                            (isExpanded ? 0.45 : (isFloating ? 0.38 : 0.15))
                                 * min(max(prefs.shadowStrength, 0), 1)
                         ),
                         radius: isExpanded ? 16 : 9,
@@ -1565,48 +1649,55 @@ private struct NotchAppearancePreview: View {
                     )
 
                 Group {
-                    if isExpanded {
+                    switch mode {
+                    case .expanded:
                         expandedMiniatureContent
-                    } else {
+                    case .peek:
                         peekMiniatureContent
+                    case .buddy:
+                        buddyMiniatureContent
                     }
                 }
                 .frame(width: scaledWidth, height: scaledHeight, alignment: .top)
             }
             .padding(.top, isFloating ? 6 : 0)
-            .animation(Motion.panelExpand(prefs.motionSpeed), value: isExpanded)
+            .animation(Motion.panelExpand(prefs.motionSpeed), value: mode)
             .animation(Motion.content(prefs.motionSpeed), value: isFloating)
             .animation(Motion.hover, value: scaledWidth)
+            .animation(Motion.ambient, value: themeStyle)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 132)
+        .environment(\.notchTheme, resolvedTheme)
+        .environment(\.colorScheme, resolvedTheme.colorScheme)
+        .fontDesign(resolvedTheme.fontDesign)
     }
 
     private var expandedMiniatureContent: some View {
-        VStack(spacing: 7) {
+        let ink = resolvedTheme.primaryInk
+        let miniCard = NotchCardShape(style: resolvedTheme.cardStyle)
+        return VStack(spacing: 7) {
             HStack {
-                Circle().fill(Color.white.opacity(0.24)).frame(width: 7, height: 7)
+                Circle().fill(ink.opacity(0.28)).frame(width: 7, height: 7)
                 Spacer()
                 HStack(spacing: 4) {
-                    Circle().fill(Color.white.opacity(0.22)).frame(width: 7, height: 7)
-                    Circle().fill(Color.white.opacity(0.22)).frame(width: 7, height: 7)
+                    Circle().fill(ink.opacity(0.26)).frame(width: 7, height: 7)
+                    Circle().fill(ink.opacity(0.26)).frame(width: 7, height: 7)
                 }
             }
-            .padding(.top, 6)
+            .padding(.top, 5)
 
             HStack(spacing: 3) {
                 ZStack(alignment: .bottom) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    RoundedRectangle(cornerRadius: max(resolvedTheme.cardStyle.tabTileRadius * 0.5, 2.5), style: .continuous)
                         .fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.14), accent.opacity(0.20)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
+                            resolvedTheme.isLightSurface
+                                ? Color.white.opacity(0.95)
+                                : accent.opacity(0.24)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .strokeBorder(accent.opacity(0.55), lineWidth: 0.6)
+                            RoundedRectangle(cornerRadius: max(resolvedTheme.cardStyle.tabTileRadius * 0.5, 2.5), style: .continuous)
+                                .strokeBorder(accent.opacity(0.62), lineWidth: 0.7)
                         )
                     Capsule()
                         .fill(accent)
@@ -1618,7 +1709,7 @@ private struct NotchAppearancePreview: View {
 
                 ForEach(0..<4, id: \.self) { _ in
                     Circle()
-                        .fill(Color.white.opacity(0.24))
+                        .fill(ink.opacity(0.28))
                         .frame(width: 4.5, height: 4.5)
                         .frame(maxWidth: .infinity)
                         .frame(height: 13)
@@ -1626,11 +1717,15 @@ private struct NotchAppearancePreview: View {
             }
             .padding(2)
             .background(
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .fill(Color.black.opacity(0.45))
+                RoundedRectangle(cornerRadius: max(resolvedTheme.cardStyle.tabTrayRadius * 0.5, 3.5), style: .continuous)
+                    .fill(
+                        resolvedTheme.isLightSurface
+                            ? Color.white.opacity(0.55)
+                            : resolvedTheme.palette.tabTrayTint.color.opacity(0.55)
+                    )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6)
+                        RoundedRectangle(cornerRadius: max(resolvedTheme.cardStyle.tabTrayRadius * 0.5, 3.5), style: .continuous)
+                            .strokeBorder(secondaryAccent.opacity(0.28), lineWidth: 0.65)
                     )
             )
 
@@ -1638,7 +1733,7 @@ private struct NotchAppearancePreview: View {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [accent.opacity(0.85), accent.opacity(0.32)],
+                            colors: [accent, secondaryAccent],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -1647,13 +1742,13 @@ private struct NotchAppearancePreview: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.white.opacity(0.75))
+                        .fill(ink.opacity(0.82))
                         .frame(width: 66, height: 4)
                     RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.white.opacity(0.32))
+                        .fill(ink.opacity(0.38))
                         .frame(width: 46, height: 3)
                     Capsule()
-                        .fill(accent.opacity(0.8))
+                        .fill(accent.opacity(0.88))
                         .frame(width: 54, height: 2)
                 }
                 Spacer(minLength: 0)
@@ -1662,16 +1757,46 @@ private struct NotchAppearancePreview: View {
                     .frame(width: 14, height: 14)
             }
             .padding(7)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.white.opacity(0.07))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(accent.opacity(0.28), lineWidth: 0.6)
-                    )
+            .background(miniCard.fill(resolvedTheme.cardElevatedColor))
+            .overlay(
+                miniCard.strokeBorder(
+                    (resolvedTheme.isLightSurface ? Color.white : (secondaryRimTint ?? accent)).opacity(resolvedTheme.isLightSurface ? 0.92 : 0.45),
+                    lineWidth: 0.8
+                )
             )
         }
         .padding(.horizontal, 11)
+    }
+
+    private var buddyMiniatureContent: some View {
+        HStack(spacing: 12) {
+            BuddyMascot(
+                energy: 0.94,
+                isAnimated: true,
+                isInteractive: true,
+                skin: settings.effectiveBuddySkin
+            )
+            .frame(width: 66, height: 66)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(settings.effectiveBuddySkin.displayName)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(resolvedTheme.primaryInk)
+                Text(themeStyle.displayName)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                HStack(spacing: 4) {
+                    Capsule().fill(accent).frame(width: 34, height: 3.5)
+                    Capsule().fill(secondaryAccent.opacity(0.85)).frame(width: 20, height: 3.5)
+                    Capsule().fill(resolvedTheme.trackFill).frame(width: 16, height: 3.5)
+                }
+                .padding(.top, 2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 18)
+        .frame(maxHeight: .infinity, alignment: .center)
     }
 
     private var peekMiniatureContent: some View {

@@ -133,9 +133,17 @@ struct ProfileSettings: View {
                 }
             }
 
+            Picker("Theme style", selection: profileThemeStyleBinding(profile)) {
+                Text("Use standard theme").tag(Theme.Style?.none)
+                ForEach(Theme.Style.allCases) { style in
+                    Label(style.displayName, systemImage: style.systemImage)
+                        .tag(Theme.Style?.some(style))
+                }
+            }
+
             Picker("Accent", selection: profileBinding(\.accent, fallback: profile.accent)) {
-                ForEach(Theme.Accent.allCases.filter { $0 != .custom }) { accent in
-                    Text(accent.displayName).tag(accent)
+                ForEach(Theme.Accent.allCases) { accent in
+                    Text(accent == .custom ? "Theme signature" : accent.displayName).tag(accent)
                 }
             }
 
@@ -290,6 +298,21 @@ struct ProfileSettings: View {
         Binding(
             get: { settings.preferences[keyPath: keyPath] },
             set: { settings.preferences[keyPath: keyPath] = $0 }
+        )
+    }
+
+    private func profileThemeStyleBinding(_ profile: NotchProfile) -> Binding<Theme.Style?> {
+        Binding(
+            get: { editingProfile?.themeStyle ?? profile.themeStyle },
+            set: { nextStyle in
+                updateProfile(editingProfileID) { current in
+                    current.themeStyle = nextStyle
+                    if let nextStyle {
+                        current.accent = nextStyle.defaultAccent
+                        current.panelStyle = nextStyle.defaultPanelStyle
+                    }
+                }
+            }
         )
     }
 
