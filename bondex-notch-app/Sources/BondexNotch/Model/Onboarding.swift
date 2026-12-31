@@ -8,6 +8,7 @@ import Foundation
 struct OnboardingChoices: Equatable {
     var media: Bool
     var agents: Bool
+    var system: Bool
     var clipboard: Bool
     var downloads: Bool
     var meetings: Bool
@@ -17,6 +18,7 @@ struct OnboardingChoices: Equatable {
     init(preferences: Preferences) {
         media = preferences.musicWidgetEnabled
         agents = preferences.agentActivityEnabled && preferences.agentUsageEnabled
+        system = preferences.systemWidgetEnabled
         clipboard = preferences.clipboardHistoryEnabled
         downloads = preferences.fileActivityEnabled
         meetings = preferences.upcomingMeetingsEnabled
@@ -33,6 +35,7 @@ struct OnboardingChoices: Equatable {
         preferences.musicWidgetEnabled = media
         preferences.agentActivityEnabled = agents
         preferences.agentUsageEnabled = agents
+        preferences.systemWidgetEnabled = system
         preferences.clipboardHistoryEnabled = clipboard
         preferences.fileActivityEnabled = downloads
         preferences.upcomingMeetingsEnabled = meetings
@@ -91,10 +94,18 @@ struct OnboardingFeature: Identifiable {
         OnboardingFeature(
             id: "agents",
             title: "Coding agents",
-            detail: "Claude Code and Codex working, waiting for you, and their usage.",
+            detail: "Claude Code, Codex, Antigravity and Cursor working, waiting for you, and their usage.",
             systemImage: "terminal.fill",
             asks: nil,
             choice: \.agents
+        ),
+        OnboardingFeature(
+            id: "system",
+            title: "System and controls",
+            detail: "Live CPU, memory, network, battery, Bluetooth, audio devices and brightness.",
+            systemImage: "gauge.medium",
+            asks: nil,
+            choice: \.system
         ),
         OnboardingFeature(
             id: "notifications",

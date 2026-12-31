@@ -19,13 +19,16 @@ final class OnboardingTests: XCTestCase {
     func testChoosingAppliesEveryFeatureAndFinishes() {
         var preferences = Preferences()
         var choices = OnboardingChoices(preferences: preferences)
+        XCTAssertTrue(choices.system)
         choices.media = false
+        choices.system = false
         choices.downloads = true
         choices.meetings = true
 
         choices.apply(to: &preferences)
 
         XCTAssertFalse(preferences.musicWidgetEnabled)
+        XCTAssertFalse(preferences.systemWidgetEnabled)
         XCTAssertTrue(preferences.fileActivityEnabled)
         XCTAssertTrue(preferences.upcomingMeetingsEnabled)
         XCTAssertTrue(preferences.hasCompletedOnboarding)

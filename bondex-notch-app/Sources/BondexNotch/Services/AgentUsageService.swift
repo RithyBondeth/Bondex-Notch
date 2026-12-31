@@ -11,6 +11,9 @@ struct AgentUsageRoots: Equatable {
     var antigravityConfig: URL?
     var antigravityAppStorage: URL?
     var antigravityLog: URL?
+    /// Directories scanned for Antigravity language-server / CLI `.log` files
+    /// (sorted oldest -> newest so the most recent sign-in tier wins).
+    var antigravityLogDirectories: [URL]
     var claudeAppHistory: URL
     /// Claude Code's cached account profile, for the plan name.
     var claudeProfile: URL?
@@ -23,6 +26,7 @@ struct AgentUsageRoots: Equatable {
         antigravityConfig: URL? = nil,
         antigravityAppStorage: URL? = nil,
         antigravityLog: URL? = nil,
+        antigravityLogDirectories: [URL] = [],
         claudeAppHistory: URL,
         claudeProfile: URL? = nil
     ) {
@@ -33,6 +37,7 @@ struct AgentUsageRoots: Equatable {
         self.antigravityConfig = antigravityConfig
         self.antigravityAppStorage = antigravityAppStorage
         self.antigravityLog = antigravityLog
+        self.antigravityLogDirectories = antigravityLogDirectories
         self.claudeAppHistory = claudeAppHistory
         self.claudeProfile = claudeProfile
     }
@@ -84,6 +89,10 @@ struct AgentUsageRoots: Equatable {
             .appendingPathComponent("Library/Application Support/Antigravity/app_storage.json")
         let antigravityLog = home
             .appendingPathComponent("Library/Logs/Antigravity/language_server.log")
+        var antigravityLogDirs = [
+            home.appendingPathComponent("Library/Logs/Antigravity", isDirectory: true)
+        ] + antigravityDataDirs.map { $0.appendingPathComponent("log", isDirectory: true) }
+        antigravityLogDirs = unique(antigravityLogDirs)
 
         return AgentUsageRoots(
             claude: unique(claude),
@@ -93,10 +102,47 @@ struct AgentUsageRoots: Equatable {
             antigravityConfig: antigravityConfig,
             antigravityAppStorage: antigravityAppStorage,
             antigravityLog: antigravityLog,
+            antigravityLogDirectories: antigravityLogDirs,
             claudeAppHistory: ClaudeAppLimitsReader.historyURL(home: home),
             claudeProfile: claudeConfigs.first.map { $0.appendingPathComponent(".claude.json") }
                 ?? home.appendingPathComponent(".claude.json")
         )
+    }
+
+    /// All candidate Antigravity `.log` files on disk, ordered oldest to newest
+    /// by modification date so the newest sign-in tier wins.
+    func antigravityLogFiles(fileManager: FileManager = .default) -> [(url: URL, modified: Date)] {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey]
+        var seen = Set<String>()
+        var files: [(url: URL, modified: Date)] = []
+
+        func appendIfPresent(_ url: URL) {
+            let resolved = url.resolvingSymlinksInPath()
+            guard seen.insert(resolved.path).inserted,
+                  let values = try? resolved.resourceValues(forKeys: keys),
+                  values.isRegularFile == true
+            else { return }
+            files.append((resolved, values.contentModificationDate ?? .distantPast))
+        }
+
+        for dir in antigravityLogDirectories {
+            let resolved = dir.resolvingSymlinksInPath()
+            guard let items = try? fileManager.contentsOfDirectory(
+                at: resolved,
+                includingPropertiesForKeys: Array(keys),
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for item in items where item.pathExtension.lowercased() == "log" {
+                appendIfPresent(item)
+            }
+        }
+        if let antigravityLog {
+            appendIfPresent(antigravityLog)
+        }
+        return files.sorted {
+            if $0.modified != $1.modified { return $0.modified < $1.modified }
+            return $0.url.path < $1.url.path
+        }
     }
 
     private static func unique(_ urls: [URL]) -> [URL] {
@@ -422,7 +468,7 @@ final class AgentUsageLedger {
     /// price differently, and figures read from other folders are not these
     /// folders' figures, so either one starts the scan afresh.
     struct Archive: Codable {
-        static let currentFormat = 4
+        static let currentFormat = 5
 
         struct Slot: Codable {
             var slot: Int
@@ -611,7 +657,7 @@ final class AgentUsageLedger {
                 limits = claudeLimits
                 plan = claudePlan
             case .codex:
-                limits = codexLimits
+                limits = codexLimits?.active(at: now)
                 plan = codexPlan
             case .antigravity:
                 limits = nil
@@ -815,15 +861,33 @@ final class AgentUsageScanner: @unchecked Sendable {
     /// only reread when it changes.
     private var profileModified: Date?
     private var claudePlan: String?
-    private var antigravityMetaModified: (Date?, Date?, Date?) = (nil, nil, nil)
+    private var antigravityMetaSignature: String?
     private var antigravityBadge: String?
+    private var persistedAntigravityPlan: String?
 
-    init(roots: AgentUsageRoots, cacheURL: URL? = nil) {
+    init(
+        roots: AgentUsageRoots,
+        cacheURL: URL? = nil,
+        persistedAntigravityPlan: String? = nil
+    ) {
         self.roots = roots
         self.cacheURL = cacheURL
+        self.persistedAntigravityPlan = persistedAntigravityPlan
     }
 
-    func scan(now: Date = Date(), completion: @escaping @Sendable (AgentUsageSnapshot) -> Void) {
+    func setPersistedAntigravityPlan(_ plan: String?) {
+        queue.async { [self] in
+            if persistedAntigravityPlan != plan {
+                persistedAntigravityPlan = plan
+                antigravityMetaSignature = nil
+            }
+        }
+    }
+
+    func scan(
+        now: Date = Date(),
+        completion: @escaping @Sendable (AgentUsageSnapshot, String?) -> Void
+    ) {
         queue.async { [self] in
             restoreIfNeeded(now: now)
             ledger.scan(roots, now: now)
@@ -833,12 +897,15 @@ final class AgentUsageScanner: @unchecked Sendable {
             refreshClaudePlan()
             refreshAntigravityBadge()
             saveIfDue(now: now)
-            completion(ledger.snapshot(
-                now: now,
-                claudeLimits: claudeLimits,
-                claudePlan: claudePlan,
-                antigravityBadge: antigravityBadge
-            ))
+            completion(
+                ledger.snapshot(
+                    now: now,
+                    claudeLimits: claudeLimits,
+                    claudePlan: claudePlan,
+                    antigravityBadge: antigravityBadge
+                ),
+                ledger.antigravityPlan
+            )
         }
     }
 
@@ -851,32 +918,30 @@ final class AgentUsageScanner: @unchecked Sendable {
     }
 
     private func refreshAntigravityBadge() {
-        let configMod = roots.antigravityConfig.flatMap {
-            try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        }
         let storageMod = roots.antigravityAppStorage.flatMap {
             try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         }
-        let logMod = roots.antigravityLog.flatMap {
-            try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        }
-        guard configMod != antigravityMetaModified.0
-                || storageMod != antigravityMetaModified.1
-                || logMod != antigravityMetaModified.2
-                || antigravityBadge == nil
-        else { return }
-        antigravityMetaModified = (configMod, storageMod, logMod)
-        let configData = roots.antigravityConfig.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+        let logFiles = roots.antigravityLogFiles()
+        let logsSig = logFiles.map { "\($0.url.path)@\($0.modified.timeIntervalSince1970)" }.joined(separator: "|")
+        let signature = [
+            persistedAntigravityPlan ?? "",
+            ledger.antigravityPlan ?? "",
+            storageMod.map { String($0.timeIntervalSince1970) } ?? "",
+            logsSig
+        ].joined(separator: "#")
+        guard signature != antigravityMetaSignature else { return }
+        antigravityMetaSignature = signature
+
         let storageData = roots.antigravityAppStorage.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
-        let logData = roots.antigravityLog.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
-        if let logData, let detected = AntigravityConfigReader.planFromLog(logData) {
+        let logDatas = logFiles.compactMap { try? Data(contentsOf: $0.url, options: .mappedIfSafe) }
+        if let detected = AntigravityConfigReader.planFromLogs(logDatas) {
             ledger.setAntigravityPlan(detected)
         }
+        let cachedPlan = ledger.antigravityPlan ?? persistedAntigravityPlan
         antigravityBadge = AntigravityConfigReader.badge(
-            configData: configData,
             appStorageData: storageData,
-            logData: logData,
-            cachedPlan: ledger.antigravityPlan
+            logDatas: logDatas,
+            cachedPlan: cachedPlan
         )
     }
 
@@ -887,7 +952,7 @@ final class AgentUsageScanner: @unchecked Sendable {
             ledger = AgentUsageLedger()
             profileModified = nil
             claudePlan = nil
-            antigravityMetaModified = (nil, nil, nil)
+            antigravityMetaSignature = nil
             antigravityBadge = nil
             hasRestored = false
             lastSavedAt = nil
@@ -939,7 +1004,7 @@ final class AgentUsageScanner: @unchecked Sendable {
     func scanNow(now: Date = Date()) -> AgentUsageSnapshot {
         let result = UnsafeMutableTransferBox<AgentUsageSnapshot?>(nil)
         let done = DispatchSemaphore(value: 0)
-        scan(now: now) { snapshot in
+        scan(now: now) { snapshot, _ in
             result.value = snapshot
             done.signal()
         }
@@ -972,6 +1037,10 @@ final class AgentUsageService: ObservableObject {
     @Published private(set) var snapshot: AgentUsageSnapshot = .empty
     @Published private(set) var isScanning = false
 
+    /// Called whenever a scan detects a real Antigravity plan tier from local
+    /// logs so `AppEnvironment` can persist it across cache clears.
+    var onDetectedAntigravityPlan: ((String) -> Void)?
+
     static let interval: TimeInterval = 60
 
     private let scanner: AgentUsageScanner
@@ -980,9 +1049,25 @@ final class AgentUsageService: ObservableObject {
     private var isPreview = false
     /// Bumped on stop, so a scan that finishes afterwards cannot publish.
     private var generation = 0
+    private var persistedAntigravityPlan: String?
 
-    init(roots: AgentUsageRoots = .standard(), cacheURL: URL? = AgentUsageScanner.standardCacheURL) {
-        scanner = AgentUsageScanner(roots: roots, cacheURL: cacheURL)
+    init(
+        roots: AgentUsageRoots = .standard(),
+        cacheURL: URL? = AgentUsageScanner.standardCacheURL,
+        persistedAntigravityPlan: String? = nil
+    ) {
+        self.persistedAntigravityPlan = persistedAntigravityPlan
+        scanner = AgentUsageScanner(
+            roots: roots,
+            cacheURL: cacheURL,
+            persistedAntigravityPlan: persistedAntigravityPlan
+        )
+    }
+
+    func setPersistedAntigravityPlan(_ plan: String?) {
+        guard persistedAntigravityPlan != plan else { return }
+        persistedAntigravityPlan = plan
+        scanner.setPersistedAntigravityPlan(plan)
     }
 
     func start() {
@@ -1025,10 +1110,15 @@ final class AgentUsageService: ObservableObject {
         guard isRunning, !isScanning else { return }
         isScanning = true
         let generation = generation
-        scanner.scan { [weak self] snapshot in
+        scanner.scan { [weak self] snapshot, detectedAntigravityPlan in
             onMainActor {
                 guard let self, self.generation == generation else { return }
                 self.isScanning = false
+                if let detectedAntigravityPlan, !detectedAntigravityPlan.isEmpty,
+                   detectedAntigravityPlan != self.persistedAntigravityPlan {
+                    self.persistedAntigravityPlan = detectedAntigravityPlan
+                    self.onDetectedAntigravityPlan?(detectedAntigravityPlan)
+                }
                 if snapshot != self.snapshot { self.snapshot = snapshot }
             }
         }

@@ -617,7 +617,35 @@ final class AgentHookSetupTests: XCTestCase {
         XCTAssertEqual(try setup(.antigravity, createDirectory: false).state(), .ready)
         XCTAssertEqual(try setup(.claude, createDirectory: false).state(), .ready)
         XCTAssertEqual(try setup(.cursor, createDirectory: false).state(), .ready)
+        // Antigravity also creates ~/.gemini, so Gemini CLI must NOT be treated
+        // as installed unless a Gemini CLI file exists.
+        XCTAssertEqual(try setup(.gemini, createDirectory: false).state(), .agentMissing)
         // Codex asks to trust new hooks, so auto-sync does not install unprompted.
         XCTAssertEqual(try setup(.codex, createDirectory: false).state(), .notSetUp)
+    }
+
+    func testGeminiCLISyncsOnlyWhenGeminiFilesExistAndUsesMillisecondTimeout() throws {
+        let target = try XCTUnwrap(AgentHookSetup.Target.standard(for: .gemini, home: home, environment: [:]))
+        let gemini = AgentHookSetup(target: target, binaryPath: binary)
+
+        // Creating ~/.gemini/config (Antigravity only) does NOT trigger Gemini CLI.
+        try FileManager.default.createDirectory(
+            at: home.appendingPathComponent(".gemini/config", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        XCTAssertEqual(gemini.state(), .agentMissing)
+
+        // Creating ~/.gemini/settings.json marks Gemini CLI present and wires
+        // its hooks with timeout = 2000 (milliseconds).
+        try Data("{}".utf8).write(to: target.file)
+        XCTAssertEqual(gemini.state(), .notSetUp)
+        let synced = AgentHookSetup.syncInstalledAgents(home: home, environment: [:], binaryPath: binary)
+        XCTAssertTrue(synced.contains(.gemini))
+        XCTAssertEqual(gemini.state(), .ready)
+
+        let root = try read(gemini)
+        let hook = root["hooks"]?["BeforeTool"]?.arrayValue?.first?["hooks"]?.arrayValue?.first
+        XCTAssertEqual(hook?["timeout"], .number("2000"))
+        XCTAssertEqual(hook?["command"], .string(gemini.command))
     }
 }

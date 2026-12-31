@@ -841,9 +841,9 @@ private struct WidgetSettings: View {
                 Text("Agent Activity")
             } footer: {
                 Text("""
-                Shows a mark beside the notch while Claude Code, Codex or \
-                Antigravity is working, with what it is doing and how long it \
-                has been at it.
+                Shows a mark beside the notch while Claude Code, Codex, \
+                Antigravity, Cursor, or Gemini CLI is working, with what it is \
+                doing and how long it has been at it.
                 """)
                 .font(.caption)
             }
@@ -854,8 +854,9 @@ private struct WidgetSettings: View {
                 Codex's and Antigravity's own local transcripts. Codex records \
                 its plan and limits in the same logs; Claude's limits come from \
                 the Claude desktop app, which keeps them while it runs, and its \
-                plan from the account profile Claude Code caches. Spend is what \
-                the tokens would cost at public API prices.
+                plan from the account profile Claude Code caches. Antigravity's \
+                plan is detected automatically from its local sign-in logs. \
+                Spend is what the tokens would cost at public API prices.
                 """)
                 .font(.caption)
                 .foregroundStyle(.secondary)

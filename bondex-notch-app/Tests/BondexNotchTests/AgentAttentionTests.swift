@@ -165,6 +165,58 @@ final class AgentAttentionHookTests: XCTestCase {
         XCTAssertEqual(kind, .antigravity)
         XCTAssertEqual(message, "Approve the edit")
     }
+
+    // MARK: Gemini CLI, Codex & Cursor
+
+    func testGeminiCLIHooksMapToBusyAttentionAndIdle() throws {
+        XCTAssertEqual(try action(["hook_event_name": "BeforeAgent"]), .busy(status: "Thinking"))
+        XCTAssertEqual(try action([
+            "hook_event_name": "BeforeTool",
+            "tool_name": "run_shell_command",
+            "tool_input": ["command": "swift test"]
+        ]), .busy(status: "Running swift test"))
+        XCTAssertEqual(try action([
+            "hook_event_name": "AfterTool",
+            "tool_name": "replace",
+            "tool_input": ["file_path": "/repo/Settings.swift"]
+        ]), .busy(status: "Editing Settings.swift"))
+        XCTAssertEqual(try action([
+            "hook_event_name": "BeforeTool",
+            "tool_name": "ask_user",
+            "tool_input": [:]
+        ]), .attention(message: "Has a question for you"))
+        XCTAssertEqual(try action([
+            "hook_event_name": "Notification",
+            "notification_type": "ToolPermission",
+            "message": "Tool Shell requires execution",
+            "details": ["type": "exec", "command": "rm -rf build"]
+        ]), .attention(message: "Approve: Running rm -rf build"))
+        XCTAssertEqual(try action(["hook_event_name": "AfterAgent"]), .idle)
+    }
+
+    func testCodexAndCursorToolsMapCleanly() throws {
+        XCTAssertEqual(try action([
+            "hook_event_name": "PreToolUse",
+            "tool_name": "exec_command",
+            "tool_input": ["cmd": "git status"]
+        ]), .busy(status: "Running git status"))
+        XCTAssertEqual(try action(["hook_event_name": "Interrupt"]), .idle)
+        XCTAssertEqual(try action([
+            "hook_event_name": "preToolUse",
+            "tool_name": "StrReplace",
+            "tool_input": ["path": "/repo/NotchBar.tsx"]
+        ]), .busy(status: "Editing NotchBar.tsx"))
+        XCTAssertEqual(try action([
+            "hook_event_name": "preToolUse",
+            "tool_name": "AskQuestion",
+            "tool_input": [:]
+        ]), .attention(message: "Has a question for you"))
+        XCTAssertEqual(try action([
+            "hook_event_name": "PreToolUse",
+            "tool_name": "call_mcp_tool",
+            "tool_input": ["ToolName": "list_tables"]
+        ]), .busy(status: "Using list tables"))
+    }
 }
 
 final class AgentAttentionSignalTests: XCTestCase {

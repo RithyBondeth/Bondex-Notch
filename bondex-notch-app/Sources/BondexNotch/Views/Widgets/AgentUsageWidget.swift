@@ -370,8 +370,7 @@ private struct ProviderUsageCard: View {
         case "Free": return "Antigravity Free plan."
         case "Team": return "Gemini for business Team plan."
         case "Enterprise": return "Gemini Enterprise plan."
-        case "Credits": return "AI credit overages enabled in Antigravity settings."
-        case "Cloud": return "Signed in with a Google Cloud / Enterprise account."
+        case "Cloud": return "Google Cloud / Pay-as-you-go plan."
         default: return "\(provider.displayName) \(plan) plan"
         }
     }

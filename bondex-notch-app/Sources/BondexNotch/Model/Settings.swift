@@ -25,14 +25,15 @@ struct Preferences: Codable, Equatable {
     /// slider detents, and gesture triggers.
     var hapticsEnabled = true
 
-    // Which tabs a new install starts with. Eleven icon-only chips was more
-    // than most people use or can tell apart, so new installs begin with the
-    // everyday set — Home, Agents, Capture, Music, Clipboard, and the Shelf,
-    // whose tab is where a file dragged onto the notch lands — and the rest are
-    // one toggle away in Settings › Widgets. Existing installs keep what they
-    // chose: stored values override these defaults (see `SettingsStore.decode`).
+    // Which tabs a new install starts with. Twelve tabs at once is more than
+    // most people need, so new installs begin with the everyday set — Home,
+    // Agents, Capture, Music, System (metrics + hardware controls, polled only
+    // while open), Clipboard, and the Shelf, whose tab is where a file dragged
+    // onto the notch lands — and the rest are one toggle away in Settings ›
+    // Widgets. Existing installs keep what they chose: stored values override
+    // these defaults (see `SettingsStore.decode`).
     var musicWidgetEnabled = true
-    var systemWidgetEnabled = false
+    var systemWidgetEnabled = true
     /// Show compact notch feedback when a hardware control changes.
     var systemHUDEnabled = true
     /// Show a persistent compact indicator while a camera or microphone is active.
@@ -67,6 +68,9 @@ struct Preferences: Codable, Equatable {
     /// The Agents tab: plan limits, spend and trends read from local agent logs.
     var agentUsageEnabled = true
     var agentUsageRange: UsageRange = .today
+    /// Last Antigravity plan tier auto-detected from local sign-in logs so it
+    /// survives log rotation and cache clears.
+    var antigravityDetectedPlan: String? = nil
     var customLiveActivitiesEnabled = false
     var focusTimerEnabled = true
     var defaultFocusMinutes = 25
