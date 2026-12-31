@@ -384,7 +384,15 @@ private struct ThemeStyleCard: View {
                         .foregroundStyle(Color.white)
                         .lineLimit(1)
 
-                    if let pixelBadge = style.pixelBadgeLabel {
+                    if style == .obsidian {
+                        Text("DEFAULT")
+                            .font(.system(size: 7.5, weight: .bold))
+                            .tracking(0.4)
+                            .foregroundStyle(Color.white.opacity(0.85))
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.white.opacity(0.14)))
+                    } else if let pixelBadge = style.pixelBadgeLabel {
                         HStack(spacing: 2.5) {
                             if style.isLightSurface {
                                 Image(systemName: "sun.max.fill")

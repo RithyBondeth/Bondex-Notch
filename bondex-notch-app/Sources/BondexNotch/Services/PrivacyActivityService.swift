@@ -129,16 +129,58 @@ final class PrivacyActivityService: ObservableObject {
 
     // MARK: Device activity
 
-    /// Whether any process is capturing audio *input*.
+    /// macOS system daemons that report `kAudioProcessPropertyIsRunningInput`
+    /// for passive voice-trigger DSP ("Hey Siri") or Control Center playback
+    /// visualizers / output taps rather than active user microphone recording.
+    /// When Siri actually listens for a request, `com.apple.Siri` or
+    /// `com.apple.assistantd` captures input separately.
+    nonisolated private static let ignoredMicrophoneSystemBundleIDs: Set<String> = [
+        "com.apple.CoreSpeech",
+        "com.apple.MediaRemoteUIService",
+        "com.apple.controlcenter",
+        "com.apple.mediaremoted",
+        "com.apple.audiomxd",
+        "com.apple.systemstatusd"
+    ]
+
+    /// Whether any process is genuinely capturing audio from a running
+    /// microphone input device.
     ///
-    /// Asked of CoreAudio's per-process objects first, because they separate
-    /// input from output. The device-level "running somewhere" flag does not:
-    /// AirPods and USB headsets are one device with both directions, so merely
-    /// playing music through them lit the orange microphone mark. The device
-    /// check remains as the fallback if the process list cannot be read.
+    /// Both signals are required together:
+    /// 1. At least one input-capable CoreAudio device must actually be running
+    ///    (`DeviceIsRunningSomewhere != 0`). This prevents CoreAudio output
+    ///    process taps (such as `MediaRemoteUIService` Now Playing waveforms)
+    ///    and passive low-power Hey-Siri DSP (`corespeechd`) from lighting the
+    ///    orange microphone badge when no microphone hardware is running.
+    /// 2. When the CoreAudio process list is readable, at least one non-ignored
+    ///    client process must report `kAudioProcessPropertyIsRunningInput != 0`.
+    ///    This prevents duplex Bluetooth/USB headsets (AirPods playing music)
+    ///    from triggering the microphone badge on playback alone, even while
+    ///    passive system daemons stay registered.
     nonisolated static func isMicrophoneActive() -> Bool {
-        if let capturing = isAnyProcessCapturingInput() { return capturing }
-        return audioDeviceIDs().contains { device in
+        let inputDeviceRunning = isAnyInputAudioDeviceRunning()
+        guard inputDeviceRunning else { return false }
+        return evaluateMicrophoneActivity(
+            anyInputDeviceRunning: inputDeviceRunning,
+            capturingProcessBundleIDs: capturingInputProcessBundleIDs()
+        )
+    }
+
+    nonisolated static func evaluateMicrophoneActivity(
+        anyInputDeviceRunning: Bool,
+        capturingProcessBundleIDs: [String]?
+    ) -> Bool {
+        guard anyInputDeviceRunning else { return false }
+        guard let capturingProcessBundleIDs else { return true }
+        return capturingProcessBundleIDs.contains { !isIgnoredMicrophoneSystemProcess(bundleID: $0) }
+    }
+
+    nonisolated static func isIgnoredMicrophoneSystemProcess(bundleID: String) -> Bool {
+        ignoredMicrophoneSystemBundleIDs.contains(bundleID)
+    }
+
+    nonisolated static func isAnyInputAudioDeviceRunning() -> Bool {
+        audioDeviceIDs().contains { device in
             guard audioDeviceHasInput(device) else { return false }
             var address = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
@@ -154,11 +196,14 @@ final class PrivacyActivityService: ObservableObject {
         }
     }
 
-    /// Nil when CoreAudio will not list its client processes, so the caller can
-    /// fall back to the device check rather than report "nothing recording".
-    nonisolated static func isAnyProcessCapturingInput() -> Bool? {
+    /// Bundle identifiers of all CoreAudio client processes currently reporting
+    /// `kAudioProcessPropertyIsRunningInput != 0` (`""` when a process has no
+    /// bundle ID, such as a CLI recorder), or `nil` when CoreAudio will not
+    /// list its client processes.
+    nonisolated static func capturingInputProcessBundleIDs() -> [String]? {
         guard let processes = audioProcessObjectIDs() else { return nil }
-        return processes.contains { process in
+        var capturing: [String] = []
+        for process in processes {
             var inputAddress = AudioObjectPropertyAddress(
                 mSelector: kAudioProcessPropertyIsRunningInput,
                 mScope: kAudioObjectPropertyScopeGlobal,
@@ -166,10 +211,28 @@ final class PrivacyActivityService: ObservableObject {
             )
             var running: UInt32 = 0
             var valueSize = UInt32(MemoryLayout<UInt32>.size)
-            return AudioObjectGetPropertyData(
+            guard AudioObjectGetPropertyData(
                 process, &inputAddress, 0, nil, &valueSize, &running
-            ) == noErr && running != 0
+            ) == noErr, running != 0 else { continue }
+            capturing.append(audioProcessBundleID(process) ?? "")
         }
+        return capturing
+    }
+
+    nonisolated static func audioProcessBundleID(_ process: AudioObjectID) -> String? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyBundleID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var unmanaged: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(
+            process, &address, 0, nil, &size, &unmanaged
+        ) == noErr, let cfString = unmanaged?.takeRetainedValue() else {
+            return nil
+        }
+        return cfString as String
     }
 
     nonisolated static func audioProcessObjectIDs() -> [AudioObjectID]? {
