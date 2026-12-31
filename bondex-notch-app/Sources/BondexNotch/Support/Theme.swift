@@ -334,7 +334,7 @@ enum Theme {
 
         var displayName: String {
             switch self {
-            case .obsidian: return "Obsidian Pro"
+            case .obsidian: return "Classic Dark"
             case .titanium: return "Titanium Silver"
             case .pixelArcade: return "Pixel Arcade"
             case .pixelPastel: return "Pixel Pastel"
@@ -353,7 +353,7 @@ enum Theme {
 
         var tagline: String {
             switch self {
-            case .obsidian: return "Stealth obsidian glass that melts into the bezel"
+            case .obsidian: return "Original stealth black notch that melts into the bezel"
             case .titanium: return "Brushed CNC silver-titanium & machined bevels"
             case .pixelArcade: return "Midnight 8-bit arcade, CRT scanlines & retro sprites"
             case .pixelPastel: return "Kawaii pastel pixel clouds, rainbow & berry hearts"
@@ -442,7 +442,7 @@ enum Theme {
         var searchKeywords: [String] {
             switch self {
             case .obsidian:
-                return ["default", "minimal", "stealth", "black", "pro", "men", "classic"]
+                return ["default", "original", "classic", "dark", "obsidian", "minimal", "stealth", "black", "pro", "men"]
             case .titanium:
                 return ["silver", "titanium", "apple", "light", "aluminum", "pro", "metal", "men"]
             case .pixelArcade:
@@ -599,14 +599,14 @@ enum Theme {
             case .obsidian:
                 return Palette(
                     panelTop: RGB(r: 0.000, g: 0.000, b: 0.000),
-                    panelMid: RGB(r: 0.016, g: 0.020, b: 0.029),
-                    panelBottom: RGB(r: 0.036, g: 0.042, b: 0.056),
-                    glassTop: RGB(r: 0.010, g: 0.012, b: 0.018),
-                    glassMid: RGB(r: 0.032, g: 0.038, b: 0.054),
-                    glassBottom: RGB(r: 0.052, g: 0.060, b: 0.082),
-                    cardRaised: RGB(r: 0.135, g: 0.135, b: 0.135),
-                    cardElevated: RGB(r: 0.085, g: 0.085, b: 0.085),
-                    cardFloor: RGB(r: 0.060, g: 0.060, b: 0.060),
+                    panelMid: RGB(r: 0.000, g: 0.000, b: 0.000),
+                    panelBottom: RGB(r: 0.006, g: 0.007, b: 0.010),
+                    glassTop: RGB(r: 0.000, g: 0.000, b: 0.000),
+                    glassMid: RGB(r: 0.008, g: 0.009, b: 0.014),
+                    glassBottom: RGB(r: 0.018, g: 0.021, b: 0.030),
+                    cardRaised: RGB(r: 0.075, g: 0.075, b: 0.080),
+                    cardElevated: RGB(r: 0.040, g: 0.040, b: 0.044),
+                    cardFloor: RGB(r: 0.022, g: 0.022, b: 0.026),
                     secondaryAccent: RGB(r: 0.78, g: 0.80, b: 0.83),
                     tabTrayTint: RGB(r: 0.00, g: 0.00, b: 0.00),
                     primaryInk: RGB(r: 1.00, g: 1.00, b: 1.00),
@@ -1084,6 +1084,17 @@ enum Theme {
                 endPoint: .bottom
             ))
         case .gradient:
+            if theme == .obsidian {
+                return AnyShapeStyle(LinearGradient(
+                    stops: [
+                        .init(color: topColor.opacity(opacity), location: 0),
+                        .init(color: palette.panelMid.color.opacity(opacity), location: 0.50),
+                        .init(color: palette.panelBottom.color.opacity(opacity), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ))
+            }
             return AnyShapeStyle(LinearGradient(
                 stops: [
                     .init(color: topColor.opacity(opacity), location: 0),
@@ -1094,9 +1105,18 @@ enum Theme {
                 endPoint: .bottomTrailing
             ))
         case .glass:
-            let topAlpha = theme == .obsidian
-                ? (isFloating ? opacity * 0.84 : min(opacity * 0.94, 0.96))
-                : (theme.isLightSurface ? opacity * 0.88 : opacity * 0.88)
+            if theme == .obsidian {
+                return AnyShapeStyle(LinearGradient(
+                    stops: [
+                        .init(color: palette.glassTop.color.opacity(isFloating ? opacity * 0.84 : min(opacity * 0.94, 0.96)), location: 0),
+                        .init(color: palette.glassMid.color.opacity(opacity * 0.78), location: 0.48),
+                        .init(color: palette.glassBottom.color.opacity(opacity * 0.72), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ))
+            }
+            let topAlpha = opacity * 0.88
             let midAlpha = theme.isLightSurface ? opacity * 0.84 : opacity * 0.82
             let botAlpha = theme.isLightSurface ? opacity * 0.82 : opacity * 0.78
             return AnyShapeStyle(LinearGradient(
@@ -1112,8 +1132,8 @@ enum Theme {
             return AnyShapeStyle(LinearGradient(
                 stops: [
                     .init(color: topColor.opacity(opacity), location: 0),
-                    .init(color: palette.panelMid.color.opacity(opacity), location: 0.38),
-                    .init(color: accent.opacity((theme == .obsidian ? 0.16 : 0.28) * opacity), location: 1)
+                    .init(color: palette.panelMid.color.opacity(opacity), location: theme == .obsidian ? 0.34 : 0.38),
+                    .init(color: accent.opacity((theme == .obsidian ? 0.15 : 0.28) * opacity), location: 1)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -1121,8 +1141,8 @@ enum Theme {
         }
     }
 
-    /// Rim light along the panel's outer silhouette, tuned for both dark neon/armor
-    /// worlds and bright pearl/gold/pastel worlds.
+    /// Rim light along the panel's outer silhouette, tuned for Classic Dark as
+    /// well as expressive dark neon/armor and bright pearl/gold/pastel worlds.
     static func panelRim(
         strength: Double,
         tint: Color? = nil,
@@ -1133,8 +1153,36 @@ enum Theme {
     ) -> AnyShapeStyle {
         let strength = min(max(strength, 0), 1)
         let primary = tint ?? Color.white
+        let glassBoost = isGlass ? 1.28 : 1.0
+
+        // Original Classic Dark subtle obsidian glass rim.
+        if !isLightSurface && secondaryTint == nil {
+            if isFloating {
+                return AnyShapeStyle(LinearGradient(
+                    stops: [
+                        .init(color: Color.white.opacity(min(0.30 * strength * glassBoost, 0.55)), location: 0),
+                        .init(color: primary.opacity(min(0.14 * strength * glassBoost, 0.34)), location: 0.45),
+                        .init(color: Color.white.opacity(min(0.16 * strength * glassBoost, 0.38)), location: 0.85),
+                        .init(color: primary.opacity(min(0.24 * strength * glassBoost, 0.45)), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ))
+            }
+            return AnyShapeStyle(LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .white.opacity(0.025 * strength * glassBoost), location: 0.34),
+                    .init(color: Color.white.opacity(min(0.11 * strength * glassBoost, 0.24)), location: 0.86),
+                    .init(color: primary.opacity(min(0.16 * strength * glassBoost, 0.32)), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            ))
+        }
+
         let secondary = secondaryTint ?? Color.white
-        let glassBoost = isGlass ? 1.25 : 1.0
+        let themedGlassBoost = isGlass ? 1.25 : 1.0
 
         if isLightSurface {
             return AnyShapeStyle(LinearGradient(
@@ -1151,23 +1199,22 @@ enum Theme {
         if isFloating {
             return AnyShapeStyle(LinearGradient(
                 stops: [
-                    .init(color: secondary.opacity(min(0.45 * strength * glassBoost, 0.80)), location: 0),
-                    .init(color: primary.opacity(min(0.32 * strength * glassBoost, 0.65)), location: 0.45),
-                    .init(color: secondary.opacity(min(0.38 * strength * glassBoost, 0.72)), location: 0.85),
-                    .init(color: primary.opacity(min(0.52 * strength * glassBoost, 0.85)), location: 1)
+                    .init(color: secondary.opacity(min(0.45 * strength * themedGlassBoost, 0.80)), location: 0),
+                    .init(color: primary.opacity(min(0.32 * strength * themedGlassBoost, 0.65)), location: 0.45),
+                    .init(color: secondary.opacity(min(0.38 * strength * themedGlassBoost, 0.72)), location: 0.85),
+                    .init(color: primary.opacity(min(0.52 * strength * themedGlassBoost, 0.85)), location: 1)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             ))
         }
 
-        let topLead: Double = secondaryTint == nil ? 0.06 : 0.34
         return AnyShapeStyle(LinearGradient(
             stops: [
-                .init(color: secondary.opacity(min(topLead * strength * glassBoost, 0.62)), location: 0),
-                .init(color: secondary.opacity(min(0.32 * strength * glassBoost, 0.68)), location: 0.46),
-                .init(color: primary.opacity(min(0.45 * strength * glassBoost, 0.78)), location: 0.84),
-                .init(color: primary.opacity(min(0.58 * strength * glassBoost, 0.88)), location: 1)
+                .init(color: secondary.opacity(min(0.34 * strength * themedGlassBoost, 0.62)), location: 0),
+                .init(color: secondary.opacity(min(0.32 * strength * themedGlassBoost, 0.68)), location: 0.46),
+                .init(color: primary.opacity(min(0.45 * strength * themedGlassBoost, 0.78)), location: 0.84),
+                .init(color: primary.opacity(min(0.58 * strength * themedGlassBoost, 0.88)), location: 1)
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
@@ -1182,6 +1229,17 @@ enum Theme {
         isFloating: Bool,
         isLightSurface: Bool = false
     ) -> AnyShapeStyle {
+        if !isLightSurface && secondary == nil {
+            return AnyShapeStyle(LinearGradient(
+                stops: [
+                    .init(color: Color.white.opacity(isFloating ? 0.14 : 0.06), location: 0),
+                    .init(color: accent.opacity(0.05), location: 0.18),
+                    .init(color: .clear, location: 0.44)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            ))
+        }
         let edgeHighlight = isLightSurface ? Color.white : (secondary ?? Color.white)
         let topAlpha: Double = isLightSurface ? 0.42 : (isFloating ? 0.16 : 0.08)
         return AnyShapeStyle(LinearGradient(
@@ -1201,6 +1259,19 @@ enum Theme {
         secondary: Color? = nil,
         isLightSurface: Bool = false
     ) -> AnyShapeStyle {
+        if !isLightSurface && secondary == nil {
+            return AnyShapeStyle(RadialGradient(
+                stops: [
+                    .init(color: accent.opacity(0.08), location: 0),
+                    .init(color: accent.opacity(0.03), location: 0.38),
+                    .init(color: accent.opacity(0.008), location: 0.72),
+                    .init(color: .clear, location: 1)
+                ],
+                center: UnitPoint(x: 0.5, y: 0.14),
+                startRadius: 0,
+                endRadius: 280
+            ))
+        }
         let mid = secondary ?? accent
         let coreOpacity: Double = isLightSurface ? 0.16 : 0.26
         let midOpacity: Double = isLightSurface ? 0.08 : 0.12
@@ -1219,6 +1290,19 @@ enum Theme {
 
     /// Horizontal aura for active peek strips (media, HUD, attention).
     static func peekAmbientGlow(accent: Color, secondary: Color? = nil) -> AnyShapeStyle {
+        if secondary == nil {
+            return AnyShapeStyle(LinearGradient(
+                stops: [
+                    .init(color: accent.opacity(0.055), location: 0),
+                    .init(color: accent.opacity(0.012), location: 0.28),
+                    .init(color: .clear, location: 0.50),
+                    .init(color: accent.opacity(0.012), location: 0.72),
+                    .init(color: accent.opacity(0.055), location: 1)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            ))
+        }
         let trailing = secondary ?? accent
         return AnyShapeStyle(LinearGradient(
             stops: [
@@ -1687,19 +1771,19 @@ struct NotchCardBorderChrome: View {
             let rimLead: Color = tint ?? (theme.isLightSurface ? Color.white : theme.cardBorderHighlight)
             let rimOpacity: Double = theme.isLightSurface
                 ? 0.96
-                : (tint == nil ? 0.32 : 0.48)
+                : (tint == nil ? 0.16 : 0.34)
             ZStack {
                 shape.strokeBorder(
                     LinearGradient(
                         stops: [
                             .init(color: rimLead.opacity(rimOpacity), location: 0),
-                            .init(color: (theme.isLightSurface ? secondaryEdge : Color.white).opacity(theme.isLightSurface ? 0.48 : 0.14), location: 0.38),
-                            .init(color: Theme.hairline.opacity(theme.isLightSurface ? 0.84 : 0.50), location: 1)
+                            .init(color: (theme.isLightSurface ? secondaryEdge : Color.white).opacity(theme.isLightSurface ? 0.48 : 0.07), location: 0.38),
+                            .init(color: Theme.hairline.opacity(theme.isLightSurface ? 0.84 : 0.32), location: 1)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: theme.isLightSurface ? 1.2 : 0.9
+                    lineWidth: theme.isLightSurface ? 1.2 : 0.8
                 )
                 if theme.style == .titanium {
                     shape.inset(by: 1.6).strokeBorder(
@@ -1707,15 +1791,6 @@ struct NotchCardBorderChrome: View {
                         lineWidth: 0.65
                     )
                     TitaniumCardMachinedPins(steel: secondaryEdge, cobalt: primaryEdge)
-                } else if theme.style == .obsidian {
-                    shape.inset(by: 1.1).strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.11), .clear, Color.white.opacity(0.04)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.6
-                    )
                 }
             }
         }

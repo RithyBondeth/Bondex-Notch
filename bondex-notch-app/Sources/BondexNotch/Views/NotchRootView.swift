@@ -197,10 +197,17 @@ struct NotchRootView: View {
                     .opacity(settings.effectivePanelStyle == .black && themeStyle == .obsidian ? 0.65 : 1)
                     .animation(Motion.ambient, value: ambientAccent)
             } else if state == .peek {
-                shape
-                    .fill(Theme.peekAmbientGlow(accent: peekGlowAccent, secondary: themeSecondaryTint))
-                    .opacity(settings.effectivePanelStyle == .black && themeStyle == .obsidian ? 0.55 : 0.92)
-                    .animation(Motion.ambient, value: peekGlowAccent)
+                // On Classic Dark, keep neutral/privacy peek strips pure jet-black
+                // so the wings melt invisibly into the physical hardware notch.
+                let suppressesNeutralPeekHaze = themeStyle == .obsidian
+                    && settings.effectiveAccent == .graphite
+                    && (notch.peekContent == .privacy || notch.peekContent == .focus || notch.peekContent == .live)
+                if !suppressesNeutralPeekHaze {
+                    shape
+                        .fill(Theme.peekAmbientGlow(accent: peekGlowAccent, secondary: themeSecondaryTint))
+                        .opacity(settings.effectivePanelStyle == .black && themeStyle == .obsidian ? 0.55 : 0.92)
+                        .animation(Motion.ambient, value: peekGlowAccent)
+                }
             }
         }
         .overlay {

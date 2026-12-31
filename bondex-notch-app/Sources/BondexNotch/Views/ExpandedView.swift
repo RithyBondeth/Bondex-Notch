@@ -350,6 +350,19 @@ struct ExpandedView: View {
                             endPoint: .bottom
                         )
                     )
+            } else if resolvedTheme.style == .obsidian {
+                trayShape
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.black.opacity(0.78), location: 0),
+                                .init(color: Color.white.opacity(0.015), location: 0.52),
+                                .init(color: Color.white.opacity(0.032), location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
             } else {
                 trayShape
                     .fill(
@@ -373,11 +386,17 @@ struct ExpandedView: View {
                             .init(color: borderAccent.opacity(0.32), location: 0),
                             .init(color: Color.white.opacity(0.92), location: 1)
                         ]
-                        : [
-                            .init(color: Color.white.opacity(0.06), location: 0),
-                            .init(color: borderAccent.opacity(0.14), location: 0.55),
-                            .init(color: borderAccent.opacity(0.26), location: 1)
-                        ],
+                        : (resolvedTheme.style == .obsidian
+                            ? [
+                                .init(color: Color.white.opacity(0.03), location: 0),
+                                .init(color: Color.white.opacity(0.06), location: 0.55),
+                                .init(color: Color.white.opacity(0.12), location: 1)
+                            ]
+                            : [
+                                .init(color: Color.white.opacity(0.06), location: 0),
+                                .init(color: borderAccent.opacity(0.14), location: 0.55),
+                                .init(color: borderAccent.opacity(0.26), location: 1)
+                            ]),
                     startPoint: .top,
                     endPoint: .bottom
                 ),

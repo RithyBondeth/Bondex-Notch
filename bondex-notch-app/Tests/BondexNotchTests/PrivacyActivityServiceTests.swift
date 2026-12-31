@@ -53,4 +53,49 @@ final class PrivacyActivityServiceTests: XCTestCase {
         XCTAssertEqual(service.state, PrivacyActivityState())
         XCTAssertEqual(service.state.accessibilityValue, "Camera and microphone inactive")
     }
+
+    func testPassiveSystemDaemonsAndOutputTapsDoNotTriggerMicrophoneIndicator() {
+        // Passive Hey Siri (`corespeechd`) and Now Playing waveform visualizer
+        // (`MediaRemoteUIService`) report input running while no mic hardware runs.
+        XCTAssertFalse(PrivacyActivityService.evaluateMicrophoneActivity(
+            anyInputDeviceRunning: false,
+            capturingProcessBundleIDs: ["com.apple.CoreSpeech", "com.apple.MediaRemoteUIService"]
+        ))
+
+        // Even when a duplex Bluetooth/USB headset is active for music playback,
+        // passive system daemons alone must not light the orange microphone badge.
+        XCTAssertFalse(PrivacyActivityService.evaluateMicrophoneActivity(
+            anyInputDeviceRunning: true,
+            capturingProcessBundleIDs: ["com.apple.CoreSpeech", "com.apple.MediaRemoteUIService"]
+        ))
+
+        // CoreAudio output taps on a regular app with no running input device stay off.
+        XCTAssertFalse(PrivacyActivityService.evaluateMicrophoneActivity(
+            anyInputDeviceRunning: false,
+            capturingProcessBundleIDs: ["us.zoom.xos"]
+        ))
+    }
+
+    func testRealAppOrCLIRecorderWithRunningInputDeviceTriggersMicrophoneIndicator() {
+        XCTAssertTrue(PrivacyActivityService.evaluateMicrophoneActivity(
+            anyInputDeviceRunning: true,
+            capturingProcessBundleIDs: ["com.apple.CoreSpeech", "us.zoom.xos"]
+        ))
+
+        // Command-line tools without a bundle ID still trigger when mic hardware runs.
+        XCTAssertTrue(PrivacyActivityService.evaluateMicrophoneActivity(
+            anyInputDeviceRunning: true,
+            capturingProcessBundleIDs: [""]
+        ))
+
+        // Fallback when CoreAudio does not expose the process list.
+        XCTAssertTrue(PrivacyActivityService.evaluateMicrophoneActivity(
+            anyInputDeviceRunning: true,
+            capturingProcessBundleIDs: nil
+        ))
+        XCTAssertFalse(PrivacyActivityService.evaluateMicrophoneActivity(
+            anyInputDeviceRunning: false,
+            capturingProcessBundleIDs: nil
+        ))
+    }
 }

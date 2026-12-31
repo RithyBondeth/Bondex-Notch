@@ -205,5 +205,13 @@ final class ThemeStyleIntegrationTests: XCTestCase {
         XCTAssertEqual(environment.settings.effectiveTheme.cardStyle, .pixelBlock)
         XCTAssertEqual(environment.settings.effectiveTheme.meterStyle, .pixelBlocks)
         XCTAssertEqual(environment.settings.effectiveBuddySkin, .pixelBunny)
+
+        environment.commandPalette.query = "original"
+        let originalCommand = try XCTUnwrap(
+            environment.commandPaletteResults.first(where: { $0.action == .applyThemeStyle(.obsidian) })
+        )
+        environment.execute(originalCommand)
+        XCTAssertEqual(environment.settings.effectiveThemeStyle, .obsidian)
+        XCTAssertEqual(Theme.Style.obsidian.displayName, "Classic Dark")
     }
 }
