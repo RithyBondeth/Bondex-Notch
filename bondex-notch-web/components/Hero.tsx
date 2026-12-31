@@ -1,12 +1,14 @@
 import BrewInstallPill from './BrewInstallPill';
 import NotchDemo from './NotchDemo';
-import { GITHUB_REPO_URL } from '@/lib/public-config';
+import { GITHUB_REPO_URL, LATEST_RELEASE_TAG } from '@/lib/public-config';
 
 export default function Hero() {
   return (
     <section className="hero">
       <div className="wrap">
-        <p className="label label--light">Liquid Glass · Floating Island · Native Swift 6</p>
+        <p className="label label--light">
+          {LATEST_RELEASE_TAG} · 14 Notch Themes · Liquid Glass · Native Swift 6
+        </p>
 
         {/* The headline opens with a pure CSS animation, so it needs no JS and
             reduced motion lands it on the end state. */}
@@ -17,9 +19,10 @@ export default function Hero() {
         </h1>
 
         <p className="hero__lede">
-          Follow 7 AI coding agents, control volume, brightness, Bluetooth and mic mute,
-          check your camera mirror before calls, scrub music, capture notes, and drop files
-          — all inside a Liquid Glass notch that melts back when you don&apos;t need it.
+          Follow 7 AI coding agents, style your notch with 14 themes including Pixel &amp; 8-Bit,
+          control volume, brightness, Bluetooth and mic mute, check your camera mirror before
+          calls, scrub music, capture notes, and drop files — all inside a Liquid Glass notch
+          that melts back when you don&apos;t need it.
         </p>
 
         <div className="actions">
@@ -36,14 +39,14 @@ export default function Hero() {
         </div>
 
         <p className="meta">
-          macOS 14+ · Apple Silicon &amp; Intel · Free &amp; MIT open source · 100% on-device
+          {LATEST_RELEASE_TAG} · macOS 14+ · Apple Silicon &amp; Intel · Free &amp; MIT open source · 100% on-device
         </p>
 
         <div className="hero__signals" aria-label="Highlights">
           <span><i className="pulse-dot" /> 7 AI coding agents</span>
+          <span>✦ 14 Notch &amp; Pixel Themes</span>
           <span>◐ Liquid Glass &amp; Floating Island</span>
-          <span>◉ Hardware HUDs &amp; Audio Routing</span>
-          <span>◩ Pre-meeting Camera Mirror</span>
+          <span>◉ Hardware HUDs &amp; Camera Mirror</span>
         </div>
 
         <NotchDemo />

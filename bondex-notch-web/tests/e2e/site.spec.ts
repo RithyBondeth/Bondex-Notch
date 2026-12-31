@@ -79,6 +79,21 @@ test('landing page exposes the release and policy paths', async ({ page }) => {
   await expect(page.getByText('$14.99')).toHaveCount(0);
 });
 
+test('download page exposes direct latest DMG and Homebrew Cask install', async ({ page }) => {
+  await page.goto('/download/');
+
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Download Bondex Notch');
+  await expect(page.getByRole('link', { name: /Download v1\.4\.0 \(\.dmg\)/ })).toHaveAttribute(
+    'href',
+    'https://github.com/RithyBondeth/Bondex-Notch/releases/latest/download/Bondex.Notch.dmg',
+  );
+  await expect(page.getByRole('link', { name: /Release Notes/ })).toHaveAttribute(
+    'href',
+    'https://github.com/RithyBondeth/Bondex-Notch/releases/latest',
+  );
+  await expect(page.getByText('brew install --cask rithybondeth/bondex-notch/bondex-notch')).toBeVisible();
+});
+
 const policyRoutes = [
   { path: '/privacy/', title: 'Privacy Policy' },
   { path: '/terms/', title: 'Terms of Use' },

@@ -2,10 +2,17 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import BrandMark from '@/components/BrandMark';
 import BrewInstallPill from '@/components/BrewInstallPill';
+import {
+  GITHUB_REPO_URL,
+  LATEST_DMG_URL,
+  LATEST_RELEASE_TAG,
+  LATEST_RELEASE_URL,
+  LATEST_RELEASE_VERSION,
+} from '@/lib/public-config';
 
 export const metadata: Metadata = {
-  title: 'Download Bondex Notch for macOS',
-  description: 'Download Bondex Notch — turns the display notch into a live, Liquid Glass Dynamic Island surface for macOS 14+.',
+  title: `Download Bondex Notch ${LATEST_RELEASE_TAG} for macOS`,
+  description: `Download Bondex Notch ${LATEST_RELEASE_TAG} — turns the display notch into a live, themed Liquid Glass Dynamic Island surface for macOS 14+.`,
   alternates: { canonical: '/download/' },
 };
 
@@ -14,28 +21,37 @@ export default function DownloadPage() {
     <main id="main" className="checkout-result-page">
       <div className="wrap checkout-result-card" style={{ maxWidth: '660px' }}>
         <BrandMark />
-        <p className="label">macOS utility · Swift 6</p>
+        <p className="label">Latest release · {LATEST_RELEASE_TAG} · Swift 6</p>
         <h1>Download Bondex Notch</h1>
         <p className="lede">
-          Universal build for Apple Silicon and Intel Macs running macOS 14 or later.
+          Universal build ({LATEST_RELEASE_TAG}) for Apple Silicon and Intel Macs running macOS 14 or later.
         </p>
 
         <div className="actions actions--center" style={{ margin: '24px 0 14px' }}>
           <a
             className="btn"
             style={{ padding: '14px 28px', fontSize: '15px' }}
-            href="https://github.com/RithyBondeth/Bondex-Notch/releases/latest"
+            href={LATEST_DMG_URL}
+            download="Bondex.Notch.dmg"
+          >
+            Download {LATEST_RELEASE_TAG} (.dmg)
+          </a>
+          <a
+            className="btn btn--ghost"
+            style={{ padding: '14px 20px', fontSize: '14px' }}
+            href={LATEST_RELEASE_URL}
             target="_blank"
             rel="noopener noreferrer"
           >
-            Download Latest Release (.dmg)
+            Release Notes ↗
           </a>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', marginBottom: '20px' }}>
           <BrewInstallPill />
           <p style={{ margin: 0, fontSize: '11.5px', color: 'rgba(255, 255, 255, 0.56)' }}>
-            Copies both <code>brew tap</code> and <code>brew install --cask</code> for one-paste setup.
+            Copies <code>brew tap</code> + <code>brew install --cask</code> for first-time setup. Already installed? Run{' '}
+            <code>brew upgrade --cask bondex-notch</code>.
           </p>
         </div>
 
@@ -49,6 +65,15 @@ export default function DownloadPage() {
           padding: '20px 24px',
           border: '1px solid rgba(255, 255, 255, 0.08)',
         }}>
+          <h3 style={{ margin: '0 0 8px 0', fontSize: '15px', color: '#fff' }}>
+            What&apos;s new in {LATEST_RELEASE_VERSION}
+          </h3>
+          <p style={{ margin: '0 0 16px 0', color: 'rgba(255, 255, 255, 0.72)', fontSize: '13px' }}>
+            14 full-notch Theme Styles (including Classic Dark bezel match, 4 Pixel &amp; 8-Bit themes,
+            Hero, Royal, and Cozy collections), 14 matching Wellness Buddy skins, improved multi-agent
+            plan detection &amp; pricing, and a fix for spurious macOS microphone privacy alerts.
+          </p>
+
           <h3 style={{ margin: '0 0 12px 0', fontSize: '15px', color: '#fff' }}>Quick Install Guide</h3>
           <ol style={{ paddingLeft: '20px', margin: '0 0 16px 0' }}>
             <li>Open the downloaded <code>Bondex.Notch.dmg</code> file (or install via Homebrew above).</li>
@@ -88,7 +113,7 @@ export default function DownloadPage() {
 
         <div className="actions actions--center" style={{ marginTop: '16px' }}>
           <Link className="btn btn--ghost" href="/">Return to Homepage</Link>
-          <a className="btn btn--ghost" href="https://github.com/RithyBondeth/Bondex-Notch">Source on GitHub</a>
+          <a className="btn btn--ghost" href={GITHUB_REPO_URL}>Source on GitHub</a>
         </div>
       </div>
     </main>

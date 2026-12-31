@@ -102,11 +102,11 @@ export const features: Feature[] = [
   },
   {
     icon: 'tune',
-    title: 'Liquid Glass & Floating Island',
+    title: '14 Notch Themes & Liquid Glass',
     body:
-      'Choose Liquid Glass behind-window vibrancy, Soft Gradient, Accent Tint or Pure ' +
-      'Black inside a recessed dark-glass tab tray. Detach into a Floating Island ' +
-      'capsule on external monitors and fine-tune camera-fit calibration, width and corners.',
+      'Transform the entire notch with 14 custom Theme Styles — Classic Dark bezel match, ' +
+      '4 Pixel & 8-Bit editions, Hero, Royal and Cozy collections — plus Liquid Glass ' +
+      'vibrancy and a detached Floating Island capsule on external monitors.',
   },
   {
     icon: 'live',
@@ -118,11 +118,11 @@ export const features: Feature[] = [
   },
   {
     icon: 'buddy',
-    title: 'Wellness buddy',
+    title: 'Wellness buddy & 14 skins',
     body:
-      'An interactive Canvas potted plant that tracks your pointer, wilts the longer ' +
-      'you work without a break, and celebrates water and stretch goals with streaks ' +
-      'and six milestone badges — driven solely by idle time with zero permissions.',
+      'An interactive Canvas companion with 14 theme-matched skins (including pixel, hero, ' +
+      'royal and cozy editions) that tracks your pointer, wilts when you need a break, ' +
+      'and celebrates water and stretch goals — driven solely by idle time with zero permissions.',
   },
   {
     icon: 'system',
@@ -246,6 +246,7 @@ export const plans: Plan[] = [
     featured: true,
     badge: 'Open source',
     items: [
+      '14 full-notch Theme Styles (Classic Dark, 4 Pixel & 8-Bit, Hero, Royal & Cozy)',
       'Liquid Glass, Soft Gradient, Accent Tint & Pure Black materials',
       'Hardware Notch & detached Floating Island modes for every display',
       '7 AI coding agents with official logos, logo stack & click-to-focus',
@@ -256,7 +257,7 @@ export const plans: Plan[] = [
       'Inline Live Notch Switcher, Smart Profiles & Command Palette',
       'Quick Capture with Apple Intelligence tags & Smart Clipboard (⌘1–⌘9)',
       'Drag-and-drop Shelf with Quick Look, AirDrop & macOS Share Sheet',
-      'Focus timer, expandable Calendar agenda & Wellness Buddy mascot',
+      'Focus timer, expandable Calendar agenda & 14-skin Wellness Buddy mascot',
       'Homebrew Cask, EdDSA-signed Sparkle updates & full Swift 6 source',
     ],
     cta: { label: 'Download for Mac', href: '/download/', style: 'solid' },

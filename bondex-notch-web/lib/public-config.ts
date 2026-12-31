@@ -20,6 +20,10 @@ if (configuredSupportEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(configuredSuppo
 export const SUPPORT_EMAIL = configuredSupportEmail || defaultSupportEmail;
 
 export const GITHUB_REPO_URL = 'https://github.com/RithyBondeth/Bondex-Notch';
+export const LATEST_RELEASE_VERSION = '1.4.0';
+export const LATEST_RELEASE_TAG = `v${LATEST_RELEASE_VERSION}`;
+export const LATEST_RELEASE_URL = `${GITHUB_REPO_URL}/releases/latest`;
+export const LATEST_DMG_URL = `${GITHUB_REPO_URL}/releases/latest/download/Bondex.Notch.dmg`;
 
 export function supportMailto(subject: string) {
   return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}`;

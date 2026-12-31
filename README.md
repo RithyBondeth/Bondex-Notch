@@ -11,7 +11,7 @@
 ![macOS 14+](https://img.shields.io/badge/macOS_14+-000000?style=for-the-badge&logo=apple&logoColor=white)
 ![Next.js 16](https://img.shields.io/badge/Next.js_16-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)
 
-[Website](https://bondex-notch.bondeth.site) · [Download Latest (.dmg)](https://github.com/RithyBondeth/Bondex-Notch/releases/latest) · [Install via Homebrew](#install-with-homebrew)
+[Website](https://bondex-notch.bondeth.site) · [Download Latest (.dmg)](https://github.com/RithyBondeth/Bondex-Notch/releases/latest/download/Bondex.Notch.dmg) · [Release Notes](https://github.com/RithyBondeth/Bondex-Notch/releases/latest) · [Install via Homebrew](#install-with-homebrew)
 
 </div>
 
@@ -50,6 +50,7 @@ This repository contains the native app, its Homebrew Cask tap, and its interact
 
 ## Features
 
+- **14 Full-Notch Theme Styles & Pixel Collection:** Transform the entire notch — backdrop art, recessed tab tray, card borders, buttons, camera bezel, and matching Wellness Buddy skins — across Minimal & Pro (**Classic Dark** bezel match, Titanium Silver, Champagne Editorial), **Pixel & 8-Bit** (Pixel Arcade, Pixel Dungeon, Pixel Pastel, Pixel Matrix), Hero & Sci-Fi, Royal & Aesthetic, and Cozy & Nature collections.
 - **Liquid Glass & Floating Island:** Four live panel styles (Liquid Glass with behind-window vibrancy, Soft Gradient, Accent Tint, and Pure Black) drawn with continuous G2 cubic Bézier `NotchShape` geometry — attached seamlessly to a MacBook hardware bezel or detached as a Floating Island capsule on external displays.
 - **Redesigned notch UI & Inline Live Notch Switcher:** Full-width recessed dark-glass tab tray with hover-expanding labels, live status badges, and an inline bottom switcher to toggle directly between Playing, Agents, Focus, Buddy, and Live peeks without leaving the notch.
 - **7 AI coding agents & local usage dashboard:** Live multi-session tracking with official brand logos, overlapping multi-agent compact peek stacks (`3 active`), click-to-focus terminal/IDE jumping, **"Needs you"** alerts, auto-synced hooks, and 100% on-device rate-limit & API-value spend analytics for **Claude Code**, **Codex**, and **Antigravity** (plus live presence & hooks for **Cursor**, **Gemini CLI**, **OpenCode**, and **Ollama**).
@@ -94,7 +95,7 @@ brew upgrade --cask bondex-notch
 
 ### Manual Download
 
-Download **`Bondex.Notch.dmg`** from the [latest GitHub Release](https://github.com/RithyBondeth/Bondex-Notch/releases/latest) (or via [bondex-notch.bondeth.site/download](https://bondex-notch.bondeth.site/download/)), open it, and drag **Bondex Notch** into **Applications**.
+Download **`Bondex.Notch.dmg`** directly from the [latest GitHub Release](https://github.com/RithyBondeth/Bondex-Notch/releases/latest/download/Bondex.Notch.dmg) (or via [bondex-notch.bondeth.site/download](https://bondex-notch.bondeth.site/download/)), open it, and drag **Bondex Notch** into **Applications**.
 
 ### Build the App from Source
 

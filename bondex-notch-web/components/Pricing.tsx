@@ -11,8 +11,8 @@ export default function Pricing() {
             <p className="label">Open source</p>
             <h2 className="title">Free and open source.</h2>
             <p className="lede">
-              Every feature — Liquid Glass, 7 AI agents, hardware controls, Camera Mirror,
-              and Smart Profiles — free for everyone under the MIT License.
+              Every feature — 14 Notch Theme Styles, Liquid Glass, 7 AI agents, hardware controls,
+              Camera Mirror, and Smart Profiles — free for everyone under the MIT License.
             </p>
           </header>
 

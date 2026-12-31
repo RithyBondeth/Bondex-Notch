@@ -36,6 +36,29 @@ const principles = [
 
 const releases = [
   {
+    version: '1.4.0',
+    date: '31 December 2026',
+    summary:
+      '14 full-notch Theme Styles (Classic Dark bezel match, 4 Pixel & 8-Bit editions, Hero, Royal and Cozy collections), 14 matching Wellness Buddy skins, improved multi-agent pricing & plan detection, and spurious microphone indicator fix.',
+  },
+  {
+    version: '1.3.0',
+    date: '30 December 2026',
+    summary:
+      'Liquid Glass & Floating Island mode, 7 AI coding agents with overlapping logo stack, interactive hardware controls & Dynamic-Island HUDs, inline Live Notch Switcher, and pre-meeting Camera Mirror.',
+  },
+  {
+    version: '1.2.1',
+    date: '14 October 2026',
+    summary: 'Wellness Buddy added directly to the first-launch welcome screen with every option visible at once.',
+  },
+  {
+    version: '1.2.0',
+    date: '14 October 2026',
+    summary:
+      'Introduces Wellness Buddy — a gentle potted plant in the notch for water and break streaks with zero permissions.',
+  },
+  {
     version: '1.1.1',
     date: '7 October 2026',
     summary: 'Antigravity joins Claude Code and Codex in the notch, and in-app updates work end to end.',
