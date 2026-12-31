@@ -39,7 +39,8 @@ struct BuddyWidget: View {
                 energy: buddy.energy,
                 isThirsty: buddy.isThirsty,
                 waterTick: buddy.waterTick,
-                isInteractive: true
+                isInteractive: true,
+                skin: settings.effectiveBuddySkin
             )
             .frame(width: 84, height: 84)
 
@@ -261,7 +262,7 @@ private struct Pips: View {
         HStack(spacing: 3) {
             ForEach(0..<max(goal, 1), id: \.self) { index in
                 Capsule()
-                    .fill(index < count ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(Color.white.opacity(0.1)))
+                    .fill(index < count ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(Theme.trackFill))
                     .frame(height: 4)
             }
         }
@@ -288,10 +289,10 @@ private struct BadgeMark: View {
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ))
-                        : AnyShapeStyle(Color.white.opacity(0.06))
+                        : AnyShapeStyle(Theme.controlFill)
                 )
             )
-            .overlay(Circle().strokeBorder(Color.white.opacity(isEarned ? 0.3 : 0.06), lineWidth: 0.7))
+            .overlay(Circle().strokeBorder(isEarned ? Color.white.opacity(0.35) : Theme.controlStroke, lineWidth: 0.75))
             .help(isEarned ? "\(badge.title) — a \(badge.days)-day streak" : "\(badge.title): reach a \(badge.days)-day streak")
             .accessibilityLabel(badge.title)
             .accessibilityValue(isEarned ? "Earned" : "Locked")

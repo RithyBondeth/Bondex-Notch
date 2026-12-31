@@ -296,7 +296,15 @@ struct ExpandedView: View {
     private var tabStrip: some View {
         let tabs = environment.availableTabs
         let isDense = tabs.count >= 10
-        let trayShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let resolvedTheme = settings.effectiveTheme
+        let trayShape = RoundedRectangle(
+            cornerRadius: resolvedTheme.cardStyle.tabTrayRadius,
+            style: .continuous
+        )
+        let trayTint = resolvedTheme.palette.tabTrayTint.color
+        let borderAccent = resolvedTheme.style == .obsidian
+            ? Color.white
+            : resolvedTheme.secondaryAccent
 
         return HStack(spacing: isDense ? 2 : 3) {
             ForEach(tabs) { tab in
@@ -306,6 +314,8 @@ struct ExpandedView: View {
                     isHovered: hoveredTab == tab && notch.tab != tab,
                     isDense: isDense,
                     accent: accent,
+                    secondaryAccent: borderAccent,
+                    theme: resolvedTheme,
                     liveIndicatorTint: liveIndicatorTint(for: tab),
                     selection: tabSelection,
                     onHoverChange: { hovering in
@@ -327,34 +337,51 @@ struct ExpandedView: View {
         .padding(3)
         .frame(maxWidth: .infinity)
         .background {
-            // Recessed dark-glass channel: deeper shadow lip along the top
-            // edge, soft specular floor below so the sliding selector tile
-            // reads as floating smoothly inside a milled groove.
-            trayShape
-                .fill(
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color.black.opacity(0.46), location: 0),
-                            .init(color: Color.white.opacity(0.028), location: 0.48),
-                            .init(color: Color.white.opacity(0.055), location: 1)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
+            if resolvedTheme.isLightSurface {
+                trayShape
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: trayTint.opacity(0.32), location: 0),
+                                .init(color: Color.white.opacity(0.46), location: 0.55),
+                                .init(color: Color.white.opacity(0.62), location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
-                )
+            } else {
+                trayShape
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: trayTint.opacity(0.58), location: 0),
+                                .init(color: Color.white.opacity(0.03), location: 0.48),
+                                .init(color: borderAccent.opacity(0.08), location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            }
         }
         .overlay(
             trayShape.strokeBorder(
                 LinearGradient(
-                    stops: [
-                        .init(color: Color.white.opacity(0.05), location: 0),
-                        .init(color: Color.white.opacity(0.08), location: 0.55),
-                        .init(color: Color.white.opacity(0.16), location: 1)
-                    ],
+                    stops: resolvedTheme.isLightSurface
+                        ? [
+                            .init(color: borderAccent.opacity(0.32), location: 0),
+                            .init(color: Color.white.opacity(0.92), location: 1)
+                        ]
+                        : [
+                            .init(color: Color.white.opacity(0.06), location: 0),
+                            .init(color: borderAccent.opacity(0.14), location: 0.55),
+                            .init(color: borderAccent.opacity(0.26), location: 1)
+                        ],
                     startPoint: .top,
                     endPoint: .bottom
                 ),
-                lineWidth: 0.75
+                lineWidth: resolvedTheme.isLightSurface ? 0.9 : 0.75
             )
         )
         .onDisappear { hoveredTab = nil }
@@ -426,6 +453,8 @@ private struct TabTile: View {
     let isHovered: Bool
     let isDense: Bool
     let accent: Color
+    let secondaryAccent: Color
+    let theme: Theme.Resolved
     let liveIndicatorTint: Color?
     let selection: Namespace.ID
     let onHoverChange: (Bool) -> Void
@@ -435,7 +464,9 @@ private struct TabTile: View {
     @FocusState private var isFocused: Bool
 
     private var showsLabel: Bool { isSelected || isHovered }
-    private let tileShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    private var tileShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: theme.cardStyle.tabTileRadius, style: .continuous)
+    }
 
     var body: some View {
         Button(action: action) {
@@ -489,60 +520,77 @@ private struct TabTile: View {
             .frame(height: 26)
             .background {
                 if isSelected {
-                    // Sliding frosted-glass selector tile with top catch-light
-                    // and a subtle luminous accent bar anchored at the base.
                     ZStack(alignment: .bottom) {
-                        tileShape
-                            .fill(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: Color.white.opacity(0.14), location: 0),
-                                        .init(color: accent.opacity(0.22), location: 0.25),
-                                        .init(color: accent.opacity(0.10), location: 1)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
+                        if theme.isLightSurface {
+                            tileShape
+                                .fill(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: Color.white.opacity(0.96), location: 0),
+                                            .init(color: accent.opacity(0.14), location: 1)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
                                 )
-                            )
-                        tileShape
-                            .strokeBorder(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: Color.white.opacity(0.36), location: 0),
-                                        .init(color: accent.opacity(0.46), location: 0.35),
-                                        .init(color: accent.opacity(0.18), location: 1)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.8
-                            )
+                            tileShape
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [Color.white, accent.opacity(0.45), secondaryAccent.opacity(0.50)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 1.0
+                                )
+                        } else {
+                            tileShape
+                                .fill(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: Color.white.opacity(0.14), location: 0),
+                                            .init(color: accent.opacity(0.26), location: 0.28),
+                                            .init(color: accent.opacity(0.12), location: 1)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                            tileShape
+                                .strokeBorder(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: secondaryAccent.opacity(0.55), location: 0),
+                                            .init(color: accent.opacity(0.58), location: 0.35),
+                                            .init(color: accent.opacity(0.22), location: 1)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.9
+                                )
+                        }
                         Capsule(style: .continuous)
-                            .fill(accent.opacity(0.9))
-                            .frame(width: 16, height: 2)
-                            .shadow(color: accent.opacity(0.75), radius: 4, y: 0)
+                            .fill(accent.opacity(0.95))
+                            .frame(width: 18, height: 2.2)
+                            .shadow(color: accent.opacity(0.70), radius: 4, y: 0)
                             .padding(.bottom, 1.5)
                     }
-                    .shadow(color: accent.opacity(0.18), radius: 8, y: 2)
-                    .shadow(color: Color.black.opacity(0.35), radius: 4, y: 1.5)
+                    .shadow(color: accent.opacity(theme.isLightSurface ? 0.20 : 0.24), radius: 7, y: 2)
+                    .shadow(color: Color.black.opacity(theme.isLightSurface ? 0.10 : 0.35), radius: 4, y: 1.5)
                     .matchedGeometryEffect(id: "selection", in: selection)
                 } else if isHovered {
                     tileShape
                         .fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.115), Color.white.opacity(0.05)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
+                            theme.isLightSurface
+                                ? Color.white.opacity(0.52)
+                                : Color.white.opacity(0.09)
                         )
                         .overlay(
                             tileShape.strokeBorder(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(0.20), Color.white.opacity(0.06)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.65
+                                theme.isLightSurface
+                                    ? Color.white.opacity(0.8)
+                                    : Color.white.opacity(0.16),
+                                lineWidth: 0.7
                             )
                         )
                 } else {
@@ -551,7 +599,7 @@ private struct TabTile: View {
             }
             .overlay(
                 tileShape.strokeBorder(
-                    isFocused ? Color.white.opacity(0.9) : .clear,
+                    isFocused ? accent.opacity(0.9) : .clear,
                     lineWidth: 2
                 )
             )
@@ -582,10 +630,13 @@ private struct LivePeekSwitcherBar: View {
     let motion: Motion.Speed
     let onSelect: (LivePeekSource?) -> Void
 
+    @Environment(\.notchTheme) private var theme
     @Namespace private var activePill
     @State private var isHoveringAuto = false
 
-    private let trayShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    private var trayShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: theme.cardStyle.tabTrayRadius, style: .continuous)
+    }
 
     private var activeTint: Color {
         guard let activeSource else { return accent }
@@ -640,16 +691,13 @@ private struct LivePeekSwitcherBar: View {
                         Capsule(style: .continuous)
                             .fill(
                                 pinnedSource == nil
-                                    ? Color.white.opacity(0.05)
-                                    : Color.white.opacity(isHoveringAuto ? 0.14 : 0.08)
+                                    ? theme.controlFill.opacity(0.65)
+                                    : (isHoveringAuto ? theme.controlFillHover : theme.controlFill)
                             )
                     )
                     .overlay(
                         Capsule(style: .continuous)
-                            .strokeBorder(
-                                Color.white.opacity(pinnedSource == nil ? 0.07 : 0.16),
-                                lineWidth: 0.65
-                            )
+                            .strokeBorder(theme.controlStroke, lineWidth: 0.7)
                     )
             }
             .buttonStyle(NotchTileButtonStyle(pressedScale: 0.94))
@@ -673,26 +721,28 @@ private struct LivePeekSwitcherBar: View {
         .frame(maxWidth: .infinity)
         .background(
             trayShape.fill(
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.black.opacity(0.42), location: 0),
-                        .init(color: Color.white.opacity(0.03), location: 0.52),
-                        .init(color: Color.white.opacity(0.05), location: 1)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                theme.isLightSurface
+                    ? LinearGradient(
+                        stops: [
+                            .init(color: theme.palette.tabTrayTint.color.opacity(0.28), location: 0),
+                            .init(color: Color.white.opacity(0.56), location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    : LinearGradient(
+                        stops: [
+                            .init(color: theme.palette.tabTrayTint.color.opacity(0.50), location: 0),
+                            .init(color: Color.white.opacity(0.03), location: 0.52),
+                            .init(color: Color.white.opacity(0.05), location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
             )
         )
         .overlay(
-            trayShape.strokeBorder(
-                LinearGradient(
-                    colors: [Color.white.opacity(0.06), Color.white.opacity(0.14)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: 0.7
-            )
+            trayShape.strokeBorder(theme.controlStroke, lineWidth: 0.75)
         )
         .animation(Motion.tabPill(motion), value: activeSource)
         .animation(Motion.tabPill(motion), value: pinnedSource)
@@ -719,8 +769,11 @@ private struct LivePeekSourcePill: View {
     let namespace: Namespace.ID
     let action: () -> Void
 
+    @Environment(\.notchTheme) private var theme
     @State private var isHovering = false
-    private let pillShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+    private var pillShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: max(theme.cardStyle.tabTileRadius - 1, 4), style: .continuous)
+    }
 
     var body: some View {
         Button(action: action) {

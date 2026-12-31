@@ -146,6 +146,7 @@ struct PillButton: View {
     var isProminent = false
     let action: () -> Void
 
+    @Environment(\.notchTheme) private var theme
     @State private var isHovering = false
     @FocusState private var isFocused: Bool
 
@@ -159,20 +160,20 @@ struct PillButton: View {
                 Text(title)
                     .font(.system(size: Theme.TextSize.body, weight: .semibold))
             }
-            .foregroundStyle(isProminent ? Color.black : Theme.primaryText)
+            .foregroundStyle(isProminent ? theme.prominentForeground : Theme.primaryText)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(
                 Capsule().fill(
                     isProminent
                         ? AnyShapeStyle(tint.opacity(isHovering ? 0.9 : 1))
-                        : AnyShapeStyle(Color.white.opacity(isHovering ? 0.15 : 0.08))
+                        : AnyShapeStyle(isHovering ? theme.controlFillHover : theme.controlFill)
                 )
             )
             .overlay(
                 Capsule().strokeBorder(
-                    isFocused ? Color.white.opacity(0.9) : Color.white.opacity(0.08),
-                    lineWidth: isFocused ? 2 : 0.7
+                    isFocused ? theme.accent.opacity(0.9) : theme.controlStroke,
+                    lineWidth: isFocused ? 2 : 0.8
                 )
             )
             .contentShape(Capsule())

@@ -8,6 +8,9 @@ import SwiftUI
 /// One blob keeps migrations trivial and means a service only has to observe a
 /// single publisher to react to any preference change.
 struct Preferences: Codable, Equatable {
+    var themeStyle: Theme.Style = .obsidian
+    var themeDecorationsEnabled = true
+    var buddySkinOverride: Theme.BuddySkinPreference = .matchTheme
     var accent: Theme.Accent = .graphite
     var customAccentHex = "6EA8FF"
     var panelStyle: Theme.PanelStyle = .gradient
@@ -307,14 +310,47 @@ final class SettingsStore: ObservableObject {
         return try? JSONDecoder().decode(Preferences.self, from: mergedData)
     }
 
+    var effectiveThemeStyle: Theme.Style {
+        activeProfile?.themeStyle ?? preferences.themeStyle
+    }
+
     var effectiveAccent: Theme.Accent {
         activeProfile?.accent ?? preferences.accent
     }
 
     var effectiveAccentColor: Color {
-        let accent = effectiveAccent
-        guard accent == .custom else { return accent.color }
-        return Color(hexRGB: preferences.customAccentHex) ?? Theme.Accent.graphite.color
+        if let activeProfile {
+            if activeProfile.accent == .custom {
+                return (activeProfile.themeStyle ?? preferences.themeStyle).defaultAccentColor
+            }
+            return activeProfile.accent.color
+        }
+        guard preferences.accent == .custom else { return preferences.accent.color }
+        return Color(hexRGB: preferences.customAccentHex) ?? preferences.themeStyle.defaultAccentColor
+    }
+
+    var effectiveTheme: Theme.Resolved {
+        Theme.Resolved(
+            style: effectiveThemeStyle,
+            accent: effectiveAccentColor,
+            decorationsEnabled: preferences.themeDecorationsEnabled
+        )
+    }
+
+    var effectiveBuddySkin: Theme.BuddySkin {
+        preferences.buddySkinOverride.resolved(for: effectiveThemeStyle)
+    }
+
+    /// Applies a curated Theme Style preset cohesively in one step while
+    /// preserving the user's freedom to tweak any individual slider afterward.
+    func applyThemeStyle(_ style: Theme.Style) {
+        preferences.themeStyle = style
+        preferences.accent = style.defaultAccent
+        preferences.customAccentHex = style.defaultAccentHex
+        preferences.panelStyle = style.defaultPanelStyle
+        preferences.bottomCornerRadius = style.defaultBottomCornerRadius
+        preferences.flareRadius = style.defaultFlareRadius
+        preferences.motionSpeed = style.defaultMotionSpeed
     }
 
     var orderedTabs: [NotchTab] {
@@ -380,6 +416,9 @@ final class SettingsStore: ObservableObject {
 
     func resetAppearance() {
         let defaults = Preferences()
+        preferences.themeStyle = defaults.themeStyle
+        preferences.themeDecorationsEnabled = defaults.themeDecorationsEnabled
+        preferences.buddySkinOverride = defaults.buddySkinOverride
         preferences.accent = defaults.accent
         preferences.customAccentHex = defaults.customAccentHex
         preferences.panelStyle = defaults.panelStyle

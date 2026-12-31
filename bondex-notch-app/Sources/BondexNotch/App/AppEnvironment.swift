@@ -1020,6 +1020,11 @@ final class AppEnvironment: ObservableObject {
             commandPalette.dismiss()
             accessibilityAnnouncements.announce("Smart profiles off")
 
+        case let .applyThemeStyle(style):
+            settings.applyThemeStyle(style)
+            commandPalette.dismiss()
+            accessibilityAnnouncements.announce("Theme switched to \(style.displayName)")
+
         case let .openSettings(page):
             commandPalette.dismiss()
             notch.collapse()
@@ -1317,6 +1322,22 @@ final class AppEnvironment: ObservableObject {
                 priority: 89,
                 action: .disableProfiles
             ))
+        }
+
+        commands += Theme.Style.allCases.enumerated().map { index, style in
+            CommandPaletteCommand(
+                id: "theme-\(style.rawValue)",
+                title: "Theme: \(style.displayName)",
+                subtitle: settings.effectiveThemeStyle == style
+                    ? "Currently active · \(style.tagline)"
+                    : style.tagline,
+                systemImage: style.systemImage,
+                category: "Theme",
+                keywords: ["theme", "style", "skin", "appearance", style.category.displayName]
+                    + style.searchKeywords,
+                priority: 95 + index,
+                action: .applyThemeStyle(style)
+            )
         }
 
         commands += SettingsPage.allCases.enumerated().map { index, page in

@@ -471,9 +471,36 @@ enum PreviewRenderer {
 
         // Restore attached geometry & defaults for subsequent renders.
         environment.settings.preferences.notchSilhouette = .attached
-        environment.settings.preferences.panelStyle = .gradient
-        environment.settings.preferences.accent = .graphite
+        environment.settings.resetAppearance()
         environment.notch.setGeometryForPreview(originalGeometry)
+
+        // Curated Theme Styles showcase (Home + System across expressive themes,
+        // plus Buddy renders for all 4 Pixel & 8-Bit companions).
+        environment.buddy.seedForPreview(sampleBuddy(workedFor: 8 * 60))
+        for showcaseStyle in [
+            Theme.Style.pixelArcade, .pixelPastel, .pixelPocket, .pixelKingdom,
+            .reactor, .princess, .sakura, .cyberNeon,
+            .shadowKnight, .roseGold, .titanium, .matcha, .enchanted
+        ] {
+            environment.settings.applyThemeStyle(showcaseStyle)
+            environment.notch.tab = .home
+            environment.notch.expand()
+            if !render(environment, named: "theme-\(showcaseStyle.rawValue)-home", into: directory) {
+                failures += 1
+            }
+            environment.notch.tab = .system
+            if !render(environment, named: "theme-\(showcaseStyle.rawValue)-system", into: directory) {
+                failures += 1
+            }
+            if showcaseStyle.isPixelStyle || showcaseStyle == .princess || showcaseStyle == .matcha || showcaseStyle == .reactor || showcaseStyle == .enchanted {
+                environment.notch.tab = .buddy
+                if !render(environment, named: "theme-\(showcaseStyle.rawValue)-buddy", into: directory) {
+                    failures += 1
+                }
+            }
+        }
+        environment.settings.resetAppearance()
+        environment.notch.tab = .home
 
         environment.cameraMirror.seedForPreview(presented: true)
         environment.notch.tab = .home

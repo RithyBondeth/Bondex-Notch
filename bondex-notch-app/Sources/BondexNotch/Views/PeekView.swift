@@ -168,7 +168,12 @@ struct PeekView: View {
                 .accessibilityHidden(true)
                 .transition(.scale.combined(with: .opacity))
         case .buddy:
-            BuddyMascot(energy: buddy.energy, isThirsty: buddy.isThirsty, isAnimated: false)
+            BuddyMascot(
+                energy: buddy.energy,
+                isThirsty: buddy.isThirsty,
+                isAnimated: false,
+                skin: settings.effectiveBuddySkin
+            )
                 .frame(width: 24, height: 24)
                 .accessibilityHidden(true)
                 .transition(.scale.combined(with: .opacity))
@@ -198,7 +203,9 @@ struct PeekView: View {
             }
         case .media:
             if let track = nowPlaying.nowPlaying {
-                let mediaTint = ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
+                let mediaTint = settings.effectiveThemeStyle == .obsidian
+                    ? ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
+                    : accent
                 ArtworkView(image: track.artwork, cornerRadius: 5, tint: mediaTint)
                     .frame(width: 21, height: 21)
                     .shadow(color: mediaTint.opacity(track.isPlaying ? 0.45 : 0.12), radius: 5)
@@ -315,7 +322,9 @@ struct PeekView: View {
             // expanded panel; putting it here too made the peek a wide slab of
             // text sitting over the menu bar all day.
             if let track = nowPlaying.nowPlaying {
-                let mediaTint = ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
+                let mediaTint = settings.effectiveThemeStyle == .obsidian
+                    ? ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
+                    : accent
                 AudioBars(isAnimating: track.isPlaying, tint: mediaTint)
                     .transition(.opacity)
             }
@@ -618,9 +627,9 @@ private struct SystemHUDLevelRail: View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.white.opacity(0.1))
+                    .fill(Theme.trackFill)
                     .overlay(
-                        Capsule().stroke(Color.white.opacity(0.05), lineWidth: 0.5)
+                        Capsule().stroke(Theme.controlStroke, lineWidth: 0.5)
                     )
 
                 Capsule()

@@ -107,7 +107,9 @@ struct HomeWidget: View {
     @ViewBuilder
     private var mediaRow: some View {
         if let track = nowPlaying.nowPlaying {
-            let mediaTint = ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
+            let mediaTint = settings.effectiveThemeStyle == .obsidian
+                ? ArtworkColor.ambientColor(for: track.artwork, fallback: accent)
+                : accent
             VStack(spacing: 8) {
                 HStack(spacing: 10) {
                     Button {

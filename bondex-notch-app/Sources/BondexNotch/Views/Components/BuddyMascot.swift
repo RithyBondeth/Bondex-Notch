@@ -23,6 +23,8 @@ struct BuddyMascot: View {
     /// Follows the pointer with its eyes and hops when clicked. Off in the
     /// peek, where a click belongs to the notch.
     var isInteractive = false
+    /// Visual companion skin, typically following the active Theme Style.
+    var skin: Theme.BuddySkin = .terracotta
 
     @State private var splashStartedAt: Date?
     @State private var reactionStartedAt: Date?
@@ -97,7 +99,8 @@ struct BuddyMascot: View {
                 time: date?.timeIntervalSinceReferenceDate ?? 0,
                 splash: date.flatMap { progress(since: splashStartedAt, over: Self.splashLength, at: $0) },
                 reaction: date.flatMap { progress(since: reactionStartedAt, over: Self.reactionLength, at: $0) },
-                gaze: gaze
+                gaze: gaze,
+                skin: skin
             ).draw(in: &context)
         }
     }
@@ -122,28 +125,48 @@ private struct BuddyDrawing {
     let splash: Double?
     let reaction: Double?
     let gaze: CGPoint
+    let skin: Theme.BuddySkin
 
     private var tiredness: Double { 1 - energy }
     private var mood: BuddyMood { BuddyMood(energy: energy) }
     private var isDelighted: Bool { reaction != nil }
+    private var isDroidSkin: Bool {
+        skin == .arcDroid || skin == .stealthBot || skin == .cyberBot
+    }
+    private var isPixelSkin: Bool {
+        skin == .pixelPet || skin == .pixelBunny || skin == .pixelDino || skin == .pixelKnight
+    }
 
     func draw(in context: inout GraphicsContext) {
         drawGlow(&context)
-        if mood == .thriving || isDelighted { drawSparkles(&context) }
+        if mood == .thriving || isDelighted || skin == .royalCrown || skin == .enchantedSprout || isPixelSkin {
+            drawSparkles(&context)
+        }
         drawShadow(&context)
 
         // Everything that hops and breathes together.
         var buddy = context
         applyBounce(&buddy)
-        let stem = stemGeometry()
-        drawStem(&buddy, stem)
-        drawLeaves(&buddy, stem)
-        drawCrown(&buddy, stem)
-        drawPot(&buddy)
-        drawFace(&buddy)
-        if !isDelighted, mood == .droopy || mood == .wilting { drawSweat(&buddy) }
 
-        if mood == .wilting, time > 0 { drawFallingLeaf(&context, from: stem.tip) }
+        if isPixelSkin {
+            drawPixelPetCompanion(&buddy)
+            if !isDelighted, mood == .droopy || mood == .wilting { drawSweat(&buddy) }
+        } else if isDroidSkin {
+            drawDroidCompanion(&buddy)
+            if !isDelighted, mood == .droopy || mood == .wilting { drawSweat(&buddy) }
+        } else {
+            let stem = stemGeometry()
+            drawStem(&buddy, stem)
+            drawLeaves(&buddy, stem)
+            drawCrown(&buddy, stem)
+            if skin == .sakuraPot { drawCatEars(&buddy) }
+            drawPot(&buddy)
+            drawFace(&buddy)
+            if skin == .sakuraPot { drawWhiskers(&buddy) }
+            if !isDelighted, mood == .droopy || mood == .wilting { drawSweat(&buddy) }
+            if mood == .wilting, time > 0 { drawFallingLeaf(&context, from: stem.tip) }
+        }
+
         if isThirsty { drawThirstDrop(&context) }
         if let splash { drawSplash(&context, progress: splash) }
         if let reaction { drawHearts(&context, progress: reaction) }
@@ -205,6 +228,19 @@ private struct BuddyDrawing {
             (CGPoint(x: 80, y: 56), 4.0, 2.2),
             (CGPoint(x: 18, y: 60), 5.3, 1.8)
         ]
+        let sparkleColor: Color = {
+            switch skin {
+            case .arcDroid: return Color(red: 0.35, green: 0.94, blue: 1.0)
+            case .cyberBot: return Color(red: 1.0, green: 0.35, blue: 0.72)
+            case .pixelPet: return Color(red: 1.0, green: 0.85, blue: 0.24)
+            case .pixelBunny: return Color(red: 0.96, green: 0.42, blue: 0.72)
+            case .pixelDino: return Color(red: 0.26, green: 0.56, blue: 0.28)
+            case .pixelKnight: return Color(red: 0.98, green: 0.82, blue: 0.28)
+            case .royalCrown: return Color(red: 1.0, green: 0.90, blue: 0.52)
+            case .sakuraPot: return Color(red: 1.0, green: 0.80, blue: 0.88)
+            default: return Color(red: 1, green: 0.95, blue: 0.75)
+            }
+        }()
         for (center, phase, size) in spots {
             let twinkle = time == 0 ? 0.7 : max(sin(time * 1.8 + phase), 0)
             guard twinkle > 0.05 else { continue }
@@ -215,7 +251,7 @@ private struct BuddyDrawing {
             star.addQuadCurve(to: CGPoint(x: center.x, y: center.y + scale), control: center)
             star.addQuadCurve(to: CGPoint(x: center.x - scale, y: center.y), control: center)
             star.addQuadCurve(to: CGPoint(x: center.x, y: center.y - scale), control: center)
-            context.fill(star, with: .color(Color(red: 1, green: 0.95, blue: 0.75).opacity(0.85 * twinkle)))
+            context.fill(star, with: .color(sparkleColor.opacity(0.85 * twinkle)))
         }
     }
 
@@ -333,20 +369,23 @@ private struct BuddyDrawing {
         case .thriving:
             let bloom = 0.6 + 0.4 * min((energy - 0.7) / 0.25, 1) + (isDelighted ? 0.12 : 0)
             let length = 6.2 * bloom
-            for index in 0..<6 {
+            let petalCount = skin == .sakuraPot ? 5 : 6
+            let (petalTip, petalBase) = flowerPetalColors
+            for index in 0..<petalCount {
                 var petal = crown
-                petal.rotate(by: .radians(Double(index) / 6 * 2 * .pi))
+                petal.rotate(by: .radians(Double(index) / Double(petalCount) * 2 * .pi))
                 let shape = Path(ellipseIn: CGRect(x: -2.4, y: -length - 0.6, width: 4.8, height: length + 1.2))
                 petal.fill(shape, with: .linearGradient(
-                    Gradient(colors: [Color(red: 1, green: 0.8, blue: 0.88), Color(red: 0.98, green: 0.47, blue: 0.66)]),
+                    Gradient(colors: [petalTip, petalBase]),
                     startPoint: CGPoint(x: 0, y: -length),
                     endPoint: .zero
                 ))
             }
+            let (centerLight, centerDark) = flowerCenterColors
             crown.fill(
                 Path(ellipseIn: CGRect(x: -2.9, y: -2.9, width: 5.8, height: 5.8)),
                 with: .radialGradient(
-                    Gradient(colors: [Color(red: 1, green: 0.93, blue: 0.55), Color(red: 0.98, green: 0.7, blue: 0.2)]),
+                    Gradient(colors: [centerLight, centerDark]),
                     center: CGPoint(x: -0.8, y: -0.8),
                     startRadius: 0,
                     endRadius: 3.4
@@ -355,8 +394,11 @@ private struct BuddyDrawing {
             for angle in stride(from: 0.0, to: 2 * .pi, by: 2 * .pi / 5) {
                 crown.fill(
                     Path(ellipseIn: CGRect(x: cos(angle) * 1.4 - 0.35, y: sin(angle) * 1.4 - 0.35, width: 0.7, height: 0.7)),
-                    with: .color(Color(red: 0.75, green: 0.42, blue: 0.1).opacity(0.7))
+                    with: .color(Color(red: 0.75, green: 0.42, blue: 0.1).opacity(0.65))
                 )
+            }
+            if skin == .royalCrown {
+                drawRoyalTiara(&crown, yOffset: -length - 1.4)
             }
         case .content:
             crown.fill(
@@ -365,8 +407,11 @@ private struct BuddyDrawing {
             )
             crown.fill(
                 Path(ellipseIn: CGRect(x: -2, y: -8, width: 4, height: 3.6)),
-                with: .color(Color(red: 1, green: 0.6, blue: 0.75))
+                with: .color(flowerPetalColors.1)
             )
+            if skin == .royalCrown {
+                drawRoyalTiara(&crown, yOffset: -8.6)
+            }
         case .droopy, .wilting:
             crown.fill(
                 Path(ellipseIn: CGRect(x: -2.9, y: -6.4, width: 5.8, height: 7.2)),
@@ -390,8 +435,9 @@ private struct BuddyDrawing {
 
     private func drawPot(_ context: inout GraphicsContext) {
         let body = potBody
+        let colors = potColors
         context.fill(body, with: .linearGradient(
-            Gradient(colors: [Self.terracotta, Self.terracottaDeep]),
+            Gradient(colors: [colors.mid, colors.deep]),
             startPoint: CGPoint(x: 50, y: 64), endPoint: CGPoint(x: 50, y: 95)
         ))
 
@@ -400,7 +446,7 @@ private struct BuddyDrawing {
         // Lit from the upper left: sheen there, shade round the right.
         inside.fill(body, with: .linearGradient(
             Gradient(stops: [
-                .init(color: .white.opacity(0.22), location: 0),
+                .init(color: .white.opacity(0.24), location: 0),
                 .init(color: .clear, location: 0.4),
                 .init(color: .black.opacity(0.3), location: 1)
             ]),
@@ -410,23 +456,65 @@ private struct BuddyDrawing {
         inside.fill(
             Path(CGRect(x: 20, y: 64, width: 60, height: 3.5)),
             with: .linearGradient(
-                Gradient(colors: [.black.opacity(0.3), .clear]),
+                Gradient(colors: [.black.opacity(0.28), .clear]),
                 startPoint: CGPoint(x: 50, y: 64), endPoint: CGPoint(x: 50, y: 67.5)
             )
         )
         // A painted band of dots round the foot.
-        inside.fill(Path(CGRect(x: 20, y: 87, width: 60, height: 3)), with: .color(Self.terracottaDeep.opacity(0.75)))
+        inside.fill(Path(CGRect(x: 20, y: 87, width: 60, height: 3)), with: .color(colors.band.opacity(0.82)))
         for x in stride(from: 29.0, through: 71.0, by: 6) {
             inside.fill(
-                Path(ellipseIn: CGRect(x: x - 0.8, y: 87.7, width: 1.6, height: 1.6)),
-                with: .color(Self.cream.opacity(0.85))
+                Path(ellipseIn: CGRect(x: x - 0.85, y: 87.65, width: 1.7, height: 1.7)),
+                with: .color(colors.dot.opacity(0.9))
             )
+        }
+
+        // Signature vessel craft details tailored to each expressive theme skin.
+        switch skin {
+        case .matchaPot:
+            // Gleaming gold-leaf Kyoto kintsugi repair vein curving along the right stoneware rim, clear of the face.
+            var kintsugi = Path()
+            kintsugi.move(to: CGPoint(x: 73, y: 67))
+            kintsugi.addQuadCurve(to: CGPoint(x: 68.5, y: 76), control: CGPoint(x: 71.5, y: 72))
+            kintsugi.addQuadCurve(to: CGPoint(x: 64.5, y: 90), control: CGPoint(x: 69.5, y: 83))
+            inside.stroke(kintsugi, with: .color(Color(red: 0.86, green: 0.68, blue: 0.24).opacity(0.92)), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+            inside.stroke(kintsugi, with: .color(Color(red: 1.0, green: 0.94, blue: 0.66).opacity(0.75)), style: StrokeStyle(lineWidth: 0.5, lineCap: .round))
+        case .royalCrown:
+            // Delicate draped pearl-and-gold swag beneath the pot rim.
+            var swag = Path()
+            swag.move(to: CGPoint(x: 26, y: 66))
+            swag.addQuadCurve(to: CGPoint(x: 50, y: 70.5), control: CGPoint(x: 38, y: 71))
+            swag.addQuadCurve(to: CGPoint(x: 74, y: 66), control: CGPoint(x: 62, y: 71))
+            inside.stroke(swag, with: .color(Color(red: 0.98, green: 0.84, blue: 0.36).opacity(0.82)), style: StrokeStyle(lineWidth: 0.9))
+            for pt in [CGPoint(x: 36, y: 69.2), CGPoint(x: 50, y: 70.6), CGPoint(x: 64, y: 69.2)] {
+                inside.fill(Path(ellipseIn: CGRect(x: pt.x - 1.3, y: pt.y - 1.3, width: 2.6, height: 2.6)), with: .color(.white.opacity(0.95)))
+            }
+        case .roseCeramic:
+            // Art Deco rose-gold diamond filigree clasp at the pot's lower crest.
+            var d = Path()
+            d.move(to: CGPoint(x: 50, y: 84.4))
+            d.addLine(to: CGPoint(x: 53.2, y: 88.4))
+            d.addLine(to: CGPoint(x: 50, y: 92.4))
+            d.addLine(to: CGPoint(x: 46.8, y: 88.4))
+            d.closeSubpath()
+            inside.fill(d, with: .color(Color(red: 0.98, green: 0.86, blue: 0.74).opacity(0.95)))
+        case .slate:
+            // Precision machined cobalt index dot on the brushed titanium vessel.
+            inside.fill(Path(ellipseIn: CGRect(x: 48.2, y: 86.7, width: 3.6, height: 3.6)), with: .color(Color(red: 0.22, green: 0.50, blue: 0.96)))
+            inside.stroke(Path(ellipseIn: CGRect(x: 48.2, y: 86.7, width: 3.6, height: 3.6)), with: .color(.white.opacity(0.8)), style: StrokeStyle(lineWidth: 0.6))
+        case .enchantedSprout:
+            // Glowing emerald-gold woodland rune sparkles etched into the vessel glaze.
+            for pt in [CGPoint(x: 34, y: 70), CGPoint(x: 66, y: 70)] {
+                inside.fill(Path(ellipseIn: CGRect(x: pt.x - 1.4, y: pt.y - 1.4, width: 2.8, height: 2.8)), with: .color(Color(red: 1.0, green: 0.92, blue: 0.55).opacity(0.88)))
+            }
+        default:
+            break
         }
         // A glaze highlight down the lit side.
         inside.fill(
             Path(ellipseIn: CGRect(x: 27.4, y: 68, width: 5, height: 15)),
             with: .radialGradient(
-                Gradient(colors: [.white.opacity(0.26), .white.opacity(0)]),
+                Gradient(colors: [.white.opacity(0.28), .white.opacity(0)]),
                 center: CGPoint(x: 29.9, y: 72),
                 startRadius: 0,
                 endRadius: 8
@@ -435,14 +523,14 @@ private struct BuddyDrawing {
 
         let rim = Path(roundedRect: CGRect(x: 21, y: 55.5, width: 58, height: 10), cornerRadius: 5)
         context.fill(rim, with: .linearGradient(
-            Gradient(colors: [Self.terracottaLight, Self.terracotta, Self.terracottaDeep]),
+            Gradient(colors: [colors.light, colors.mid, colors.deep]),
             startPoint: CGPoint(x: 50, y: 55.5), endPoint: CGPoint(x: 50, y: 65.5)
         ))
         context.fill(rim, with: .linearGradient(
             Gradient(stops: [
-                .init(color: .white.opacity(0.16), location: 0),
+                .init(color: .white.opacity(0.18), location: 0),
                 .init(color: .clear, location: 0.4),
-                .init(color: .black.opacity(0.24), location: 1)
+                .init(color: .black.opacity(0.22), location: 1)
             ]),
             startPoint: CGPoint(x: 21, y: 60), endPoint: CGPoint(x: 79, y: 60)
         ))
@@ -464,6 +552,654 @@ private struct BuddyDrawing {
         )
         for pebble in [CGRect(x: 36, y: 56.4, width: 2.4, height: 1.3), CGRect(x: 60, y: 56.8, width: 1.8, height: 1.1)] {
             context.fill(Path(ellipseIn: pebble), with: .color(Color(red: 0.5, green: 0.36, blue: 0.27)))
+        }
+    }
+
+    // MARK: Plant Skin Accents (Princess Tiara, Sakura Kitty Ears)
+
+    private func drawRoyalTiara(_ context: inout GraphicsContext, yOffset: Double) {
+        var tiara = Path()
+        tiara.move(to: CGPoint(x: -7.0, y: yOffset + 2.6))
+        tiara.addLine(to: CGPoint(x: -5.8, y: yOffset - 2.4))
+        tiara.addLine(to: CGPoint(x: -2.6, y: yOffset + 0.3))
+        tiara.addLine(to: CGPoint(x: 0, y: yOffset - 4.6))
+        tiara.addLine(to: CGPoint(x: 2.6, y: yOffset + 0.3))
+        tiara.addLine(to: CGPoint(x: 5.8, y: yOffset - 2.4))
+        tiara.addLine(to: CGPoint(x: 7.0, y: yOffset + 2.6))
+        tiara.closeSubpath()
+        context.fill(tiara, with: .linearGradient(
+            Gradient(colors: [Color(red: 1.0, green: 0.96, blue: 0.66), Color(red: 0.95, green: 0.72, blue: 0.20)]),
+            startPoint: CGPoint(x: 0, y: yOffset - 4.6),
+            endPoint: CGPoint(x: 0, y: yOffset + 2.6)
+        ))
+        context.stroke(tiara, with: .color(Color(red: 1.0, green: 0.98, blue: 0.85).opacity(0.65)), style: StrokeStyle(lineWidth: 0.6, lineJoin: .round))
+        // Tiny pink crown jewel at the center peak + pearl tip dots.
+        context.fill(
+            Path(ellipseIn: CGRect(x: -1.35, y: yOffset - 0.8, width: 2.7, height: 2.7)),
+            with: .color(Color(red: 1.0, green: 0.42, blue: 0.76))
+        )
+        for pt in [CGPoint(x: 0, y: yOffset - 4.8), CGPoint(x: -5.8, y: yOffset - 2.6), CGPoint(x: 5.8, y: yOffset - 2.6)] {
+            context.fill(
+                Path(ellipseIn: CGRect(x: pt.x - 0.9, y: pt.y - 0.9, width: 1.8, height: 1.8)),
+                with: .color(.white.opacity(0.95))
+            )
+        }
+    }
+
+    private func drawCatEars(_ context: inout GraphicsContext) {
+        let colors = potColors
+        let ears: [(Double, Double)] = [(30.5, -1), (69.5, 1)]
+        for (centerX, dir) in ears {
+            var outer = Path()
+            outer.move(to: CGPoint(x: centerX - dir * 5.2, y: 58.2))
+            outer.addQuadCurve(
+                to: CGPoint(x: centerX + dir * 0.8, y: 47.2),
+                control: CGPoint(x: centerX - dir * 4.5, y: 50.5)
+            )
+            outer.addQuadCurve(
+                to: CGPoint(x: centerX + dir * 5.8, y: 58.0),
+                control: CGPoint(x: centerX + dir * 5.0, y: 50.5)
+            )
+            outer.closeSubpath()
+            context.fill(outer, with: .linearGradient(
+                Gradient(colors: [colors.light, colors.mid]),
+                startPoint: CGPoint(x: centerX, y: 47.2),
+                endPoint: CGPoint(x: centerX, y: 58.2)
+            ))
+
+            var inner = Path()
+            inner.move(to: CGPoint(x: centerX - dir * 2.6, y: 56.8))
+            inner.addLine(to: CGPoint(x: centerX + dir * 0.6, y: 50.4))
+            inner.addLine(to: CGPoint(x: centerX + dir * 3.2, y: 56.6))
+            inner.closeSubpath()
+            context.fill(inner, with: .color(Color(red: 1.0, green: 0.56, blue: 0.74).opacity(0.88)))
+        }
+    }
+
+    private func drawWhiskers(_ context: inout GraphicsContext) {
+        var whiskers = Path()
+        for dy in [-1.5, 1.5] {
+            whiskers.move(to: CGPoint(x: 26, y: 79 + dy))
+            whiskers.addLine(to: CGPoint(x: 32, y: 79.5 + dy * 0.6))
+            whiskers.move(to: CGPoint(x: 74, y: 79 + dy))
+            whiskers.addLine(to: CGPoint(x: 68, y: 79.5 + dy * 0.6))
+        }
+        context.stroke(
+            whiskers,
+            with: .color(Self.ink.opacity(0.45)),
+            style: StrokeStyle(lineWidth: 1.0, lineCap: .round)
+        )
+    }
+
+    // MARK: 8-Bit & 16-Bit Pixel Companions (Arcade Pet, Pastel Bunny, Pocket Dino, Slime Knight)
+
+    private func drawPixelPetCompanion(_ context: inout GraphicsContext) {
+        switch skin {
+        case .pixelBunny:
+            drawPixelBunnyCompanion(&context)
+        case .pixelDino:
+            drawPixelDinoCompanion(&context)
+        case .pixelKnight:
+            drawPixelKnightCompanion(&context)
+        default:
+            drawPixelArcadeSlimeCompanion(&context)
+        }
+    }
+
+    private func drawPixelArcadeSlimeCompanion(_ context: inout GraphicsContext) {
+        // Stepped 8-bit idle bounce (2 discrete frames so it feels authentically retro).
+        let stepBob: Double = (time > 0 && Int(time * 2.4).isMultiple(of: 2)) ? -2.0 : 0.0
+        var pet = context
+        pet.translateBy(x: 0, y: stepBob)
+
+        let cell: Double = 4.2
+        let ox: Double = 50 - 8 * cell // 16-column sprite centered at x = 50
+        let oy: Double = 92 - 15 * cell
+
+        let outline = Color(red: 0.06, green: 0.05, blue: 0.16)
+        let bodyMain = Color(red: 0.26, green: 0.96, blue: 0.60)
+        let bodyLight = Color(red: 0.68, green: 1.00, blue: 0.82)
+        let bodyShade = Color(red: 0.12, green: 0.72, blue: 0.44)
+        let gold = Color(red: 1.00, green: 0.85, blue: 0.24)
+        let coral = Color(red: 1.00, green: 0.38, blue: 0.56)
+
+        // 16x15 pixel-art Tamagotchi slime-cat with golden crown/star on top!
+        // Legend: '.' clear, 'O' outline, 'M' mint body, 'L' light highlight, 'S' shade, 'G' gold crown, 'C' coral jewel
+        let sprite: [String] = [
+            ".....G.GG.G.....",
+            ".....GGCCGG.....",
+            "......OOOO......",
+            "..OO.OMMMMO.OO..",
+            ".OMMOMLLLLMO.MO.",
+            ".OMLMMMMMMMMMMO.",
+            ".OMLMMMMMMMMMMO.",
+            ".OMMMMMMMMMMMMO.",
+            ".OMMMMMMMMMMMMO.",
+            ".OMMMMMMMMMMMMO.",
+            ".OMMMMMMMMMMMMO.",
+            ".OMMMMMMMMMMMMO.",
+            "..OSSSSSSSSSSO..",
+            "...OSSSSSSSSO...",
+            "....OOOOOOOO...."
+        ]
+
+        func fillCell(_ col: Int, _ row: Int, _ color: Color) {
+            let rect = CGRect(
+                x: ox + Double(col) * cell,
+                y: oy + Double(row) * cell,
+                width: cell + 0.15,
+                height: cell + 0.15
+            )
+            pet.fill(Path(rect), with: .color(color))
+        }
+
+        for (r, row) in sprite.enumerated() {
+            for (c, ch) in row.enumerated() {
+                switch ch {
+                case "O": fillCell(c, r, outline)
+                case "M": fillCell(c, r, bodyMain)
+                case "L": fillCell(c, r, bodyLight)
+                case "S": fillCell(c, r, bodyShade)
+                case "G": fillCell(c, r, gold)
+                case "C": fillCell(c, r, coral)
+                default: break
+                }
+            }
+        }
+
+        drawPixelFace(&pet, ox: ox, oy: oy, cell: cell, eyeRow: 7, cheekRow: 9, leftEye: 4, rightEye: 10, leftCheek: 3, rightCheek: 12, outline: outline, cheek: coral)
+    }
+
+    private func drawPixelBunnyCompanion(_ context: inout GraphicsContext) {
+        let stepBob: Double = (time > 0 && Int(time * 2.2).isMultiple(of: 2)) ? -2.0 : 0.0
+        var pet = context
+        pet.translateBy(x: 0, y: stepBob)
+
+        let cell: Double = 4.1
+        let ox: Double = 50 - 8 * cell
+        let oy: Double = 93 - 16 * cell
+
+        let outline = Color(red: 0.34, green: 0.16, blue: 0.38)
+        let fur = Color(red: 1.00, green: 0.99, blue: 1.00)
+        let shade = Color(red: 0.94, green: 0.87, blue: 0.96)
+        let pink = Color(red: 0.98, green: 0.56, blue: 0.78)
+        let bow = Color(red: 0.24, green: 0.82, blue: 0.74)
+
+        // 16x16 Kawaii 8-bit pastel bunny with upright ears & mint pixel bow!
+        let sprite: [String] = [
+            "...OO......OO...",
+            "..OWWO....OWWO..",
+            "..OWPO....OWPO..",
+            "..OWPO.BB.OWPO..",
+            "..OWPOBBBBOWPO..",
+            "...OWWWWWWWWO...",
+            "..OWWWWWWWWWWO..",
+            ".OWWWWWWWWWWWWO.",
+            ".OWWWWWWWWWWWWO.",
+            ".OWWWWWWWWWWWWO.",
+            ".OWWWWWWWWWWWWO.",
+            ".OWWWWWWWWWWWWO.",
+            "..OSSSSSSSSSSO..",
+            "..OSWSSSSSSWSO..",
+            "...OOSSSSSSOO...",
+            ".....OOOOOO....."
+        ]
+
+        for (r, row) in sprite.enumerated() {
+            for (c, ch) in row.enumerated() {
+                let color: Color? = {
+                    switch ch {
+                    case "O": return outline
+                    case "W": return fur
+                    case "S": return shade
+                    case "P": return pink
+                    case "B": return bow
+                    default: return nil
+                    }
+                }()
+                if let color {
+                    pet.fill(
+                        Path(CGRect(x: ox + Double(c) * cell, y: oy + Double(r) * cell, width: cell + 0.15, height: cell + 0.15)),
+                        with: .color(color)
+                    )
+                }
+            }
+        }
+
+        drawPixelFace(&pet, ox: ox, oy: oy, cell: cell, eyeRow: 8, cheekRow: 10, leftEye: 4, rightEye: 10, leftCheek: 3, rightCheek: 12, outline: outline, cheek: pink)
+    }
+
+    private func drawPixelDinoCompanion(_ context: inout GraphicsContext) {
+        let stepBob: Double = (time > 0 && Int(time * 2.5).isMultiple(of: 2)) ? -2.0 : 0.0
+        var pet = context
+        pet.translateBy(x: 0, y: stepBob)
+
+        let cell: Double = 4.2
+        let ox: Double = 50 - 8 * cell
+        let oy: Double = 93 - 15 * cell
+
+        // Authentic 4-tone retro backlit handheld LCD palette.
+        let darkest = Color(red: 0.08, green: 0.21, blue: 0.10)
+        let dark = Color(red: 0.22, green: 0.44, blue: 0.22)
+        let mid = Color(red: 0.44, green: 0.68, blue: 0.34)
+        let light = Color(red: 0.78, green: 0.88, blue: 0.56)
+
+        // 16x15 chunky 8-bit Pocket Dino with back spikes & smiling snout!
+        let sprite: [String] = [
+            ".....OOOOOO.....",
+            "....OLLMMMMO....",
+            "...OLMMMMMMMO...",
+            "..DOMMMMMMMMMO..",
+            ".ODOMMMMMMMMMO..",
+            "..DOMMMMMMMMMO..",
+            "..OOMMMMMMMOO...",
+            ".ODOMMMMMMMO....",
+            ".OOMMMLLLLMO....",
+            "..OMMMLLLLMO....",
+            "..OMMMLLLLMO....",
+            "...OMDDDDMO.....",
+            "...OOD..DOO.....",
+            "...OOD..DOO.....",
+            "...OOO..OOO....."
+        ]
+
+        for (r, row) in sprite.enumerated() {
+            for (c, ch) in row.enumerated() {
+                let color: Color? = {
+                    switch ch {
+                    case "O": return darkest
+                    case "D": return dark
+                    case "M": return mid
+                    case "L": return light
+                    default: return nil
+                    }
+                }()
+                if let color {
+                    pet.fill(
+                        Path(CGRect(x: ox + Double(c) * cell, y: oy + Double(r) * cell, width: cell + 0.15, height: cell + 0.15)),
+                        with: .color(color)
+                    )
+                }
+            }
+        }
+
+        // Expressive retro dot-matrix dino eyes & happy pixel grin.
+        let gx = gaze.x > 0.35 ? 1 : (gaze.x < -0.35 ? -1 : 0)
+        let blinkPhase = time.truncatingRemainder(dividingBy: 3.9)
+        let isBlinking = time > 0 && blinkPhase < 0.14
+        func fillCell(_ col: Int, _ row: Int, _ color: Color) {
+            pet.fill(
+                Path(CGRect(x: ox + Double(col) * cell, y: oy + Double(row) * cell, width: cell + 0.15, height: cell + 0.15)),
+                with: .color(color)
+            )
+        }
+        if isDelighted {
+            fillCell(7 + gx, 3, darkest); fillCell(8 + gx, 2, darkest); fillCell(9 + gx, 3, darkest)
+        } else if isBlinking || mood == .wilting {
+            fillCell(7 + gx, 3, darkest); fillCell(8 + gx, 3, darkest)
+        } else {
+            fillCell(7 + gx, 2, light); fillCell(8 + gx, 2, darkest)
+            fillCell(7 + gx, 3, darkest); fillCell(8 + gx, 3, darkest)
+        }
+        // Cheek & smile pixel
+        fillCell(10, 4, dark)
+        if isDelighted || mood == .thriving || mood == .content {
+            fillCell(9, 5, darkest); fillCell(10, 5, darkest); fillCell(11, 4, darkest)
+        } else {
+            fillCell(9, 5, darkest); fillCell(10, 5, darkest)
+        }
+    }
+
+    private func drawPixelKnightCompanion(_ context: inout GraphicsContext) {
+        let stepBob: Double = (time > 0 && Int(time * 2.4).isMultiple(of: 2)) ? -2.0 : 0.0
+        var pet = context
+        pet.translateBy(x: 0, y: stepBob)
+
+        let cell: Double = 4.1
+        let ox: Double = 50 - 8 * cell
+        let oy: Double = 93 - 16 * cell
+
+        let outline = Color(red: 0.06, green: 0.09, blue: 0.22)
+        let plume = Color(red: 0.96, green: 0.28, blue: 0.36)
+        let gold = Color(red: 0.98, green: 0.80, blue: 0.26)
+        let steel = Color(red: 0.78, green: 0.86, blue: 0.95)
+        let steelShade = Color(red: 0.48, green: 0.58, blue: 0.74)
+        let slime = Color(red: 0.26, green: 0.88, blue: 0.62)
+        let slimeLight = Color(red: 0.68, green: 1.00, blue: 0.86)
+        let slimeShade = Color(red: 0.12, green: 0.62, blue: 0.46)
+
+        // 16x16 16-bit RPG Slime Knight wearing a gleaming silver-and-gold helm with ruby plume!
+        let sprite: [String] = [
+            "......PPPP......",
+            ".....PPPPPP.....",
+            "....OOGGGGOO....",
+            "...OHHHHHHHHO...",
+            "..OHHHGGGGHHHO..",
+            "..OHOOOOOOOOHO..",
+            "..OHDMMMMMMDHO..",
+            ".OOMLMMMMMMMDMO.",
+            ".OOMMMMMMMMMMMO.",
+            ".OOMMMMMMMMMMMO.",
+            ".OOMMMMMMMMMMMO.",
+            ".OOMMMMMMMMMMMO.",
+            "..OSSSSSSSSSSO..",
+            "...OSSSSSSSSO...",
+            "....OOOOOOOO....",
+            "................"
+        ]
+
+        for (r, row) in sprite.enumerated() {
+            for (c, ch) in row.enumerated() {
+                let color: Color? = {
+                    switch ch {
+                    case "O": return outline
+                    case "P": return plume
+                    case "G": return gold
+                    case "H": return steel
+                    case "D": return steelShade
+                    case "M": return slime
+                    case "L": return slimeLight
+                    case "S": return slimeShade
+                    default: return nil
+                    }
+                }()
+                if let color {
+                    pet.fill(
+                        Path(CGRect(x: ox + Double(c) * cell, y: oy + Double(r) * cell, width: cell + 0.15, height: cell + 0.15)),
+                        with: .color(color)
+                    )
+                }
+            }
+        }
+
+        drawPixelFace(&pet, ox: ox, oy: oy, cell: cell, eyeRow: 8, cheekRow: 10, leftEye: 4, rightEye: 10, leftCheek: 3, rightCheek: 12, outline: outline, cheek: gold)
+    }
+
+    private func drawPixelFace(
+        _ pet: inout GraphicsContext,
+        ox: Double,
+        oy: Double,
+        cell: Double,
+        eyeRow: Int,
+        cheekRow: Int,
+        leftEye: Int,
+        rightEye: Int,
+        leftCheek: Int,
+        rightCheek: Int,
+        outline: Color,
+        cheek: Color
+    ) {
+        func fillCell(_ col: Int, _ row: Int, _ color: Color) {
+            let rect = CGRect(
+                x: ox + Double(col) * cell,
+                y: oy + Double(row) * cell,
+                width: cell + 0.15,
+                height: cell + 0.15
+            )
+            pet.fill(Path(rect), with: .color(color))
+        }
+
+        let gx = gaze.x > 0.35 ? 1 : (gaze.x < -0.35 ? -1 : 0)
+        let blinkPhase = time.truncatingRemainder(dividingBy: 3.8)
+        let isBlinking = time > 0 && blinkPhase < 0.14
+
+        fillCell(leftCheek, cheekRow, cheek)
+        fillCell(rightCheek, cheekRow, cheek)
+
+        if isDelighted {
+            for baseCol in [leftEye, rightEye] {
+                fillCell(baseCol + gx, eyeRow + 1, outline)
+                fillCell(baseCol + 1 + gx, eyeRow, outline)
+                fillCell(baseCol + 2 + gx, eyeRow + 1, outline)
+            }
+        } else if isBlinking || mood == .wilting {
+            for baseCol in [leftEye, rightEye] {
+                fillCell(baseCol + gx, eyeRow + 1, outline)
+                fillCell(baseCol + 1 + gx, eyeRow + 1, outline)
+            }
+        } else {
+            for baseCol in [leftEye, rightEye] {
+                fillCell(baseCol + gx, eyeRow, outline)
+                fillCell(baseCol + 1 + gx, eyeRow, outline)
+                fillCell(baseCol + gx, eyeRow + 1, outline)
+                fillCell(baseCol + 1 + gx, eyeRow + 1, outline)
+                fillCell(baseCol + gx, eyeRow, .white)
+            }
+        }
+
+        let mouthRow = cheekRow + 1
+        if isDelighted || mood == .thriving || mood == .content {
+            fillCell(7, mouthRow, outline)
+            fillCell(8, mouthRow, outline)
+            if isDelighted || mood == .thriving {
+                fillCell(6, mouthRow - 1, outline)
+                fillCell(9, mouthRow - 1, outline)
+            }
+        } else {
+            fillCell(7, mouthRow, outline)
+            fillCell(8, mouthRow, outline)
+        }
+    }
+
+    // MARK: Hero & Sci-Fi Hover-Droid Companions (Reactor, Shadow Knight, Cyber Neon)
+
+    private func drawDroidCompanion(_ context: inout GraphicsContext) {
+        let hoverBob = sin(time * (1.8 + energy * 0.8)) * 2.2
+        var droid = context
+        droid.translateBy(x: 0, y: hoverBob - 3)
+
+        let shellTop: Color
+        let shellMid: Color
+        let shellDeep: Color
+        let trimColor: Color
+        let eyeGlow: Color
+        let chestGlow: Color
+
+        switch skin {
+        case .arcDroid:
+            shellTop = Color(red: 0.84, green: 0.22, blue: 0.26)
+            shellMid = Color(red: 0.64, green: 0.12, blue: 0.17)
+            shellDeep = Color(red: 0.36, green: 0.06, blue: 0.10)
+            trimColor = Color(red: 0.96, green: 0.76, blue: 0.30)
+            eyeGlow = Color(red: 0.32, green: 0.94, blue: 1.0)
+            chestGlow = Color(red: 0.32, green: 0.94, blue: 1.0)
+        case .stealthBot:
+            shellTop = Color(red: 0.28, green: 0.31, blue: 0.37)
+            shellMid = Color(red: 0.16, green: 0.18, blue: 0.23)
+            shellDeep = Color(red: 0.09, green: 0.10, blue: 0.13)
+            trimColor = Color(red: 0.54, green: 0.60, blue: 0.70)
+            eyeGlow = Color(red: 1.0, green: 0.76, blue: 0.22)
+            chestGlow = Color(red: 0.96, green: 0.72, blue: 0.22)
+        default: // .cyberBot
+            shellTop = Color(red: 0.28, green: 0.18, blue: 0.56)
+            shellMid = Color(red: 0.16, green: 0.10, blue: 0.36)
+            shellDeep = Color(red: 0.09, green: 0.05, blue: 0.22)
+            trimColor = Color(red: 1.0, green: 0.20, blue: 0.60)
+            eyeGlow = Color(red: 0.05, green: 0.96, blue: 1.0)
+            chestGlow = Color(red: 1.0, green: 0.22, blue: 0.62)
+        }
+
+        // Hover thruster glow beneath the pod.
+        droid.fill(
+            Path(ellipseIn: CGRect(x: 34, y: 85, width: 32, height: 8)),
+            with: .radialGradient(
+                Gradient(colors: [eyeGlow.opacity(0.45 * (0.35 + energy * 0.65)), .clear]),
+                center: CGPoint(x: 50, y: 89),
+                startRadius: 0,
+                endRadius: 16
+            )
+        )
+
+        // Energy antenna / crest that leans with tiredness.
+        let tilt = tiredness * 0.55 + gaze.x * 0.12 * energy
+        let stemBase = CGPoint(x: 50, y: 34)
+        let tip = CGPoint(x: 50 + sin(tilt) * 14, y: 34 - cos(tilt) * 14)
+
+        if skin == .stealthBot {
+            // Pointed cowl ear-fins.
+            for dir in [-1.0, 1.0] {
+                var fin = Path()
+                fin.move(to: CGPoint(x: 50 + dir * 13, y: 38))
+                fin.addLine(to: CGPoint(x: 50 + dir * 23, y: 21 + tiredness * 5))
+                fin.addLine(to: CGPoint(x: 50 + dir * 24, y: 44))
+                fin.closeSubpath()
+                droid.fill(fin, with: .linearGradient(
+                    Gradient(colors: [shellTop, shellDeep]),
+                    startPoint: CGPoint(x: 50, y: 21),
+                    endPoint: CGPoint(x: 50, y: 44)
+                ))
+                droid.stroke(fin, with: .color(trimColor.opacity(0.45)), style: StrokeStyle(lineWidth: 0.9))
+            }
+        } else if skin == .cyberBot {
+            // Glowing neon cyber headset ears.
+            for dir in [-1.0, 1.0] {
+                var ear = Path()
+                ear.move(to: CGPoint(x: 50 + dir * 12, y: 37))
+                ear.addLine(to: CGPoint(x: 50 + dir * 22, y: 23 + tiredness * 4))
+                ear.addLine(to: CGPoint(x: 50 + dir * 25, y: 43))
+                ear.closeSubpath()
+                droid.fill(ear, with: .color(shellMid))
+                droid.stroke(ear, with: .color(trimColor.opacity(0.9)), style: StrokeStyle(lineWidth: 1.4, lineJoin: .round))
+            }
+        } else {
+            // Sleek Reactor HUD telemetry antenna + glowing arc tip.
+            var ant = Path()
+            ant.move(to: stemBase)
+            ant.addLine(to: tip)
+            droid.stroke(ant, with: .color(trimColor), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+            droid.fill(
+                Path(ellipseIn: CGRect(x: tip.x - 4.4, y: tip.y - 4.4, width: 8.8, height: 8.8)),
+                with: .radialGradient(
+                    Gradient(colors: [eyeGlow.opacity(0.55), .clear]),
+                    center: tip,
+                    startRadius: 0,
+                    endRadius: 4.5
+                )
+            )
+            droid.fill(
+                Path(ellipseIn: CGRect(x: tip.x - 2.6, y: tip.y - 2.6, width: 5.2, height: 5.2)),
+                with: .color(eyeGlow)
+            )
+        }
+
+        // Rounded armored droid body.
+        let bodyRect = CGRect(x: 22, y: 34, width: 56, height: 51)
+        let bodyPath = Path(roundedRect: bodyRect, cornerRadius: 23)
+        droid.fill(bodyPath, with: .linearGradient(
+            Gradient(colors: [shellTop, shellMid, shellDeep]),
+            startPoint: CGPoint(x: 34, y: 34),
+            endPoint: CGPoint(x: 68, y: 85)
+        ))
+
+        // Gold/neon armor brow plate accent.
+        if skin == .arcDroid {
+            let plate = Path(roundedRect: CGRect(x: 30, y: 36, width: 40, height: 10), cornerRadius: 5)
+            droid.fill(plate, with: .linearGradient(
+                Gradient(colors: [trimColor, Color(red: 0.78, green: 0.56, blue: 0.16)]),
+                startPoint: CGPoint(x: 30, y: 36),
+                endPoint: CGPoint(x: 70, y: 46)
+            ))
+        }
+
+        // Crisp body bevel stroke & specular highlight.
+        droid.stroke(
+            bodyPath,
+            with: .linearGradient(
+                Gradient(colors: [trimColor.opacity(0.85), Color.white.opacity(0.18), trimColor.opacity(0.45)]),
+                startPoint: CGPoint(x: 24, y: 34),
+                endPoint: CGPoint(x: 76, y: 85)
+            ),
+            style: StrokeStyle(lineWidth: 1.5)
+        )
+
+        // Dark glass visor faceplate.
+        let visorRect = CGRect(x: 28.5, y: 46, width: 43, height: 22)
+        let visorPath = Path(roundedRect: visorRect, cornerRadius: 11)
+        droid.fill(visorPath, with: .linearGradient(
+            Gradient(colors: [Color(red: 0.05, green: 0.07, blue: 0.11), Color(red: 0.02, green: 0.03, blue: 0.05)]),
+            startPoint: CGPoint(x: 50, y: 46),
+            endPoint: CGPoint(x: 50, y: 68)
+        ))
+        droid.stroke(visorPath, with: .color(eyeGlow.opacity(0.35)), style: StrokeStyle(lineWidth: 0.9))
+
+        // Expressive glowing visor eyes (follow pointer, blink, smile when delighted).
+        var face = droid
+        face.translateBy(x: gaze.x * 2.1, y: gaze.y * 1.2)
+        let blinkPhase = time.truncatingRemainder(dividingBy: 4.1)
+        let isBlinking = time > 0 && blinkPhase < 0.12
+
+        for x in [41.5, 58.5] {
+            if isDelighted {
+                var arc = Path()
+                arc.move(to: CGPoint(x: x - 4, y: 58.5))
+                arc.addQuadCurve(to: CGPoint(x: x + 4, y: 58.5), control: CGPoint(x: x, y: 52.5))
+                face.stroke(arc, with: .color(eyeGlow), style: StrokeStyle(lineWidth: 2.3, lineCap: .round))
+            } else {
+                let lid: Double = isBlinking ? 0.18 : (mood == .wilting ? 0.42 : (mood == .droopy ? 0.68 : 1.0))
+                let w: Double = skin == .cyberBot ? 6.6 : 6.0
+                let h: Double = 8.0 * lid
+                let rect = CGRect(x: x - w / 2, y: 57.5 - h / 2, width: w, height: h)
+                let eyeShape = Path(roundedRect: rect, cornerRadius: w / 2)
+                face.fill(
+                    Path(ellipseIn: rect.insetBy(dx: -2.2, dy: -2.2)),
+                    with: .radialGradient(
+                        Gradient(colors: [eyeGlow.opacity(0.45), .clear]),
+                        center: CGPoint(x: rect.midX, y: rect.midY),
+                        startRadius: 0,
+                        endRadius: 6
+                    )
+                )
+                face.fill(eyeShape, with: .color(eyeGlow))
+                if lid > 0.5 {
+                    face.fill(
+                        Path(ellipseIn: CGRect(x: rect.minX + 1.2, y: rect.minY + 1.1, width: 2.1, height: 2.1)),
+                        with: .color(.white.opacity(0.85))
+                    )
+                }
+            }
+        }
+
+        // Chest emblem: Arc Reactor Core / Stealth Crest / Cyber Equalizer bar.
+        if skin == .arcDroid {
+            let coreCenter = CGPoint(x: 50, y: 76.5)
+            droid.fill(
+                Path(ellipseIn: CGRect(x: coreCenter.x - 6.5, y: coreCenter.y - 6.5, width: 13, height: 13)),
+                with: .radialGradient(
+                    Gradient(colors: [chestGlow.opacity(0.65), .clear]),
+                    center: coreCenter,
+                    startRadius: 0,
+                    endRadius: 6.5
+                )
+            )
+            droid.fill(
+                Path(ellipseIn: CGRect(x: coreCenter.x - 3.6, y: coreCenter.y - 3.6, width: 7.2, height: 7.2)),
+                with: .color(.white.opacity(0.95))
+            )
+            droid.stroke(
+                Path(ellipseIn: CGRect(x: coreCenter.x - 4.4, y: coreCenter.y - 4.4, width: 8.8, height: 8.8)),
+                with: .color(chestGlow),
+                style: StrokeStyle(lineWidth: 1.4)
+            )
+        } else if skin == .stealthBot {
+            var crest = Path()
+            crest.move(to: CGPoint(x: 42, y: 75.5))
+            crest.addLine(to: CGPoint(x: 47.5, y: 77.2))
+            crest.addLine(to: CGPoint(x: 50, y: 74.2))
+            crest.addLine(to: CGPoint(x: 52.5, y: 77.2))
+            crest.addLine(to: CGPoint(x: 58, y: 75.5))
+            crest.addLine(to: CGPoint(x: 50, y: 79.6))
+            crest.closeSubpath()
+            droid.fill(crest, with: .color(chestGlow.opacity(0.92)))
+        } else {
+            // Cyber Neon equalizer heart-bar on chest.
+            for (idx, h) in [3.2, 5.4, 4.2, 5.8, 3.0].enumerated() {
+                let bx = 42.0 + Double(idx) * 3.8
+                let color = idx.isMultiple(of: 2) ? eyeGlow : chestGlow
+                droid.fill(
+                    Path(roundedRect: CGRect(x: bx, y: 77.5 - h / 2, width: 2.2, height: h), cornerRadius: 1.1),
+                    with: .color(color.opacity(0.9))
+                )
+            }
         }
     }
 
@@ -678,12 +1414,138 @@ private struct BuddyDrawing {
 
     // MARK: Colour
 
-    private static let terracottaLight = Color(red: 0.95, green: 0.62, blue: 0.46)
-    private static let terracotta = Color(red: 0.86, green: 0.48, blue: 0.34)
-    private static let terracottaDeep = Color(red: 0.6, green: 0.29, blue: 0.2)
-    private static let cream = Color(red: 1, green: 0.92, blue: 0.8)
+    private struct PotColors {
+        let light: Color
+        let mid: Color
+        let deep: Color
+        let band: Color
+        let dot: Color
+    }
+
+    private var potColors: PotColors {
+        switch skin {
+        case .terracotta:
+            return PotColors(
+                light: Color(red: 0.95, green: 0.62, blue: 0.46),
+                mid: Color(red: 0.86, green: 0.48, blue: 0.34),
+                deep: Color(red: 0.60, green: 0.29, blue: 0.20),
+                band: Color(red: 0.60, green: 0.29, blue: 0.20),
+                dot: Color(red: 1.00, green: 0.92, blue: 0.80)
+            )
+        case .slate:
+            return PotColors(
+                light: Color(red: 0.66, green: 0.72, blue: 0.80),
+                mid: Color(red: 0.46, green: 0.52, blue: 0.62),
+                deep: Color(red: 0.28, green: 0.33, blue: 0.42),
+                band: Color(red: 0.76, green: 0.82, blue: 0.90),
+                dot: Color(red: 0.96, green: 0.98, blue: 1.00)
+            )
+        case .royalCrown:
+            return PotColors(
+                light: Color(red: 1.00, green: 0.91, blue: 0.96),
+                mid: Color(red: 0.95, green: 0.76, blue: 0.88),
+                deep: Color(red: 0.74, green: 0.50, blue: 0.68),
+                band: Color(red: 0.96, green: 0.79, blue: 0.34),
+                dot: Color(red: 1.00, green: 0.98, blue: 0.88)
+            )
+        case .sakuraPot:
+            return PotColors(
+                light: Color(red: 1.00, green: 0.85, blue: 0.90),
+                mid: Color(red: 0.98, green: 0.70, blue: 0.80),
+                deep: Color(red: 0.80, green: 0.48, blue: 0.60),
+                band: Color(red: 0.88, green: 0.52, blue: 0.66),
+                dot: Color(red: 1.00, green: 0.95, blue: 0.97)
+            )
+        case .roseCeramic:
+            return PotColors(
+                light: Color(red: 0.94, green: 0.78, blue: 0.72),
+                mid: Color(red: 0.82, green: 0.62, blue: 0.56),
+                deep: Color(red: 0.56, green: 0.40, blue: 0.36),
+                band: Color(red: 0.95, green: 0.84, blue: 0.74),
+                dot: Color(red: 1.00, green: 0.95, blue: 0.90)
+            )
+        case .matchaPot:
+            return PotColors(
+                light: Color(red: 0.95, green: 0.92, blue: 0.84),
+                mid: Color(red: 0.86, green: 0.81, blue: 0.70),
+                deep: Color(red: 0.64, green: 0.59, blue: 0.48),
+                band: Color(red: 0.52, green: 0.72, blue: 0.48),
+                dot: Color(red: 0.96, green: 0.95, blue: 0.90)
+            )
+        case .enchantedSprout:
+            return PotColors(
+                light: Color(red: 0.46, green: 0.72, blue: 0.64),
+                mid: Color(red: 0.28, green: 0.54, blue: 0.48),
+                deep: Color(red: 0.16, green: 0.34, blue: 0.31),
+                band: Color(red: 0.94, green: 0.78, blue: 0.34),
+                dot: Color(red: 1.00, green: 0.94, blue: 0.68)
+            )
+        case .arcDroid, .stealthBot, .cyberBot, .pixelPet, .pixelBunny, .pixelDino, .pixelKnight:
+            return PotColors(
+                light: Color(red: 0.95, green: 0.62, blue: 0.46),
+                mid: Color(red: 0.86, green: 0.48, blue: 0.34),
+                deep: Color(red: 0.60, green: 0.29, blue: 0.20),
+                band: Color(red: 0.60, green: 0.29, blue: 0.20),
+                dot: Color(red: 1.00, green: 0.92, blue: 0.80)
+            )
+        }
+    }
+
+    private var flowerPetalColors: (Color, Color) {
+        switch skin {
+        case .royalCrown:
+            return (Color(red: 1.0, green: 0.88, blue: 0.96), Color(red: 1.0, green: 0.52, blue: 0.80))
+        case .sakuraPot:
+            return (Color(red: 1.0, green: 0.92, blue: 0.95), Color(red: 1.0, green: 0.64, blue: 0.78))
+        case .roseCeramic:
+            return (Color(red: 1.0, green: 0.93, blue: 0.88), Color(red: 0.92, green: 0.68, blue: 0.58))
+        case .matchaPot:
+            return (Color(red: 0.99, green: 0.97, blue: 0.90), Color(red: 0.86, green: 0.88, blue: 0.68))
+        case .enchantedSprout:
+            return (Color(red: 0.76, green: 1.0, blue: 0.92), Color(red: 0.28, green: 0.88, blue: 0.72))
+        case .slate:
+            return (Color(red: 0.92, green: 0.96, blue: 1.0), Color(red: 0.68, green: 0.78, blue: 0.92))
+        default:
+            return (Color(red: 1, green: 0.8, blue: 0.88), Color(red: 0.98, green: 0.47, blue: 0.66))
+        }
+    }
+
+    private var flowerCenterColors: (Color, Color) {
+        switch skin {
+        case .enchantedSprout:
+            return (Color(red: 1.0, green: 0.96, blue: 0.68), Color(red: 0.98, green: 0.78, blue: 0.24))
+        case .slate:
+            return (Color(red: 0.84, green: 0.92, blue: 1.0), Color(red: 0.46, green: 0.64, blue: 0.86))
+        default:
+            return (Color(red: 1, green: 0.93, blue: 0.55), Color(red: 0.98, green: 0.7, blue: 0.2))
+        }
+    }
 
     private var moodTint: Color {
+        if skin == .pixelPet && (mood == .thriving || mood == .content) {
+            return Color(red: 0.30, green: 1.0, blue: 0.62)
+        }
+        if skin == .pixelBunny && (mood == .thriving || mood == .content) {
+            return Color(red: 0.96, green: 0.44, blue: 0.72)
+        }
+        if skin == .pixelDino && (mood == .thriving || mood == .content) {
+            return Color(red: 0.32, green: 0.66, blue: 0.32)
+        }
+        if skin == .pixelKnight && (mood == .thriving || mood == .content) {
+            return Color(red: 0.98, green: 0.80, blue: 0.28)
+        }
+        if skin == .arcDroid && (mood == .thriving || mood == .content) {
+            return Color(red: 0.22, green: 0.90, blue: 1.0)
+        }
+        if skin == .cyberBot && (mood == .thriving || mood == .content) {
+            return Color(red: 1.0, green: 0.22, blue: 0.62)
+        }
+        if skin == .royalCrown && (mood == .thriving || mood == .content) {
+            return Color(red: 1.0, green: 0.64, blue: 0.86)
+        }
+        if skin == .sakuraPot && (mood == .thriving || mood == .content) {
+            return Color(red: 1.0, green: 0.72, blue: 0.82)
+        }
         switch mood {
         case .thriving: return Color(red: 0.55, green: 0.95, blue: 0.6)
         case .content: return Color(red: 0.7, green: 0.9, blue: 0.45)

@@ -126,6 +126,7 @@ struct NotchProfile: Codable, Equatable, Identifiable {
     var systemImage: String
     var enabledTabs: [NotchTab]
     var widgetOrder: [NotchTab]
+    var themeStyle: Theme.Style?
     var accent: Theme.Accent
     var panelStyle: Theme.PanelStyle
     var panelWidth: Double
@@ -137,6 +138,7 @@ struct NotchProfile: Codable, Equatable, Identifiable {
         systemImage: String = "circle.grid.2x2.fill",
         enabledTabs: [NotchTab] = [.home, .capture, .shortcuts, .music, .system],
         widgetOrder: [NotchTab] = NotchTab.allCases,
+        themeStyle: Theme.Style? = nil,
         accent: Theme.Accent = .graphite,
         panelStyle: Theme.PanelStyle = .gradient,
         panelWidth: Double = 520,
@@ -147,6 +149,7 @@ struct NotchProfile: Codable, Equatable, Identifiable {
         self.systemImage = systemImage
         self.enabledTabs = enabledTabs
         self.widgetOrder = widgetOrder
+        self.themeStyle = themeStyle
         self.accent = accent
         self.panelStyle = panelStyle
         self.panelWidth = panelWidth
